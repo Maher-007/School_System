@@ -16,6 +16,7 @@ import type { PermissionCode } from './permission.catalogue';
 
 export const PERMISSION_METADATA = 'sms:required-permission';
 export const PUBLIC_METADATA = 'sms:public-within-app';
+export const AUTHENTICATED_METADATA = 'sms:authenticated-only';
 export const STEP_UP_METADATA = 'sms:requires-step-up';
 
 export interface RequiredPermission {
@@ -50,6 +51,22 @@ export function RequirePermission(
  */
 export function PublicWithinApp(): CustomDecorator<string> {
   return SetMetadata(PUBLIC_METADATA, true);
+}
+
+/**
+ * Authenticated, but requiring no particular permission.
+ *
+ * The third state, and a necessary one: `GET /me` needs to know who is calling,
+ * so it cannot be `@PublicWithinApp()` (that skips authentication entirely and
+ * leaves no user to report), yet no permission in the catalogue describes
+ * "read your own profile".
+ *
+ * JwtAuthGuard and ActiveRoleGuard still run. Only the permission check is
+ * skipped, and the request receives a `SELF`-scoped AccessScope, so a handler
+ * reaching for data is still confined to the caller's own records.
+ */
+export function AuthenticatedOnly(): CustomDecorator<string> {
+  return SetMetadata(AUTHENTICATED_METADATA, true);
 }
 
 /**

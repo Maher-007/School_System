@@ -12,7 +12,11 @@
 
 import { Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { DiscoveryService, MetadataScanner } from '@nestjs/core';
-import { PERMISSION_METADATA, PUBLIC_METADATA } from './permissions.decorator';
+import {
+  AUTHENTICATED_METADATA,
+  PERMISSION_METADATA,
+  PUBLIC_METADATA,
+} from './permissions.decorator';
 
 @Injectable()
 export class RouteAuthorizationAssertion implements OnApplicationBootstrap {
@@ -27,6 +31,7 @@ export class RouteAuthorizationAssertion implements OnApplicationBootstrap {
     const unguarded: string[] = [];
     let guarded = 0;
     let exempt = 0;
+    let authenticatedOnly = 0;
 
     for (const wrapper of this.discovery.getControllers()) {
       const instance = wrapper.instance as Record<string, unknown> | undefined;
@@ -38,6 +43,8 @@ export class RouteAuthorizationAssertion implements OnApplicationBootstrap {
       // A whole controller may be marked public (the health endpoints are).
       const controllerPublic =
         wrapper.metatype && Reflect.getMetadata(PUBLIC_METADATA, wrapper.metatype) === true;
+      const controllerAuthenticated =
+        wrapper.metatype && Reflect.getMetadata(AUTHENTICATED_METADATA, wrapper.metatype) === true;
 
       for (const method of this.scanner.getAllMethodNames(prototype)) {
         const handler = (instance as Record<string, unknown>)[method];
@@ -45,9 +52,13 @@ export class RouteAuthorizationAssertion implements OnApplicationBootstrap {
 
         const hasPermission = Reflect.getMetadata(PERMISSION_METADATA, handler) !== undefined;
         const isPublic = controllerPublic || Reflect.getMetadata(PUBLIC_METADATA, handler) === true;
+        const isAuthenticatedOnly =
+          controllerAuthenticated || Reflect.getMetadata(AUTHENTICATED_METADATA, handler) === true;
 
         if (hasPermission) {
           guarded++;
+        } else if (isAuthenticatedOnly) {
+          authenticatedOnly++;
         } else if (isPublic) {
           exempt++;
         } else {
@@ -66,6 +77,9 @@ export class RouteAuthorizationAssertion implements OnApplicationBootstrap {
       );
     }
 
-    this.logger.log(`Route authorization verified: ${guarded} guarded, ${exempt} explicitly public`);
+    this.logger.log(
+      `Route authorization verified: ${guarded} guarded, ` +
+        `${authenticatedOnly} authenticated-only, ${exempt} explicitly public`,
+    );
   }
 }

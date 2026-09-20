@@ -16,6 +16,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { AccessScope } from '../access-scope';
 import type { AuthenticatedRequest } from '../auth-request';
 import {
+  AUTHENTICATED_METADATA,
   PERMISSION_METADATA,
   PUBLIC_METADATA,
   STEP_UP_METADATA,
@@ -46,6 +47,20 @@ export class PermissionsGuard implements CanActivate {
       return true;
     }
 
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+
+    // Authenticated but permission-free (GET /me). The earlier guards have
+    // already established who is calling; only the permission check is
+    // skipped. The scope is still SELF, so a handler that reaches for data is
+    // confined to the caller's own records rather than being unscoped.
+    if (
+      this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_METADATA, [handler, controller]) ===
+      true
+    ) {
+      request.scope = this.buildScope(request, 'SELF');
+      return true;
+    }
+
     const required = this.reflector.getAllAndOverride<RequiredPermission>(PERMISSION_METADATA, [
       handler,
       controller,
@@ -54,8 +69,6 @@ export class PermissionsGuard implements CanActivate {
     if (!required) {
       throw ProblemException.permissionDenied('use this endpoint');
     }
-
-    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
     const grant = await this.prisma.rolePermission.findFirst({
       where: { roleId: request.role.roleId, permission: { code: required.code } },

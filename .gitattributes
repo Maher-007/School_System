@@ -1,0 +1,18 @@
+# Normalise line endings.
+#
+# Every file was reported as "LF will be replaced by CRLF" on the first commit,
+# because this machine checks out with CRLF. Without pinning, the same file can
+# appear modified purely by line ending depending on who cloned it, and diffs
+# become unreadable. Text is stored as LF in the repository regardless of the
+# platform that committed it.
+* text=auto
+
+# These are read by Linux — the SQL is mounted into the Postgres container's
+# entrypoint — so they must keep LF endings in the working tree too.
+*.sh    text eol=lf
+*.sql   text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+
+# Generated; not worth diffing.
+package-lock.json  -diff linguist-generated
