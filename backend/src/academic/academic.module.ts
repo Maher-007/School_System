@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { AcademicPeriodsController } from './academic-periods.controller';
+import { AcademicPeriodsRepository } from './academic-periods.repository';
 import { AcademicYearsController } from './academic-years.controller';
 import { AcademicYearsRepository } from './academic-years.repository';
 
@@ -7,8 +9,8 @@ import { AcademicYearsRepository } from './academic-years.repository';
  * enrollments following in that order.
  */
 @Module({
-  controllers: [AcademicYearsController],
-  providers: [AcademicYearsRepository],
-  exports: [AcademicYearsRepository],
+  controllers: [AcademicYearsController, AcademicPeriodsController],
+  providers: [AcademicYearsRepository, AcademicPeriodsRepository],
+  exports: [AcademicYearsRepository, AcademicPeriodsRepository],
 })
 export class AcademicModule {}

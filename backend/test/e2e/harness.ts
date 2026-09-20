@@ -248,3 +248,33 @@ export async function cleanupAcademicYears(
   if (names.length === 0) return;
   await app.get(PrismaService).academicYear.deleteMany({ where: { name: { in: names } } });
 }
+
+/** A level with a chosen period model, so terms and semesters can both be exercised. */
+export async function ensureLevel(
+  app: INestApplication,
+  code: string,
+  periodType: 'TERM' | 'SEMESTER',
+  name: string,
+): Promise<string> {
+  const prisma = app.get(PrismaService);
+  const existing = await prisma.level.findUnique({ where: { code } });
+  if (existing) return existing.id;
+
+  const level = await prisma.level.create({
+    data: { code, name, periodType, periodsPerYear: periodType === 'TERM' ? 3 : 2, sortOrder: 98 },
+    select: { id: true },
+  });
+  return level.id;
+}
+
+/** Removes periods and the year they belong to, in FK order. */
+export async function cleanupAcademicYearByName(
+  app: INestApplication,
+  name: string,
+): Promise<void> {
+  const prisma = app.get(PrismaService);
+  const year = await prisma.academicYear.findUnique({ where: { name }, select: { id: true } });
+  if (!year) return;
+  await prisma.academicPeriod.deleteMany({ where: { academicYearId: year.id } });
+  await prisma.academicYear.delete({ where: { id: year.id } });
+}

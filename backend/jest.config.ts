@@ -19,6 +19,11 @@ const config: Config = {
   collectCoverageFrom: ['src/**/*.ts', '!src/**/*.module.ts', '!src/main.ts'],
   // Integration tests wait on a real database; the default 5s is too tight.
   testTimeout: 20_000,
+  // Every e2e suite talks to the SAME database, so running them in parallel
+  // lets one suite's fixtures collide with another's. Serial is slower and
+  // correct; a suite that fails one run in fifty is worse than one that fails
+  // every time, because it teaches people to re-run rather than look.
+  maxWorkers: 1,
 };
 
 export default config;
