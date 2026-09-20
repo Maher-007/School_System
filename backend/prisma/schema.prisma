@@ -200,6 +200,8 @@ model User {
   linkRequestsMade            GuardianLinkRequest[]    @relation("LinkRequestRequester")
   linkRequestsReviewed        GuardianLinkRequest[]    @relation("LinkRequestReviewedBy")
   classesTaught               ClassGroup[]             @relation("ClassTeacher")
+  classEnrollmentsCreated     ClassGroupEnrollment[]   @relation("ClassEnrollmentCreatedBy")
+  courseEnrollmentsCreated    CourseEnrollment[]       @relation("CourseEnrollmentRegisteredBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -1033,9 +1035,11 @@ model Student {
   level     Level      @relation(fields: [currentLevelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   programme Programme? @relation(fields: [currentProgrammeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
-  guardians    StudentGuardian[]
-  linkCodes    LinkCode[]
-  linkRequests GuardianLinkRequest[]
+  guardians         StudentGuardian[]
+  linkCodes         LinkCode[]
+  linkRequests      GuardianLinkRequest[]
+  classEnrollments  ClassGroupEnrollment[]
+  courseEnrollments CourseEnrollment[]
 
   @@index([currentLevelId, status])
   @@index([currentProgrammeId])
@@ -1238,6 +1242,8 @@ model AcademicPeriod {
   /// existing periods.
   level Level @relation(fields: [levelId, periodType], references: [id, periodType], onDelete: Restrict, onUpdate: Restrict)
 
+  offerings CourseOffering[]
+
   @@unique([academicYearId, levelId, sequence])
   /// Composite-FK target for offerings, reports and everything else time-bound.
   @@unique([id, levelId, periodType])
@@ -1304,6 +1310,8 @@ model Course {
   level      Level       @relation(fields: [levelId, periodType], references: [id, periodType], onDelete: Restrict, onUpdate: Restrict)
   department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
+  offerings CourseOffering[]
+
   @@unique([levelId, code])
   @@unique([id, levelId])
   @@index([levelId, isActive])
@@ -1339,11 +1347,12 @@ model ClassGroup {
 
   capacity Int?
 
-  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicYear AcademicYear           @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// Composite key: the year group must belong to the same level as the class.
-  yearGroup    YearGroup    @relation(fields: [yearGroupId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
-  programme    Programme?   @relation(fields: [programmeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  classTeacher User?        @relation("ClassTeacher", fields: [classTeacherUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  yearGroup    YearGroup              @relation(fields: [yearGroupId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
+  programme    Programme?             @relation(fields: [programmeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  classTeacher User?                  @relation("ClassTeacher", fields: [classTeacherUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  enrollments  ClassGroupEnrollment[]
 
   @@unique([academicYearId, code])
   /// Composite-FK targets for enrollments and offerings.
@@ -1352,4 +1361,144 @@ model ClassGroup {
   @@index([classTeacherUserId])
   @@index([levelId, academicYearId])
   @@map("class_groups")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §7 Course offerings and enrollments
+//
+// An OFFERING is a course taught in one period, as one section. An ENROLLMENT
+// is a student registered in one. `course_enrollments` is the join table that
+// attendance, marks, results, reports and transcripts all hang off, so its
+// uniqueness rules carry more weight than anything else in this file.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum OfferingStatus {
+  PLANNED
+  ACTIVE
+  CLOSED
+  CANCELLED
+
+  @@map("offering_status")
+}
+
+enum ClassEnrollmentStatus {
+  ACTIVE
+  TRANSFERRED
+  WITHDRAWN
+  COMPLETED
+
+  @@map("class_enrollment_status")
+}
+
+enum CourseEnrollmentStatus {
+  REGISTERED
+  DROPPED
+  WITHDRAWN
+  COMPLETED
+
+  @@map("course_enrollment_status")
+}
+
+model CourseOffering {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  academicPeriodId String     @map("academic_period_id") @db.Uuid
+  levelId          String     @map("level_id") @db.Uuid
+  periodType       PeriodType @map("period_type")
+  courseId         String     @map("course_id") @db.Uuid
+
+  /// JHS/SHS usually run one section per subject per class; a University
+  /// course may run several lecture sections.
+  sectionCode String  @default("A") @map("section_code")
+  displayName String? @map("display_name")
+
+  /// Weekly contact periods, which the timetable solver consumes.
+  periodsPerWeek Int @map("periods_per_week") @db.SmallInt
+  sessionLength  Int @default(1) @map("session_length") @db.SmallInt
+
+  /// SNAPSHOT of the catalogue value, so a later edit to the course never
+  /// changes a GPA that has already been awarded. Required exactly when the
+  /// level runs semesters, by CHECK.
+  creditHours Decimal? @map("credit_hours") @db.Decimal(3, 1)
+
+  maxEnrollment Int?           @map("max_enrollment")
+  status        OfferingStatus @default(PLANNED)
+
+  /// Composite key, so an offering cannot claim a period belonging to another
+  /// level, nor a period type its level does not have.
+  academicPeriod AcademicPeriod @relation(fields: [academicPeriodId, levelId, periodType], references: [id, levelId, periodType], onDelete: Restrict, onUpdate: Restrict)
+  course         Course         @relation(fields: [courseId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
+
+  enrollments CourseEnrollment[]
+
+  @@unique([academicPeriodId, courseId, sectionCode])
+  /// Composite-FK target for enrollments.
+  @@unique([id, academicPeriodId, courseId])
+  @@index([levelId, status])
+  @@map("course_offerings")
+}
+
+/// Which class a student belongs to in a given year. Also their progression
+/// history: JHS 1 -> JHS 2 -> SHS 1 and so on.
+model ClassGroupEnrollment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studentId      String @map("student_id") @db.Uuid
+  classGroupId   String @map("class_group_id") @db.Uuid
+  academicYearId String @map("academic_year_id") @db.Uuid
+
+  status    ClassEnrollmentStatus @default(ACTIVE)
+  startDate DateTime              @map("start_date") @db.Date
+  endDate   DateTime?             @map("end_date") @db.Date
+
+  createdById String @map("created_by") @db.Uuid
+
+  student    Student    @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Composite key: the class must belong to the stated academic year.
+  classGroup ClassGroup @relation(fields: [classGroupId, academicYearId], references: [id, academicYearId], onDelete: Restrict, onUpdate: Restrict)
+  createdBy  User       @relation("ClassEnrollmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Raw SQL adds: UNIQUE (student_id, academic_year_id) WHERE status='ACTIVE'
+  // — one active class per student per year.
+  @@index([classGroupId])
+  @@map("class_group_enrollments")
+}
+
+/// THE JOIN TABLE. Attendance, marks, results, reports and transcripts all
+/// reference this row rather than the student and course separately, which is
+/// what keeps them from drifting apart.
+model CourseEnrollment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studentId        String @map("student_id") @db.Uuid
+  courseOfferingId String @map("course_offering_id") @db.Uuid
+  /// Carried for per-period queries and for the "same course twice" rule.
+  academicPeriodId String @map("academic_period_id") @db.Uuid
+  courseId         String @map("course_id") @db.Uuid
+
+  status        CourseEnrollmentStatus @default(REGISTERED)
+  /// University repeats: each attempt is its own row (A8).
+  attemptNumber Int                    @default(1) @map("attempt_number") @db.SmallInt
+
+  registeredById String    @map("registered_by") @db.Uuid
+  droppedAt      DateTime? @map("dropped_at") @db.Timestamptz(6)
+  dropReason     String?   @map("drop_reason")
+
+  student      Student        @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Composite key, so the carried period and course must match the offering.
+  offering     CourseOffering @relation(fields: [courseOfferingId, academicPeriodId, courseId], references: [id, academicPeriodId, courseId], onDelete: Restrict, onUpdate: Restrict)
+  registeredBy User           @relation("CourseEnrollmentRegisteredBy", fields: [registeredById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Raw SQL adds: UNIQUE (student_id, academic_period_id, course_id)
+  // WHERE status <> 'DROPPED' — no taking the same course twice at once.
+  @@unique([studentId, courseOfferingId])
+  @@index([courseOfferingId])
+  @@index([studentId, academicPeriodId])
+  @@map("course_enrollments")
 }
