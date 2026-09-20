@@ -11,8 +11,9 @@
 
 import { Controller, Get, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../auth/auth-request';
-import { AuthenticatedOnly } from '../auth/permissions.decorator';
+import { AuthenticatedOnly, RequirePermission } from '../auth/permissions.decorator';
 import { ProblemException } from '../common/problem';
+import { ChildrenRepository, type ChildSummary } from './children.repository';
 import { MeRepository } from './me.repository';
 import { greetingFor } from '../common/format/greeting';
 
@@ -40,7 +41,10 @@ export interface MeResponse {
 
 @Controller('me')
 export class MeController {
-  constructor(private readonly me: MeRepository) {}
+  constructor(
+    private readonly me: MeRepository,
+    private readonly children: ChildrenRepository,
+  ) {}
 
   @Get()
   @AuthenticatedOnly()
@@ -85,5 +89,21 @@ export class MeController {
       })),
       preferences: user.preferences,
     };
+  }
+
+  /**
+   * The parent's own children, and the child-switcher at the top of the
+   * portal (brief §10A).
+   *
+   * Scoped by LINKED_CHILD, so the list comes from ACTIVE guardian links
+   * resolved by the guard — never from anything the caller supplied.
+   */
+  @Get('children')
+  @RequirePermission('students.read', 'LINKED_CHILD')
+  async myChildren(@Req() request: AuthenticatedRequest): Promise<{ data: ChildSummary[] }> {
+    if (!request.scope) {
+      throw ProblemException.permissionDenied('view your children');
+    }
+    return { data: await this.children.findLinkedChildren(request.scope) };
   }
 }

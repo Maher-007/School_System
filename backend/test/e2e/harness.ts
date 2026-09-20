@@ -118,3 +118,96 @@ export async function cleanupUsers(app: INestApplication, userIds: string[]): Pr
     data: { deletedAt: new Date(), status: 'DEACTIVATED' },
   });
 }
+
+// ── Student and guardian fixtures ────────────────────────────────────────────
+
+/** Students need a Level; create one once and reuse it. */
+export async function ensureTestLevel(app: INestApplication): Promise<string> {
+  const prisma = app.get(PrismaService);
+  const existing = await prisma.level.findUnique({ where: { code: 'E2E-JHS' } });
+  if (existing) return existing.id;
+
+  const level = await prisma.level.create({
+    data: {
+      code: 'E2E-JHS',
+      name: 'E2E Junior High',
+      periodType: 'TERM',
+      periodsPerYear: 3,
+      sortOrder: 99,
+    },
+    select: { id: true },
+  });
+  return level.id;
+}
+
+/**
+ * An admin-created student. Students do not self-register, so this mirrors the
+ * real flow: a user row in INVITED status plus a student record.
+ */
+export async function createStudent(
+  app: INestApplication,
+  levelId: string,
+  firstName: string,
+): Promise<{ studentId: string; userId: string; admissionNumber: string }> {
+  const prisma = app.get(PrismaService);
+  const suffix = Math.floor(100_000 + Math.random() * 899_999).toString();
+  const admissionNumber = 'E2E-' + suffix;
+
+  const user = await prisma.user.create({
+    data: {
+      firstName,
+      lastName: 'Pupil',
+      // A username satisfies the "at least one login identifier" CHECK.
+      username: 'e2e-' + suffix,
+      status: 'INVITED',
+    },
+    select: { id: true },
+  });
+
+  const student = await prisma.student.create({
+    data: {
+      userId: user.id,
+      admissionNumber,
+      currentLevelId: levelId,
+      admissionDate: new Date(),
+      status: 'ACTIVE',
+    },
+    select: { id: true },
+  });
+
+  return { studentId: student.id, userId: user.id, admissionNumber };
+}
+
+export async function linkGuardian(
+  app: INestApplication,
+  studentId: string,
+  guardianUserId: string,
+  status: 'ACTIVE' | 'REVOKED' | 'SUSPENDED' | 'PENDING' = 'ACTIVE',
+): Promise<void> {
+  const prisma = app.get(PrismaService);
+  await prisma.studentGuardian.create({
+    data: {
+      studentId,
+      guardianUserId,
+      relationship: 'MOTHER',
+      status,
+      linkedVia: 'ADMIN_CREATED',
+    },
+  });
+}
+
+/** Guardian links are FK RESTRICT, so they must go before the students. */
+export async function cleanupStudents(
+  app: INestApplication,
+  studentIds: string[],
+  studentUserIds: string[],
+): Promise<void> {
+  if (studentIds.length === 0) return;
+  const prisma = app.get(PrismaService);
+  await prisma.studentGuardian.deleteMany({ where: { studentId: { in: studentIds } } });
+  await prisma.student.deleteMany({ where: { id: { in: studentIds } } });
+  await prisma.user.updateMany({
+    where: { id: { in: studentUserIds } },
+    data: { deletedAt: new Date(), status: 'DEACTIVATED' },
+  });
+}
