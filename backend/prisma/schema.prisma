@@ -170,8 +170,8 @@ model User {
   createdUsers User[] @relation("UserCreatedBy")
 
   preferences                 UserPreference?
-  invitationsIssued           UserInvitation[]         @relation("InvitationInvitedBy")
-  invitation                  UserInvitation?          @relation("InvitationUser")
+  invitationsIssued           UserInvitation[]          @relation("InvitationInvitedBy")
+  invitation                  UserInvitation?           @relation("InvitationUser")
   sessions                    AuthSession[]
   trustedDevices              TrustedDevice[]
   mfaFactors                  MfaFactor[]
@@ -179,9 +179,9 @@ model User {
   verificationCodes           VerificationCode[]
   loginAttempts               LoginAttempt[]
   consents                    ConsentRecord[]
-  roleAssignments             UserRoleAssignment[]     @relation("AssignmentUser")
-  rolesGranted                UserRoleAssignment[]     @relation("AssignmentGrantedBy")
-  rolesRevoked                UserRoleAssignment[]     @relation("AssignmentRevokedBy")
+  roleAssignments             UserRoleAssignment[]      @relation("AssignmentUser")
+  rolesGranted                UserRoleAssignment[]      @relation("AssignmentGrantedBy")
+  rolesRevoked                UserRoleAssignment[]      @relation("AssignmentRevokedBy")
   rolesCreated                Role[]
   permissionGrants            RolePermission[]
   // §6 and §7 back-relations. Prisma requires both sides of every relation.
@@ -189,19 +189,24 @@ model User {
   facultiesDeaned             Faculty[]
   departmentsHeaded           Department[]
   staffProfile                StaffProfile?
-  contactVisibilityUpdated    StaffContactVisibility[] @relation("ContactVisibilityUpdatedBy")
-  contactVisibilityRestricted StaffContactVisibility[] @relation("ContactVisibilityRestrictedBy")
+  contactVisibilityUpdated    StaffContactVisibility[]  @relation("ContactVisibilityUpdatedBy")
+  contactVisibilityRestricted StaffContactVisibility[]  @relation("ContactVisibilityRestrictedBy")
   studentRecord               Student?
-  guardianOf                  StudentGuardian[]        @relation("GuardianLink")
-  guardianLinksApproved       StudentGuardian[]        @relation("GuardianLinkApprovedBy")
-  guardianLinksRevoked        StudentGuardian[]        @relation("GuardianLinkRevokedBy")
-  linkCodesIssued             LinkCode[]               @relation("LinkCodeIssuedBy")
-  linkCodesRedeemed           LinkCode[]               @relation("LinkCodeRedeemedBy")
-  linkRequestsMade            GuardianLinkRequest[]    @relation("LinkRequestRequester")
-  linkRequestsReviewed        GuardianLinkRequest[]    @relation("LinkRequestReviewedBy")
-  classesTaught               ClassGroup[]             @relation("ClassTeacher")
-  classEnrollmentsCreated     ClassGroupEnrollment[]   @relation("ClassEnrollmentCreatedBy")
-  courseEnrollmentsCreated    CourseEnrollment[]       @relation("CourseEnrollmentRegisteredBy")
+  guardianOf                  StudentGuardian[]         @relation("GuardianLink")
+  guardianLinksApproved       StudentGuardian[]         @relation("GuardianLinkApprovedBy")
+  guardianLinksRevoked        StudentGuardian[]         @relation("GuardianLinkRevokedBy")
+  linkCodesIssued             LinkCode[]                @relation("LinkCodeIssuedBy")
+  linkCodesRedeemed           LinkCode[]                @relation("LinkCodeRedeemedBy")
+  linkRequestsMade            GuardianLinkRequest[]     @relation("LinkRequestRequester")
+  linkRequestsReviewed        GuardianLinkRequest[]     @relation("LinkRequestReviewedBy")
+  classesTaught               ClassGroup[]              @relation("ClassTeacher")
+  classEnrollmentsCreated     ClassGroupEnrollment[]    @relation("ClassEnrollmentCreatedBy")
+  courseEnrollmentsCreated    CourseEnrollment[]        @relation("CourseEnrollmentRegisteredBy")
+  offeringTeachersAssigned    CourseOfferingTeacher[]   @relation("OfferingTeacherAssignedBy")
+  sessionsTaught              ClassSession[]            @relation("SessionTaughtBy")
+  attendanceSubmitted         ClassSession[]            @relation("AttendanceSubmittedBy")
+  attendanceRecorded          StudentAttendanceRecord[] @relation("AttendanceRecordedBy")
+  attendanceUpdated           StudentAttendanceRecord[] @relation("AttendanceUpdatedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -953,9 +958,10 @@ model StaffProfile {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  user              User                    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  department        Department?             @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  contactVisibility StaffContactVisibility?
+  user                User                    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  department          Department?             @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  contactVisibility   StaffContactVisibility?
+  teachingAssignments CourseOfferingTeacher[]
 
   @@index([departmentId, employmentStatus])
   @@index([primaryLevelId, employmentStatus])
@@ -1040,6 +1046,7 @@ model Student {
   linkRequests      GuardianLinkRequest[]
   classEnrollments  ClassGroupEnrollment[]
   courseEnrollments CourseEnrollment[]
+  attendanceRecords StudentAttendanceRecord[]
 
   @@index([currentLevelId, status])
   @@index([currentProgrammeId])
@@ -1432,6 +1439,8 @@ model CourseOffering {
   course         Course         @relation(fields: [courseId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
 
   enrollments CourseEnrollment[]
+  teachers    CourseOfferingTeacher[]
+  sessions    ClassSession[]
 
   @@unique([academicPeriodId, courseId, sectionCode])
   /// Composite-FK target for enrollments.
@@ -1497,8 +1506,151 @@ model CourseEnrollment {
 
   // Raw SQL adds: UNIQUE (student_id, academic_period_id, course_id)
   // WHERE status <> 'DROPPED' — no taking the same course twice at once.
+  attendanceRecords StudentAttendanceRecord[]
+
   @@unique([studentId, courseOfferingId])
   @@index([courseOfferingId])
   @@index([studentId, academicPeriodId])
   @@map("course_enrollments")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §7 Teacher assignments
+//
+// Marks entry and attendance rights come from HERE, via the ASSIGNED access
+// condition. History is kept rather than deleted, so a teacher unassigned
+// mid-term loses entry rights immediately while the record of who taught what
+// survives for the audit trail.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum OfferingTeacherRole {
+  LEAD
+  CO_TEACHER
+  ASSISTANT
+
+  @@map("offering_teacher_role")
+}
+
+model CourseOfferingTeacher {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  courseOfferingId String @map("course_offering_id") @db.Uuid
+  teacherUserId    String @map("teacher_user_id") @db.Uuid
+
+  role          OfferingTeacherRole @default(LEAD)
+  /// A co-teacher may be present without holding the marks pen.
+  canEnterMarks Boolean             @default(true) @map("can_enter_marks")
+
+  assignedById String    @map("assigned_by") @db.Uuid
+  /// Set rather than deleting the row: rights end, history remains.
+  unassignedAt DateTime? @map("unassigned_at") @db.Timestamptz(6)
+
+  offering   CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// References the staff profile, not the user, so only staff can be assigned.
+  teacher    StaffProfile   @relation(fields: [teacherUserId], references: [userId], onDelete: Restrict, onUpdate: Restrict)
+  assignedBy User           @relation("OfferingTeacherAssignedBy", fields: [assignedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Raw SQL adds the partial unique and the partial index on teacher_user_id
+  // WHERE unassigned_at IS NULL — the lookup every teacher request makes.
+  @@index([courseOfferingId])
+  @@map("course_offering_teachers")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §10 Student attendance
+//
+// A SESSION is a dated instance of a lesson. A RECORD is one student's mark in
+// one session. Records reference the ENROLLMENT rather than the student, which
+// is what keeps a register from containing someone who never took the subject.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum ClassSessionStatus {
+  SCHEDULED
+  HELD
+  CANCELLED
+
+  @@map("class_session_status")
+}
+
+enum AttendanceMark {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+
+  @@map("attendance_mark")
+}
+
+model ClassSession {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  courseOfferingId String @map("course_offering_id") @db.Uuid
+  /// Carried for per-period queries without a join.
+  academicPeriodId String @map("academic_period_id") @db.Uuid
+
+  sessionDate DateTime @map("session_date") @db.Date
+  startTime   DateTime @map("start_time") @db.Time(0)
+  endTime     DateTime @map("end_time") @db.Time(0)
+
+  /// Substitute teacher support: who actually took the lesson.
+  taughtByUserId String? @map("taught_by_user_id") @db.Uuid
+
+  status             ClassSessionStatus @default(SCHEDULED)
+  cancellationReason String?            @map("cancellation_reason")
+
+  /// Null plus a past start time is the teacher's "attendance still to take"
+  /// list — the single most-used query on a teacher's dashboard.
+  attendanceSubmittedAt   DateTime? @map("attendance_submitted_at") @db.Timestamptz(6)
+  attendanceSubmittedById String?   @map("attendance_submitted_by") @db.Uuid
+
+  offering              CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  taughtBy              User?          @relation("SessionTaughtBy", fields: [taughtByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  attendanceSubmittedBy User?          @relation("AttendanceSubmittedBy", fields: [attendanceSubmittedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  attendanceRecords StudentAttendanceRecord[]
+
+  @@index([courseOfferingId, sessionDate])
+  @@index([sessionDate])
+  @@map("class_sessions")
+}
+
+model StudentAttendanceRecord {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  classSessionId     String   @map("class_session_id") @db.Uuid
+  /// References the ENROLLMENT, not the student directly. A trigger checks the
+  /// enrollment belongs to the same offering as the session, so a register
+  /// cannot contain a pupil who never took the subject.
+  courseEnrollmentId String   @map("course_enrollment_id") @db.Uuid
+  /// Carried for fast per-student history.
+  studentId          String   @map("student_id") @db.Uuid
+  sessionDate        DateTime @map("session_date") @db.Date
+  academicPeriodId   String   @map("academic_period_id") @db.Uuid
+
+  status      AttendanceMark
+  minutesLate Int?           @map("minutes_late") @db.SmallInt
+  excuseNote  String?        @map("excuse_note")
+
+  recordedById String  @map("recorded_by") @db.Uuid
+  updatedById  String? @map("updated_by") @db.Uuid
+  /// Optimistic concurrency: two teachers editing one register do not
+  /// silently overwrite each other.
+  version      Int     @default(1)
+
+  session    ClassSession     @relation(fields: [classSessionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  enrollment CourseEnrollment @relation(fields: [courseEnrollmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student    Student          @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User             @relation("AttendanceRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy  User?            @relation("AttendanceUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([classSessionId, studentId])
+  @@index([studentId, sessionDate])
+  @@index([courseEnrollmentId])
+  @@map("student_attendance_records")
 }

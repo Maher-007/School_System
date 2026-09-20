@@ -142,6 +142,35 @@ export class PermissionsGuard implements CanActivate {
     return links.map((link) => link.studentId);
   }
 
+  /**
+   * The offerings this teacher currently teaches.
+   *
+   * Live assignments only. A teacher handed a class over mid-term must lose
+   * marks entry and attendance immediately, which is why unassigned_at is
+   * filtered here rather than relied upon at write time.
+   */
+  private async resolveAssignedOfferings(teacherUserId: string): Promise<string[]> {
+    const rows = await this.prisma.courseOfferingTeacher.findMany({
+      where: { teacherUserId, unassignedAt: null },
+      select: { courseOfferingId: true },
+    });
+    return rows.map((row) => row.courseOfferingId);
+  }
+
+  /**
+   * Classes where this user is the form master.
+   *
+   * Separate from teaching assignments: a class teacher sees the whole class
+   * and signs its reports without necessarily teaching every subject in it.
+   */
+  private async resolveClassTeacherGroups(userId: string): Promise<string[]> {
+    const rows = await this.prisma.classGroup.findMany({
+      where: { classTeacherUserId: userId },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
+  }
+
   private hasFreshStepUp(request: AuthenticatedRequest): boolean {
     const verifiedAt = request.auth.stepUpVerifiedAt;
     if (!verifiedAt) return false;
@@ -157,6 +186,17 @@ export class PermissionsGuard implements CanActivate {
     const linkedStudentIds =
       condition === 'LINKED_CHILD' ? await this.resolveLinkedStudents(request.auth.userId) : [];
 
+    // ASSIGNED means "only what this teacher actually teaches". Both lists are
+    // resolved from live rows only, so removing a teacher from a class takes
+    // effect on their next request rather than at token expiry.
+    const [assignedOfferingIds, classTeacherOfClassGroupIds] =
+      condition === 'ASSIGNED'
+        ? await Promise.all([
+            this.resolveAssignedOfferings(request.auth.userId),
+            this.resolveClassTeacherGroups(request.auth.userId),
+          ])
+        : [[], []];
+
     return {
       userId: request.auth.userId,
       baseRole: request.role.baseRole,
@@ -169,8 +209,8 @@ export class PermissionsGuard implements CanActivate {
       // matters (see the note in access-scope.ts). Redis caching per session,
       // invalidated on writes to that table, is still to come (schema §28).
       linkedStudentIds,
-      assignedOfferingIds: [],
-      classTeacherOfClassGroupIds: [],
+      assignedOfferingIds,
+      classTeacherOfClassGroupIds,
     };
   }
 }
