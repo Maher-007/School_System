@@ -8,6 +8,7 @@ import { AuthModule } from './auth/auth.module';
 import { validateEnv, type Env } from './config/env';
 import { HealthModule } from './health/health.module';
 import { MeModule } from './me/me.module';
+import { UsersModule } from './users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 
@@ -82,6 +83,7 @@ import { RedisModule } from './redis/redis.module';
     AuthModule,
     HealthModule,
     MeModule,
+    UsersModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
