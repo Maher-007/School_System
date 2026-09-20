@@ -1,0 +1,3931 @@
+# School Management System — Phase 0.1: Database Schema Proposal
+
+| | |
+|---|---|
+| **Status** | DRAFT — awaiting your approval. No application code has been written. |
+| **Version** | 0.1 · 19 September 2026 |
+| **Scope** | Every table, column, type, constraint, index and relationship for all modules in the brief (brief sections 1–22). |
+| **Next step after approval** | Phase 0.2 — API surface (endpoints, permissions, request/response shapes). |
+
+## How to review this document
+
+1. Read **§1 (summary)** and **§3 (the hard parts)** first. Those are the decisions that are expensive to change once code and data exist: terms vs semesters, the fee ledger, the audit log, scheduling invariants, and data isolation.
+2. Answer the **open decisions in §25 (D1–D6)** and correct any of the **numbered assumptions in §24 (A1–A44)**. You can reply by number, e.g. "A4: use 1 decimal place" or "D3: Hubtel".
+3. Skim the module chapters (§4–§23) for anything that doesn't match how your institution works. Each table lists its purpose, columns, constraints and indexes.
+
+---
+
+## 1. Summary
+
+- **Database:** PostgreSQL 17, one database. **172 tables and 3 views** across 20 modules (§4–§23). Two of those tables sit in a separate `audit` schema that the application can write to but can never change or delete from.
+- **Terms vs semesters:** each **level** declares whether it uses `TERM` or `SEMESTER`. A single `academic_periods` table holds both kinds. Composite foreign keys mean the database itself rejects a semester attached to a JHS level or a GPA field filled in on a JHS report. Nothing downstream hardcodes either model (§3.1).
+- **Scheduling correctness is enforced by the database**, not only by the solver. PostgreSQL *exclusion constraints* make it impossible to store a double-booked teacher, room or class, a student with two exams at once, an invigilator in two places, or a double-booked appointment slot. A solver bug or a bad drag-and-drop edit fails loudly instead of saving silently (§3.4).
+- **Fees use an append-only ledger in integer pesewas.** Nothing is ever updated or deleted. Corrections are counter-entries. Four independent unique constraints make a duplicate webhook unable to credit an account twice (§3.2).
+- **Audit log:** append-only, hash-chained so tampering is detectable, partitioned by month, and stored in its own schema with INSERT/SELECT-only grants (§3.3).
+- **Authorization:** a role → permission matrix stored in the database, with *scopes* (institution / level / faculty / department / class) and a fixed set of *access conditions* (anything in scope / only what I'm assigned / only my linked children / only myself). Parents and students can read academic results only from **published, frozen snapshot tables**. That makes seeing a draft impossible by structure, not a filter someone could forget (§3.5).
+- **Published academic records are immutable snapshots.** Later changes to the course catalogue, grading scale or teacher assignments never rewrite a published report or a transcript. Amendments create a new, audited version.
+- **Verified, not just designed.** The riskiest constraint patterns in §3 were run against a live PostgreSQL instance: 32 checks (e.g. a semester under a JHS level rejected, a teacher double-booked across levels rejected, option-block electives allowed, a lesson swap validated at commit, a duplicate payment credit rejected, ledger UPDATE/DELETE blocked) and all 32 passed. The full DDL is written only after you approve this design.
+
+## 2. Stack assumptions this schema is written against
+
+| Choice | Assumed | Why it matters to the schema |
+|---|---|---|
+| Database | PostgreSQL 17 (18 also fine) | Exclusion constraints, range types, partial and `NULLS NOT DISTINCT` unique indexes, partitioning, generated columns |
+| Extensions | `pgcrypto`, `citext`, `btree_gist`, `pg_trgm`, `vector` (pgvector, optional) | Hashing, case-insensitive emails, exclusion constraints that mix `=` with `&&`, fuzzy name search, chatbot retrieval |
+| ORM | Prisma (recommended, see D2) | Tables, relations and enums in `schema.prisma`. Everything Prisma cannot express goes in hand-written SQL inside the same migration: CHECK, partial unique, exclusion, triggers, partitions, generated range columns, grants. |
+| Backend | NestJS + TypeScript (recommended, see D1) | Does not change the schema; module boundaries below map 1:1 to Nest modules |
+| Queue | BullMQ on Redis | Redis owns queue mechanics. Postgres keeps only user-visible job records (`job_runs`). |
+
+## 2.1 Conventions (apply everywhere unless a table says otherwise)
+
+**Naming.** `snake_case`, plural table names, foreign keys named `<entity>_id`, enum values `UPPER_SNAKE`. Prisma models are singular PascalCase mapped with `@@map`.
+
+**Nullability.** Every column is **NOT NULL unless marked `null`** in the tables below.
+
+**Standard columns.** A row marked **std** means:
+`id uuid PK` (UUIDv7, time-ordered, generated by the app), `created_at timestamptz NOT NULL DEFAULT now()`, `updated_at timestamptz NOT NULL DEFAULT now()`.
+**std-append** means `id` + `created_at` only. These are append-only tables with no `updated_at`, because rows never change.
+Internal UUIDs are never shown to parents or students or in chatbot output. Human-facing references use separate, human-readable numbers such as `INV-2026-000123` and `FB-2026-000045`.
+
+**Foreign keys.** `→ table` means a FK to `table(id)` with `ON DELETE RESTRICT`. `(cascade)` marks the few pure child rows that are deleted with their parent. **Every FK column gets a B-tree index** unless it is already the leading column of another index or unique constraint. Those automatic FK indexes are not repeated in the tables below. Only extra indexes are listed.
+
+**Money.** `bigint` in minor units (pesewas), always paired with `currency char(3)` (default `GHS`). No floating point anywhere near money.
+
+**Scores.** Raw marks are `numeric(6,2)`. Percentages and totals are `numeric(5,2)` (0.00–100.00). Grade points are `numeric(3,2)`. GPA and CGPA are `numeric(4,2)`, stored alongside the exact `quality_points` and `credits` they were computed from, so they can always be recomputed.
+
+**Time.** Instants are `timestamptz` stored in UTC. Calendar days are `date`. Bell times and office hours are `time`, interpreted in the institution's timezone (`Africa/Accra`, UTC+0, no DST). Client-supplied timestamps are never trusted for clock-in, attendance or payments.
+
+**Phones and emails.** Phones are `text` in E.164 with `CHECK (x ~ '^\+[1-9][0-9]{7,14}$')`, defaulting to +233 at input. Emails are `citext` with a basic format CHECK. Full validation happens in the app with Zod.
+
+**Enums vs lookup tables.** Closed sets that code branches on are Postgres enums (listed at the top of each module). Sets an admin should be able to extend are lookup tables: fee categories, calendar event types, complaint categories, media categories.
+
+**Deletion tiers.**
+
+| Tier | Tables (examples) | Rule |
+|---|---|---|
+| Append-only | `ledger_entries`, `audit.audit_logs`, `staff_clock_events`, `payment_transaction_events`, `transcript_access_logs`, `login_attempts` | A trigger blocks UPDATE and DELETE, and the runtime DB role has no UPDATE/DELETE grant. Corrections are new rows. |
+| Frozen once published | `report_cards`, `report_card_lines`, `transcripts`, issued `invoices`/`invoice_lines`, `timetable_versions` | A trigger blocks edits once the status is published or issued. Changes go through an audited amendment or reissue flow. |
+| Soft delete | `users`, `students`, and master data referenced by records | `deleted_at timestamptz null`. Unique indexes are partial (`WHERE deleted_at IS NULL`). |
+| Retire, don't delete | courses, rooms, programmes, grading scales | `is_active` or `status = RETIRED`. FK `RESTRICT` makes deleting anything that history points to impossible. |
+| Hard delete (retention jobs only) | expired OTPs, used refresh tokens, idempotency keys | Purged by scheduled jobs after their retention window. |
+
+**Optimistic concurrency.** Rows that people edit concurrently carry `version int NOT NULL DEFAULT 1` and are updated with `WHERE version = :expected`: marks, attendance, timetable entries, invoices, report cards.
+
+**Secrets and encryption.**
+
+- Passwords: argon2id.
+- Tokens, OTPs, recovery codes and link codes: stored only as SHA-256 or HMAC-SHA256 hashes, with a server-side pepper for short codes.
+- A few fields get app-level AES-256-GCM encryption, with a `*_key_version` column so keys can be rotated: TOTP secrets, gateway and SMS credentials, and student welfare notes.
+- Everything else is protected by volume encryption plus encrypted backups.
+
+**Database roles.**
+
+- `sms_owner` runs migrations.
+- `sms_app` is the runtime role. It has no DDL rights and no UPDATE/DELETE on append-only tables, and only INSERT/SELECT on the `audit` schema.
+- `sms_reporting` is read-only, for exports and analytics replicas.
+
+---
+
+## 3. The hard parts (read these first)
+
+### 3.1 Terms vs semesters, without forcing one model on both levels
+
+A **level** (JHS, SHS, University) carries `period_type ∈ {TERM, SEMESTER}`. Everything time-bound hangs off one table, `academic_periods`, whose rows are either terms or semesters depending on their level. Downstream tables (offerings, enrollments, attendance, marks, reports, invoices) reference `academic_period_id` and never need to know which kind it is. Where behaviour *does* differ, the difference lives in nullable columns guarded by CHECK constraints. Those constraints can only be written because `period_type` is carried down through **composite foreign keys**:
+
+```
+levels            UNIQUE (id, period_type)
+academic_periods  FK (level_id, period_type) → levels (id, period_type)
+                  UNIQUE (id, level_id, period_type)
+course_offerings  FK (academic_period_id, level_id, period_type) → academic_periods (id, level_id, period_type)
+                  CHECK ((period_type = 'SEMESTER') = (credit_hours IS NOT NULL))
+report_cards      FK (academic_period_id, level_id, period_type) → academic_periods (…)
+                  CHECK (status <> 'PUBLISHED' OR period_type = 'TERM' OR semester_gpa IS NOT NULL)
+```
+
+The database therefore cannot hold a semester under JHS, a University offering without credit hours, or a published University result without a GPA. Changing a level's `period_type` after periods exist is blocked by `ON UPDATE RESTRICT`.
+
+| Concern | JHS / SHS (`TERM`) | University (`SEMESTER`) | Where it lives |
+|---|---|---|---|
+| Period | Term 1–3 | Semester 1–2, optional Summer | `academic_periods.period_type`, `.kind` |
+| Teaching load | periods per week | credit hours (GPA weight) **and** contact periods per week (timetabling) | `course_offerings.periods_per_week`, `.credit_hours` |
+| Who takes a course | a whole class ("SHS 2 Science A") | programme cohort + individual registration | `class_groups`, `course_offering_audiences`, `course_enrollments` |
+| Grading | grade bands (e.g. 1–9, A1–F9) | grade points → GPA / CGPA | `grading_scales.scale_type` |
+| Termly result | Terminal report with class positions | Semester result with GPA, CGPA, credits | `report_cards` (both column sets, CHECK by `period_type`) |
+| Transcript | subject history across terms/years | GPA per semester + CGPA | `transcripts`, built only from published `report_card_lines` |
+
+The same composite-FK pattern stops cross-level mix-ups elsewhere: a course, its offering, its period and its class group must all belong to the same level (`level_id` is carried down and FK-checked).
+
+### 3.2 The fee ledger
+
+```mermaid
+erDiagram
+  STUDENTS ||--|| FEE_ACCOUNTS : has
+  FEE_ACCOUNTS ||--o{ INVOICES : bills
+  INVOICES ||--o{ INVOICE_LINES : itemises
+  INVOICES ||--o{ INVOICE_INSTALMENTS : "split into"
+  FEE_ACCOUNTS ||--o{ LEDGER_ENTRIES : "append-only history"
+  PAYMENT_TRANSACTIONS ||--o| PAYMENTS : "confirmed as"
+  PAYMENT_TRANSACTIONS ||--o{ PAYMENT_TRANSACTION_EVENTS : "status trail"
+  PAYMENTS ||--o{ PAYMENT_ALLOCATIONS : "applied to"
+  INVOICES ||--o{ PAYMENT_ALLOCATIONS : "paid by"
+  PAYMENTS ||--o{ REFUNDS : "refunded by"
+  PAYMENTS ||--o{ LEDGER_ENTRIES : "posts"
+```
+
+- **One fee account per student.** `balance_minor = Σ debits − Σ credits`. Positive means the student owes; negative means credit carried forward.
+- **Every money event is a ledger entry.** Entries are never updated or deleted, by trigger and by grants.
+
+| Event | Entry |
+|---|---|
+| Invoice issued | one `INVOICE_CHARGE` DEBIT per line, one `DISCOUNT_CREDIT` CREDIT per discount |
+| Payment confirmed (webhook-verified or offline-recorded) | `PAYMENT` CREDIT |
+| Refund completed | `REFUND` DEBIT |
+| Charge-back or payment reversed | `PAYMENT_REVERSAL` DEBIT with `reverses_entry_id` |
+| Invoice voided | `INVOICE_VOID` CREDIT entries reversing each charge |
+| Manual correction (two-person approved) | `ADJUSTMENT_DEBIT` / `ADJUSTMENT_CREDIT` / `WRITE_OFF` |
+
+- **Serialised per account.** A posting locks the `fee_accounts` row (`SELECT … FOR UPDATE`), assigns the next `entry_number`, writes `balance_after_minor`, and chains `entry_hash = sha256(prev_hash ‖ canonical(entry))`. A nightly reconciliation job recomputes every balance from entries, re-verifies the hash chain, and raises a `security_alerts` row on any mismatch.
+- **Money truth vs allocation.** The ledger says *how much* is owed. `payment_allocations` says *which invoice or instalment* a payment covered, which drives invoice status ("paid in full", "overdue"). Unallocated money is account credit and is auto-allocated to the next invoice.
+- **Idempotency: four independent guards.** A duplicate or replayed webhook cannot double-credit:
+  1. `payment_transactions.reference` UNIQUE (our reference, sent to the gateway)
+  2. `webhook_events (provider, dedupe_key)` UNIQUE, so a replayed webhook is recorded once and ignored after that
+  3. `payments.payment_transaction_id` UNIQUE, so one gateway transaction yields at most one payment
+  4. `ledger_entries (payment_id) WHERE entry_type = 'PAYMENT'` UNIQUE, so one payment credits the ledger at most once
+- **The browser return never marks anything paid.** Only a signature-verified webhook, or our own server-side call to the gateway's verify API, can move a transaction to `SUCCEEDED`. Amount or currency mismatches go to `AMOUNT_MISMATCH` for human review and are never auto-credited.
+- **No card data columns exist.** At most card brand + last 4 and a masked MoMo number are stored, as returned by the gateway for receipts.
+
+### 3.3 The audit log
+
+- Lives in a separate Postgres schema, `audit`. The runtime role has **INSERT and SELECT only**, and a trigger rejects UPDATE/DELETE even for the owner role outside a documented maintenance procedure.
+- **Hash-chained.** `row_hash = sha256(prev_hash ‖ canonical_json(row))`, written under a transaction-scoped advisory lock. Audit writes are low-volume (sensitive actions only), so serialising them is cheap. A daily job re-verifies the chain and writes an anchor digest (`audit.audit_anchors`) that can be exported off-box. Rewriting history would require rewriting every later row and the external anchor.
+- **Partitioned monthly** on `occurred_at`, so archiving old years is a partition detach, not a mass delete.
+- **Before/after values** are captured for sensitive changes: grades after publishing, role changes, fee adjustments, settings. A key deny-list (`password`, `otp`, `code`, `token`, `secret`, `card`, `cvv`, `pin`, `authorization`) is stripped by the writer, and a unit test asserts it.
+- **No FKs to live tables**, deliberately. The log must outlive anything it mentions, so references are logical (`target_type`, `target_id`).
+- Domain-specific access logs sit beside it where the brief asks for them: `transcript_access_logs` and `data_exports`.
+
+### 3.4 Scheduling invariants enforced by the database
+
+The solvers (timetable, exam, invigilation) are responsible for *finding* a good schedule and for soft preferences. The database is responsible for **never storing an invalid one**:
+
+| Invariant | Table | Constraint |
+|---|---|---|
+| No teacher, room or class double-booked in the class timetable, **across levels**, only where two periods' dates actually overlap | `timetable_resource_bookings` | `EXCLUDE USING gist (resource_type WITH =, resource_id WITH =, week_minutes WITH &&, effective_dates WITH &&, parallel_key WITH <>) DEFERRABLE` |
+| No student sits two papers at once | `exam_candidates` | `EXCLUDE USING gist (student_id WITH =, sitting WITH &&) WHERE (sitting IS NOT NULL)` |
+| No invigilator in two rooms at once | `invigilation_assignments` | `EXCLUDE USING gist (teacher_user_id WITH =, sitting WITH &&) WHERE (status = 'ACTIVE')` |
+| No exam room double-booked (across exam periods and levels) | `exam_venue_sessions` | `EXCLUDE USING gist (room_id WITH =, sitting WITH &&)` |
+| Exam venue capacity | `exam_venue_allocations` | deferrable constraint trigger: Σ candidates per venue session ≤ `rooms.exam_capacity` |
+| Terms or semesters of one level never overlap | `academic_periods` | `EXCLUDE USING gist (level_id WITH =, dates WITH &&)` |
+| A staff member's bookable slots never overlap; a slot is never double-booked | `availability_slots`, `appointments` | exclusion + partial UNIQUE on active appointment per slot |
+| Staff leave never overlaps | `staff_leave` | exclusion on `(staff_user_id, dates)` for approved leave |
+
+How the timetable constraint works:
+
+- `week_minutes` is an `int4range` of minutes-since-Monday-00:00. For example, Tuesday 08:00–08:40 is `[2400, 2440)`.
+- Conflicts are checked on real clock times, so JHS and SHS bell schedules with different period lengths are still compared correctly.
+- `effective_dates` is the entry's validity window, so a University semester and an SHS term only conflict where their dates overlap.
+- `parallel_key` lets elective **option blocks** share a class's time slot (A18). For every other booking, `parallel_key` is the booking's own unique key, so any overlap conflicts.
+- Constraints are `DEFERRABLE`, so a **swap** of two lessons validates at commit rather than failing halfway.
+- The API pre-checks every manual edit and returns a plain-language conflict list ("Mr Mensah is already teaching SHS 2A at this time"). The constraint is the backstop that makes a UI or solver bug unable to persist a clash.
+
+### 3.5 Data isolation (who can see which child)
+
+A request is authorized in two steps, both in code, before any data is read:
+
+1. **Permission.** The user's active role assignments grant permission `P` with an access condition.
+2. **Row entitlement.** The condition is turned into a mandatory `WHERE` clause by the repository layer:
+
+| Condition | Meaning | Resolved through |
+|---|---|---|
+| `ANY_IN_SCOPE` | anything inside the assignment's scope | `user_role_assignments.scope_type/scope_id` → level / faculty / department / class group |
+| `ASSIGNED` | only what the user is assigned to | `course_offering_teachers`, `class_groups.class_teacher_user_id`, `invigilation_assignments` |
+| `LINKED_CHILD` | only the parent's own children | `student_guardians WHERE status = 'ACTIVE'` |
+| `SELF` | only the user's own records | `students.user_id`, `staff_profiles.user_id` |
+
+- Repository methods for sensitive models **require** an `AccessScope` argument. There is no unscoped variant, and a lint rule forbids calling Prisma directly from controllers.
+- Integration tests attempt cross-family, cross-class and cross-level reads and writes for every endpoint and assert they fail.
+- **Structural protection against drafts.** Parent and student read paths query only the frozen published tables (`report_cards` with `status = 'PUBLISHED'`, `report_card_lines`, `report_card_line_components`, `offering_result_stats`, `student_period_insights`). They never query `marks` or `course_results`, so draft marks are unreachable from those roles rather than merely filtered out.
+- **The chatbot** calls the same service layer with the user's own `AccessScope`. It has no privileged database role.
+- **Optional defence in depth:** PostgreSQL Row-Level Security on the most sensitive tables (decision D5).
+
+```mermaid
+erDiagram
+  LEVELS ||--o{ ACADEMIC_PERIODS : "TERM or SEMESTER"
+  ACADEMIC_YEARS ||--o{ ACADEMIC_PERIODS : contains
+  LEVELS ||--o{ COURSES : catalogues
+  ACADEMIC_PERIODS ||--o{ COURSE_OFFERINGS : runs
+  COURSES ||--o{ COURSE_OFFERINGS : "offered as"
+  COURSE_OFFERINGS ||--o{ COURSE_OFFERING_TEACHERS : "taught by"
+  COURSE_OFFERINGS ||--o{ COURSE_OFFERING_AUDIENCES : "for class"
+  CLASS_GROUPS ||--o{ COURSE_OFFERING_AUDIENCES : attends
+  STUDENTS ||--o{ CLASS_GROUP_ENROLLMENTS : "belongs to"
+  STUDENTS ||--o{ COURSE_ENROLLMENTS : "registered in"
+  COURSE_OFFERINGS ||--o{ COURSE_ENROLLMENTS : enrols
+  COURSE_ENROLLMENTS ||--o{ MARKS : scored
+  COURSE_ENROLLMENTS ||--o| COURSE_RESULTS : totals
+  COURSE_ENROLLMENTS ||--o{ STUDENT_ATTENDANCE_RECORDS : attends
+  STUDENTS ||--o{ REPORT_CARDS : receives
+  REPORT_CARDS ||--o{ REPORT_CARD_LINES : "frozen snapshot"
+  STUDENTS ||--o{ STUDENT_GUARDIANS : "linked to"
+  STUDENTS ||--o{ TRANSCRIPTS : issued
+```
+
+---
+
+## 4. Identity, authentication & sessions
+
+**Enums**
+- `user_status`: `INVITED` (created by an admin, not yet activated), `PENDING_VERIFICATION` (self-registered, contact not verified: restricted access), `ACTIVE`, `SUSPENDED`, `DEACTIVATED`
+- `gender`: `FEMALE`, `MALE`, `OTHER`, `UNDISCLOSED`
+- `theme_preference`: `LIGHT`, `DARK`, `SYSTEM`
+- `mfa_factor_type`: `TOTP`, `SMS`
+- `otp_purpose`: `VERIFY_EMAIL`, `VERIFY_MOBILE`, `LOGIN_2FA`, `STEP_UP`, `PASSWORD_RESET`, `CONTACT_CHANGE`
+- `otp_channel`: `SMS`, `EMAIL`
+- `session_revoke_reason`: `LOGOUT`, `LOGOUT_ALL`, `PASSWORD_CHANGED`, `REFRESH_REUSE_DETECTED`, `ADMIN_REVOKED`, `ACCOUNT_SUSPENDED`
+- `login_outcome`: `SUCCESS`, `BAD_CREDENTIALS`, `LOCKED`, `MFA_REQUIRED`, `MFA_FAILED`, `UNVERIFIED`, `SUSPENDED`, `RATE_LIMITED`
+- `consent_type`: `TERMS_OF_USE`, `PRIVACY_NOTICE`, `COMMUNICATIONS_MONITORING_NOTICE`, `CHATBOT_LOGGING_NOTICE`, `SMS_PROMOTIONAL`, `MEDIA_PUBLICATION`
+
+### `users`
+One row per person. A person may hold several roles (a teacher who is also a parent), so roles live in `user_role_assignments`, not here.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| username | citext | null · login handle for accounts without email or phone (e.g. a JHS pupil logs in with their admission number) |
+| email | citext | null · format CHECK |
+| email_verified_at | timestamptz | null |
+| mobile_e164 | text | null · E.164 CHECK |
+| mobile_verified_at | timestamptz | null |
+| landline_e164 | text | null · E.164 CHECK (home/landline, required at self-registration by the app) |
+| password_hash | text | null · argon2id encoded string; null until an invited user activates |
+| password_changed_at | timestamptz | null |
+| first_name | text | CHECK length 1–100 · used in greetings |
+| middle_name | text | null |
+| last_name | text | CHECK length 1–100 |
+| preferred_name | text | null · overrides first name in greetings if set |
+| date_of_birth | date | null · required for students (service); drives birthday greetings |
+| gender | gender | null |
+| photo_file_id | uuid | null → files |
+| status | user_status | DEFAULT `PENDING_VERIFICATION` |
+| status_reason | text | null |
+| failed_login_count | int | DEFAULT 0 |
+| locked_until | timestamptz | null · exponential back-off lockout |
+| last_login_at | timestamptz | null |
+| token_version | int | DEFAULT 0 · embedded in access tokens; bumping it invalidates all tokens (password change, "log out everywhere") |
+| mfa_enabled | boolean | DEFAULT false |
+| mfa_grace_until | timestamptz | null · deadline to enrol 2FA after being granted a role or permission that requires it |
+| created_by | uuid | null → users (admin who created the account) |
+| deleted_at | timestamptz | null |
+
+- UNIQUE `(email) WHERE deleted_at IS NULL`; UNIQUE `(mobile_e164) WHERE deleted_at IS NULL`; UNIQUE `(username) WHERE deleted_at IS NULL`
+- CHECK `(email IS NOT NULL OR mobile_e164 IS NOT NULL OR username IS NOT NULL)`: at least one login identifier
+- Index `(last_name, first_name)`; GIN trigram on `(first_name || ' ' || last_name)` for admin search; index `(status)`
+
+### `user_preferences`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| user_id | uuid | PK → users (cascade) |
+| theme | theme_preference | DEFAULT `SYSTEM` |
+| language | text | DEFAULT `'en'` (BCP-47) |
+| timezone | text | DEFAULT `'Africa/Accra'` |
+| default_student_id | uuid | null → students · a parent's default child; service verifies an ACTIVE guardian link |
+| tours_completed | jsonb | DEFAULT `'{}'` · `{ "PARENT": 2, "TEACHER": 1 }` (tour version completed per role) |
+| dashboard_layout | jsonb | null |
+| updated_at | timestamptz | |
+
+### `user_invitations`
+Staff accounts are created by invitation only. Guardians captured at admission get an invitation too (A33).
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users (placeholder user in status `INVITED`) |
+| email | citext | null |
+| mobile_e164 | text | null |
+| role_id | uuid | → roles |
+| scope_type | scope_type | |
+| scope_id | uuid | null |
+| token_hash | bytea | UNIQUE · SHA-256 of a 256-bit token |
+| invited_by | uuid | → users |
+| expires_at | timestamptz | |
+| accepted_at | timestamptz | null |
+| revoked_at | timestamptz | null |
+
+- CHECK `(email IS NOT NULL OR mobile_e164 IS NOT NULL)`
+
+### `auth_sessions`
+One row per signed-in device or browser. This is what "active sessions" in Security settings lists and revokes.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users |
+| last_seen_at | timestamptz | |
+| expires_at | timestamptz | absolute session lifetime |
+| ip | inet | |
+| user_agent | text | |
+| device_label | text | null · e.g. "Chrome on Android" |
+| trusted_device_id | uuid | null → trusted_devices |
+| mfa_verified_at | timestamptz | null · 2FA completed at login |
+| step_up_verified_at | timestamptz | null · last fresh 2FA challenge; sensitive actions need this within N minutes (setting) |
+| active_role_assignment_id | uuid | null → user_role_assignments · the dashboard context a multi-role user is currently using |
+| revoked_at | timestamptz | null |
+| revoke_reason | session_revoke_reason | null |
+
+- Index `(user_id) WHERE revoked_at IS NULL`
+- Access tokens (JWT, ~10 min) carry `session_id` and `token_version`. A Redis deny-list of revoked session IDs makes logout effective immediately.
+
+### `refresh_tokens`
+Rotating refresh tokens with reuse detection.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| id | uuid | PK |
+| session_id | uuid | → auth_sessions (cascade) |
+| token_hash | bytea | UNIQUE |
+| issued_at | timestamptz | |
+| expires_at | timestamptz | |
+| used_at | timestamptz | null · set when rotated |
+| replaced_by_id | uuid | null → refresh_tokens |
+| revoked_at | timestamptz | null |
+
+- Presenting a token whose `used_at` is already set revokes the whole session (`REFRESH_REUSE_DETECTED`) and raises a `security_alerts` row.
+- Delivered as an `HttpOnly; Secure; SameSite=Strict` cookie, scoped to the refresh path.
+
+### `trusted_devices`
+"Remember this device for 30 days".
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users |
+| token_hash | bytea | UNIQUE |
+| label | text | |
+| user_agent | text | |
+| first_ip | inet | |
+| last_ip | inet | null |
+| last_used_at | timestamptz | null |
+| expires_at | timestamptz | CHECK `expires_at <= created_at + interval '30 days'` |
+| revoked_at | timestamptz | null |
+
+- A trusted device skips the 2FA prompt at login only. It **never** skips step-up for sensitive actions (A39).
+
+### `mfa_factors`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users |
+| type | mfa_factor_type | |
+| label | text | e.g. "Authenticator app", "SMS to +233 24•••67" |
+| totp_secret_enc | bytea | null · AES-256-GCM |
+| totp_key_version | smallint | null |
+| totp_last_used_step | bigint | null · rejects replay of the same 30-second code |
+| phone_e164 | text | null |
+| verified_at | timestamptz | null · enrolment confirmed with a valid code |
+| last_used_at | timestamptz | null |
+| disabled_at | timestamptz | null |
+
+- CHECK `(type = 'TOTP' AND totp_secret_enc IS NOT NULL) OR (type = 'SMS' AND phone_e164 IS NOT NULL)`
+- UNIQUE `(user_id, type) WHERE disabled_at IS NULL`
+
+### `mfa_recovery_codes`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users |
+| batch_id | uuid | regenerating codes invalidates the previous batch |
+| code_hash | bytea | HMAC-SHA256 with pepper; plaintext shown once at enrolment |
+| used_at | timestamptz | null |
+| invalidated_at | timestamptz | null |
+
+- Index `(user_id) WHERE used_at IS NULL AND invalidated_at IS NULL`
+
+### `verification_codes`
+All OTPs and email verification links: sign-up verification, login 2FA by SMS, step-up, password reset, contact change.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | null → users |
+| purpose | otp_purpose | |
+| channel | otp_channel | |
+| destination_hash | bytea | HMAC of normalised phone/email, for per-destination rate limits and cooldown without storing it in plain |
+| destination_masked | text | e.g. `+233 24•••••67` |
+| new_value_enc | bytea | null · CONTACT_CHANGE only: the new email/mobile, applied on successful verification |
+| code_hash | bytea | null · HMAC-SHA256(6-digit code, pepper) |
+| link_token_hash | bytea | null · UNIQUE · email verification links |
+| attempt_count | smallint | DEFAULT 0 |
+| max_attempts | smallint | DEFAULT 5 |
+| expires_at | timestamptz | default +10 minutes |
+| consumed_at | timestamptz | null · single use |
+| invalidated_at | timestamptz | null · superseded by a resend |
+| requested_ip | inet | |
+
+- CHECK `(code_hash IS NOT NULL OR link_token_hash IS NOT NULL)`
+- Index `(destination_hash, purpose, created_at DESC)` for cooldown and rate limits; index `(user_id, purpose) WHERE consumed_at IS NULL`
+- Hard-deleted by a retention job after 30 days
+
+### `login_attempts` (append-only)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| identifier_hash | bytea | HMAC of submitted email/phone/username |
+| user_id | uuid | null → users |
+| ip | inet | |
+| user_agent | text | null |
+| outcome | login_outcome | |
+
+- Index `(identifier_hash, created_at DESC)`, `(ip, created_at DESC)`, `(user_id, created_at DESC)`
+- Feeds lockout back-off and the "repeated failed admin logins" alert. Retention 180 days.
+
+### `consent_records`
+Evidence of notices shown and consents given, for the Data Protection Act 843.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users (who consented) |
+| consent_type | consent_type | |
+| subject_student_id | uuid | null → students · when a guardian consents on behalf of a child (e.g. media publication) |
+| document_version | text | version of the notice/terms shown |
+| granted | boolean | |
+| withdrawn_at | timestamptz | null |
+| ip | inet | null |
+
+- Index `(user_id, consent_type)`; index `(subject_student_id, consent_type)`
+
+---
+
+## 5. Roles & permissions (RBAC)
+
+**Enums**
+- `base_role`: `SUPERADMIN`, `ADMIN`, `TEACHER`, `STUDENT`, `PARENT`
+- `scope_type`: `INSTITUTION`, `LEVEL`, `FACULTY`, `DEPARTMENT`, `CLASS_GROUP`
+- `access_condition`: `ANY_IN_SCOPE`, `ASSIGNED`, `LINKED_CHILD`, `SELF`
+
+**How it resolves.** A user may call an endpoint guarded by permission `P` on resource `R` when they have an active `user_role_assignments` row whose role has `P` in `role_permissions`, and:
+
+- the grant's `access_condition` is satisfied for `R` (§3.5), and
+- for `ANY_IN_SCOPE`, `R` falls inside the assignment's scope.
+
+`SUPERADMIN` holds every permission at `INSTITUTION` scope. Permission *codes* are defined by the code (the code has to check them) and upserted by migration. The superadmin edits the *matrix*, meaning which role gets which permission under which condition, without a code change.
+
+### `roles`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| key | text | UNIQUE · e.g. `SUPERADMIN`, `ADMIN`, `SHS_ADMIN`, `BURSAR`, `HOD`, `TEACHER` |
+| name | text | |
+| description | text | null |
+| base_role | base_role | custom roles (Bursar, SHS Admin) derive from `ADMIN`; HOD derives from `TEACHER` |
+| is_system | boolean | the 5 base roles; cannot be deleted or have `base_role` changed |
+| requires_mfa | boolean | |
+| allowed_scope_types | scope_type[] | e.g. `SHS_ADMIN` → `{LEVEL}`, `HOD` → `{DEPARTMENT}` |
+| is_active | boolean | DEFAULT true |
+| created_by | uuid | null → users |
+
+- CHECK `(base_role NOT IN ('SUPERADMIN','ADMIN') OR requires_mfa)`: 2FA is mandatory for admin-type roles
+
+### `permissions`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| id | uuid | PK |
+| code | text | UNIQUE · e.g. `marks.enter`, `refunds.approve` (full catalogue: Appendix B) |
+| module | text | |
+| description | text | |
+| allowed_base_roles | base_role[] | guard rail: e.g. `refunds.approve` can never be granted to a PARENT-based role |
+| is_financial | boolean | holders must have 2FA enrolled |
+| requires_step_up | boolean | fresh 2FA challenge required: changing a published grade, generating a transcript, issuing a refund, changing a role, altering security settings |
+| created_at | timestamptz | |
+
+### `role_permissions`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| role_id | uuid | → roles (cascade) |
+| permission_id | uuid | → permissions |
+| access_condition | access_condition | |
+| granted_by | uuid | null → users |
+| granted_at | timestamptz | |
+
+- PK `(role_id, permission_id)`
+- Trigger: the role's `base_role` must be in the permission's `allowed_base_roles`
+- Every change is written to the audit log with before/after
+
+### `user_role_assignments`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users |
+| role_id | uuid | → roles |
+| scope_type | scope_type | must be in `roles.allowed_scope_types` (trigger) |
+| scope_id | uuid | null · id of the level / faculty / department / class group; validated by trigger |
+| granted_by | uuid | → users |
+| expires_at | timestamptz | null |
+| revoked_at | timestamptz | null |
+| revoked_by | uuid | null → users |
+| revoke_reason | text | null |
+
+- CHECK `((scope_type = 'INSTITUTION') = (scope_id IS NULL))`
+- UNIQUE NULLS NOT DISTINCT `(user_id, role_id, scope_type, scope_id) WHERE revoked_at IS NULL`
+- Index `(user_id) WHERE revoked_at IS NULL`; index `(role_id, scope_type, scope_id) WHERE revoked_at IS NULL`
+- Invariant (trigger): at least one active `SUPERADMIN` assignment must always exist. Only a superadmin can grant, revoke or modify assignments of `SUPERADMIN`/`ADMIN`-based roles (permission `admins.manage`).
+
+---
+
+## 6. People: staff, students, guardians
+
+**Enums**
+- `staff_type`: `TEACHING`, `NON_TEACHING`
+- `employment_status`: `ACTIVE`, `ON_LEAVE`, `SUSPENDED`, `EXITED`
+- `student_status`: `ACTIVE`, `SUSPENDED`, `DEFERRED`, `WITHDRAWN`, `TRANSFERRED_OUT`, `GRADUATED`
+- `boarding_status`: `DAY`, `BOARDER`
+- `guardian_relationship`: `MOTHER`, `FATHER`, `GUARDIAN`, `GRANDPARENT`, `SIBLING`, `SPONSOR`, `OTHER`
+- `guardian_link_status`: `PENDING`, `ACTIVE`, `SUSPENDED`, `REVOKED`
+- `guardian_link_method`: `LINK_CODE`, `ADMIN_APPROVAL`, `ADMIN_CREATED`
+- `link_code_purpose`: `GUARDIAN_LINK`, `STUDENT_ACTIVATION`
+- `request_status`: `PENDING`, `APPROVED`, `REJECTED`, `CANCELLED`
+
+### `staff_profiles`
+Teachers and admins (all staff). Keyed by `user_id`.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| user_id | uuid | PK → users |
+| staff_number | text | UNIQUE |
+| staff_type | staff_type | |
+| job_title | text | |
+| primary_level_id | uuid | null → levels |
+| department_id | uuid | null → departments |
+| employment_status | employment_status | DEFAULT `ACTIVE` |
+| employment_start_date | date | null |
+| employment_end_date | date | null |
+| office_location | text | null |
+| work_phone_e164 | text | null · the only phone number that can ever be shown to parents (never `users.mobile_e164`) |
+| work_email | citext | null |
+| max_periods_per_day | smallint | null · timetable constraint |
+| max_periods_per_week | smallint | null · timetable constraint |
+| attendance_policy_id | uuid | null → staff_attendance_policies (individual override) |
+| created_at / updated_at | timestamptz | |
+
+- Index `(department_id, employment_status)`, `(primary_level_id, employment_status)`
+
+### `staff_contact_visibility`
+What each staff member lets parents see. **Everything defaults to hidden**, so only in-app messaging is available until the staff member opts in.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| user_id | uuid | PK → staff_profiles |
+| show_work_phone | boolean | DEFAULT false |
+| allow_call | boolean | DEFAULT false · renders `tel:` link |
+| allow_sms | boolean | DEFAULT false · renders `sms:` link |
+| show_work_email | boolean | DEFAULT false |
+| show_office_location | boolean | DEFAULT false |
+| show_available_hours | boolean | DEFAULT false |
+| available_hours_note | text | null · e.g. "Mon/Wed 2–4pm" |
+| admin_restricted | boolean | DEFAULT false · admin override: parents see messaging only, whatever the flags above say |
+| admin_restricted_by | uuid | null → users |
+| updated_by | uuid | → users |
+| updated_at | timestamptz | |
+
+- CHECK `(NOT (allow_call OR allow_sms) OR show_work_phone)`
+- Parents only ever see these details for staff in `v_student_staff_connections` (§18) for their own linked child.
+
+### `students`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | UNIQUE → users · every student has a user row (status `INVITED` until activated). Names and DOB live on `users`. |
+| admission_number | text | UNIQUE |
+| index_number | text | null · current external exam index (BECE/WASSCE); UNIQUE where not null |
+| current_level_id | uuid | → levels |
+| current_programme_id | uuid | null → programmes |
+| admission_date | date | |
+| expected_completion_date | date | null |
+| exit_date | date | null |
+| status | student_status | DEFAULT `ACTIVE` |
+| boarding_status | boarding_status | DEFAULT `DAY` · drives boarding/feeding fee applicability |
+| nationality | char(2) | null · ISO-3166 |
+| home_address | text | null |
+| previous_school | text | null |
+| welfare_notes_enc | bytea | null · medical/allergy notes, AES-256-GCM; visible only with permission `students.welfare.read` |
+| welfare_key_version | smallint | null |
+| deleted_at | timestamptz | null |
+
+- Index `(current_level_id, status)`, `(current_programme_id)`
+
+### `student_guardians`
+**The parent↔child link that all parent data isolation depends on.**
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| student_id | uuid | → students |
+| guardian_user_id | uuid | → users |
+| relationship | guardian_relationship | |
+| is_primary | boolean | DEFAULT false |
+| receives_academic_notifications | boolean | DEFAULT true |
+| receives_financial_notifications | boolean | DEFAULT true |
+| can_make_payments | boolean | DEFAULT true |
+| status | guardian_link_status | |
+| linked_via | guardian_link_method | |
+| approved_by | uuid | null → users |
+| approved_at | timestamptz | null |
+| revoked_at | timestamptz | null |
+| revoked_by | uuid | null → users |
+| revoke_reason | text | null |
+
+- UNIQUE `(student_id, guardian_user_id)`
+- UNIQUE `(student_id) WHERE is_primary AND status = 'ACTIVE'`: one primary contact per child
+- Index `(guardian_user_id) WHERE status = 'ACTIVE'`: the hottest authorization lookup in the system
+
+### `link_codes`
+Admin-issued, single-use codes: a parent claims a child (`GUARDIAN_LINK`), or a student activates a pre-created account (`STUDENT_ACTIVATION`). Nobody can self-claim a child by guessing an admission number.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| purpose | link_code_purpose | |
+| student_id | uuid | → students |
+| code_hash | bytea | UNIQUE · 10-character base32 code (~50 bits), stored hashed |
+| code_hint | text | last 2 characters, to help staff identify it |
+| issued_by | uuid | → users |
+| issued_to_note | text | null · e.g. "Mother, +233 24•••67" |
+| expires_at | timestamptz | |
+| redeemed_at | timestamptz | null |
+| redeemed_by | uuid | null → users |
+| revoked_at | timestamptz | null |
+
+- Index `(student_id, purpose) WHERE redeemed_at IS NULL AND revoked_at IS NULL`
+- Redemption endpoint is rate-limited per IP and per account. Wrong codes give a generic error and never reveal whether a student exists.
+
+### `guardian_link_requests`
+The fallback when a parent has no code: they submit details, and an admin approves or rejects.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| requester_user_id | uuid | → users |
+| submitted_admission_number | text | |
+| submitted_student_first_name | text | |
+| submitted_student_dob | date | null |
+| relationship | guardian_relationship | |
+| evidence_file_id | uuid | null → files |
+| resolved_student_id | uuid | null → students · matched server-side and shown only to the reviewing admin, never to the requester |
+| status | request_status | DEFAULT `PENDING` |
+| reviewed_by | uuid | null → users |
+| reviewed_at | timestamptz | null |
+| review_note | text | null |
+
+- Index `(status, created_at)`; index `(requester_user_id)`
+
+---
+
+## 7. Institution & academic structure
+
+**Enums**
+- `period_type`: `TERM`, `SEMESTER`
+- `period_kind`: `REGULAR`, `SUMMER`
+- `academic_year_status`: `PLANNING`, `ACTIVE`, `CLOSED`
+- `period_status`: `PLANNED`, `OPEN`, `MARKS_ENTRY_CLOSED`, `CLOSED`
+- `room_type`: `CLASSROOM`, `LECTURE_HALL`, `SCIENCE_LAB`, `ICT_LAB`, `LIBRARY`, `AUDITORIUM`, `WORKSHOP`, `SPORTS_FACILITY`, `EXAM_HALL`, `OTHER`
+- `offering_status`: `PLANNED`, `ACTIVE`, `CLOSED`, `CANCELLED`
+- `offering_teacher_role`: `LEAD`, `CO_TEACHER`, `ASSISTANT`
+- `class_enrollment_status`: `ACTIVE`, `TRANSFERRED`, `WITHDRAWN`, `COMPLETED`
+- `course_enrollment_status`: `REGISTERED`, `DROPPED`, `WITHDRAWN`, `COMPLETED`
+- `curriculum_requirement`: `CORE`, `ELECTIVE`
+
+### `institutions`
+A single row (A1), holding identity and letterhead for PDFs.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| singleton | boolean | DEFAULT true · UNIQUE · CHECK `(singleton)`: enforces exactly one row |
+| name | text | |
+| short_name | text | |
+| motto | text | null |
+| logo_file_id | uuid | null → files |
+| address | text | |
+| postal_address | text | null |
+| phone_e164 | text | null |
+| email | citext | null |
+| website_url | text | null |
+| timezone | text | DEFAULT `'Africa/Accra'` |
+| country_code | char(2) | DEFAULT `'GH'` |
+| currency | char(3) | DEFAULT `'GHS'` |
+| letterhead | jsonb | `{ registrarName, registrarTitle, signatureFileIds, accentColourToken, footerText }` |
+
+### `settings`
+Typed key/value configuration. Every key has a Zod schema in code, and unknown keys are rejected. Examples: `attendance.chronicThresholdPercent`, `messaging.escalationHours`, `appointments.holdHours`, `security.stepUpMinutes`, `analytics.meaningfulChangePoints`, `transcript.repeatPolicy`.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| key | text | PK |
+| namespace | text | e.g. `attendance`, `security`, `site` |
+| value | jsonb | |
+| is_public | boolean | DEFAULT false · readable by the public website and visitor chatbot |
+| description | text | |
+| updated_by | uuid | null → users |
+| updated_at | timestamptz | |
+
+- Index `(namespace)`. Every change is audited with before/after.
+
+### `levels`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| code | text | UNIQUE · `JHS`, `SHS`, `UNIVERSITY` (text, not enum, so Primary/KG can be added later) |
+| name | text | |
+| period_type | period_type | **decides terms vs semesters for everything below it** |
+| periods_per_year | smallint | CHECK 1–4 (3 for terms, 2 for semesters; summer is extra) |
+| default_grading_scale_id | uuid | null → grading_scales |
+| show_class_positions | boolean | DEFAULT true (A6) |
+| sort_order | smallint | |
+| is_active | boolean | DEFAULT true |
+
+- UNIQUE `(id, period_type)`: composite FK target (§3.1)
+
+### `faculties` (University)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| level_id | uuid | → levels |
+| code | text | |
+| name | text | |
+| dean_user_id | uuid | null → users |
+| is_active | boolean | DEFAULT true |
+
+- UNIQUE `(level_id, code)`; UNIQUE `(id, level_id)`
+
+### `departments`
+Allowed at every level: SHS has departments with HODs too. `faculty_id` is used only for University.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| level_id | uuid | → levels |
+| faculty_id | uuid | null |
+| code | text | |
+| name | text | |
+| head_user_id | uuid | null → users (HOD) |
+| is_active | boolean | DEFAULT true |
+
+- FK `(faculty_id, level_id) → faculties (id, level_id)`: a department's faculty must be in the same level
+- UNIQUE `(level_id, code)`
+
+### `programmes`
+SHS programmes (General Science, General Arts, Business, …) and University degrees. JHS may use a single "JHS" programme or none.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| level_id | uuid | → levels |
+| department_id | uuid | null → departments |
+| code | text | |
+| name | text | |
+| award_title | text | null · e.g. "BSc Computer Science" |
+| duration_years | smallint | CHECK 1–7 |
+| min_credits_to_graduate | numeric(5,1) | null · University |
+| is_active | boolean | DEFAULT true |
+
+- UNIQUE `(level_id, code)`
+
+### `programme_courses` (curriculum)
+Which courses a programme's students take in which year. Used to auto-enrol SHS classes and to check University cohort clashes.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| programme_id | uuid | → programmes |
+| course_id | uuid | → courses |
+| year_group_id | uuid | → year_groups |
+| period_sequence | smallint | null · which term/semester of the year; null = every period |
+| requirement | curriculum_requirement | |
+
+- UNIQUE NULLS NOT DISTINCT `(programme_id, course_id, year_group_id, period_sequence)`
+
+### `year_groups`
+"JHS 1", "SHS 2", "Level 300".
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| level_id | uuid | → levels |
+| ordinal | smallint | CHECK ≥ 1 |
+| code | text | |
+| name | text | |
+
+- UNIQUE `(level_id, ordinal)`; UNIQUE `(id, level_id)`
+
+### `academic_years`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | UNIQUE · `2026/2027` |
+| start_date | date | |
+| end_date | date | CHECK `start_date < end_date` |
+| status | academic_year_status | DEFAULT `PLANNING` |
+| is_current | boolean | DEFAULT false |
+
+- UNIQUE `(is_current) WHERE is_current`: only one current year
+
+### `academic_periods`
+**Terms and semesters, one table.** See §3.1.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| academic_year_id | uuid | → academic_years |
+| level_id | uuid | |
+| period_type | period_type | |
+| kind | period_kind | DEFAULT `REGULAR` |
+| sequence | smallint | CHECK 1–4 |
+| name | text | "Term 1", "Semester 2", "Summer Semester" |
+| start_date | date | |
+| end_date | date | CHECK `start_date <= end_date` |
+| dates | daterange | GENERATED ALWAYS AS `daterange(start_date, end_date, '[]')` STORED |
+| registration_opens_at | timestamptz | null |
+| registration_closes_at | timestamptz | null |
+| marks_entry_deadline | timestamptz | null |
+| next_period_starts_on | date | null · printed on reports as "Next term begins" |
+| status | period_status | DEFAULT `PLANNED` |
+
+- FK `(level_id, period_type) → levels (id, period_type)` ON UPDATE RESTRICT
+- CHECK `(period_type = 'SEMESTER' OR kind = 'REGULAR')`: summer sessions only for semester levels
+- UNIQUE `(academic_year_id, level_id, sequence)`; UNIQUE `(id, level_id, period_type)`: composite FK target
+- EXCLUDE USING gist `(level_id WITH =, dates WITH &&)`: periods of one level never overlap
+- Trigger: `dates` must lie within the academic year's dates
+
+### `rooms`
+Used by both the class timetable and exam scheduling.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| code | text | UNIQUE |
+| name | text | |
+| building | text | null |
+| room_type | room_type | |
+| capacity | int | CHECK > 0 (teaching capacity) |
+| exam_capacity | int | CHECK > 0 (spaced seating; usually lower) |
+| is_shared_space | boolean | DEFAULT false · e.g. sports field: several classes may use it at once, so it gets no ROOM booking |
+| restricted_level_id | uuid | null → levels |
+| features | text[] | DEFAULT `'{}'` · e.g. `{projector, fume_hood}` |
+| is_active | boolean | DEFAULT true |
+
+### `courses` (catalogue)
+A subject (JHS/SHS) or course (University) as it exists in the catalogue. What is actually taught in a given period is a `course_offering`.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| level_id | uuid | |
+| period_type | period_type | carried for the CHECK below |
+| department_id | uuid | null → departments |
+| code | text | e.g. `MATH-CORE`, `CSC201` |
+| name | text | |
+| short_name | text | null · for dense grids and SMS |
+| description | text | null |
+| is_core | boolean | DEFAULT false |
+| default_credit_hours | numeric(3,1) | null |
+| default_periods_per_week | smallint | CHECK > 0 |
+| default_session_length | smallint | DEFAULT 1 · consecutive periods per lesson (double periods = 2) |
+| required_room_type | room_type | null |
+| is_active | boolean | DEFAULT true |
+
+- FK `(level_id, period_type) → levels (id, period_type)`
+- CHECK `((period_type = 'SEMESTER') = (default_credit_hours IS NOT NULL))`
+- UNIQUE `(level_id, code)`; UNIQUE `(id, level_id)`
+
+### `class_groups`
+A class or cohort **for one academic year**: "SHS 2 Science A" (JHS/SHS) or "BSc CS Level 200" (University programme cohort).
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| academic_year_id | uuid | → academic_years |
+| level_id | uuid | |
+| year_group_id | uuid | |
+| programme_id | uuid | null → programmes |
+| code | text | e.g. `2SCI-A` |
+| name | text | |
+| class_teacher_user_id | uuid | null → users (form master/mistress; signs reports, sees the whole class) |
+| home_room_id | uuid | null → rooms |
+| capacity | int | null |
+
+- FK `(year_group_id, level_id) → year_groups (id, level_id)`
+- UNIQUE `(academic_year_id, code)`; UNIQUE `(id, academic_year_id)`; UNIQUE `(id, level_id)`
+- Index `(class_teacher_user_id)`
+
+### `class_group_enrollments`
+Which class a student belongs to in a given year. This is also the student's progression history (JHS 1 → JHS 2 → … → SHS → University).
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| student_id | uuid | → students |
+| class_group_id | uuid | |
+| academic_year_id | uuid | |
+| status | class_enrollment_status | DEFAULT `ACTIVE` |
+| start_date | date | |
+| end_date | date | null |
+| created_by | uuid | → users |
+
+- FK `(class_group_id, academic_year_id) → class_groups (id, academic_year_id)`
+- UNIQUE `(student_id, academic_year_id) WHERE status = 'ACTIVE'`
+- Index `(class_group_id) WHERE status = 'ACTIVE'`
+
+### `course_offerings`
+A course taught in one period, as one section. JHS/SHS: usually one offering per subject per class. University: one or more lecture sections.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| academic_period_id | uuid | |
+| level_id | uuid | |
+| period_type | period_type | |
+| course_id | uuid | |
+| section_code | text | DEFAULT `'A'` |
+| display_name | text | null · overrides course name if set |
+| periods_per_week | smallint | CHECK > 0 · weekly contact periods (timetabling) |
+| session_length | smallint | DEFAULT 1 |
+| credit_hours | numeric(3,1) | null · snapshot from the catalogue, so later catalogue edits never change past GPAs |
+| max_enrollment | int | null |
+| required_room_type | room_type | null |
+| preferred_room_id | uuid | null → rooms |
+| assessment_scheme_id | uuid | → assessment_schemes · locked once the first mark is entered |
+| grading_scale_id | uuid | → grading_scales · snapshot of the level default at creation |
+| option_block_code | text | null · parallel electives (A18) |
+| marks_entry_deadline | timestamptz | null · overrides the period deadline |
+| status | offering_status | DEFAULT `PLANNED` |
+| results_locked_at | timestamptz | null |
+
+- FK `(academic_period_id, level_id, period_type) → academic_periods (id, level_id, period_type)`
+- FK `(course_id, level_id) → courses (id, level_id)`
+- CHECK `((period_type = 'SEMESTER') = (credit_hours IS NOT NULL))`
+- UNIQUE `(academic_period_id, course_id, section_code)`; UNIQUE `(id, academic_period_id, course_id)`: composite FK target for enrollments
+
+### `course_offering_audiences`
+Which class groups an offering is for. JHS/SHS: exactly one (service-enforced). University: one or more programme cohorts. This is what timetable class-clash checking uses.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| course_offering_id | uuid | → course_offerings (cascade) |
+| class_group_id | uuid | → class_groups |
+
+- PK `(course_offering_id, class_group_id)`; index `(class_group_id)`
+
+### `course_offering_teachers`
+Teacher assignments. Marks entry and attendance rights come from here (condition `ASSIGNED`). History is kept, so a teacher who is unassigned mid-term immediately loses entry rights.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| course_offering_id | uuid | → course_offerings |
+| teacher_user_id | uuid | → staff_profiles(user_id) |
+| role | offering_teacher_role | DEFAULT `LEAD` |
+| can_enter_marks | boolean | DEFAULT true |
+| assigned_by | uuid | → users |
+| unassigned_at | timestamptz | null |
+
+- UNIQUE `(course_offering_id, teacher_user_id) WHERE unassigned_at IS NULL`
+- Index `(teacher_user_id) WHERE unassigned_at IS NULL`
+
+### `course_enrollments`
+**The join table that attendance, marks, results, reports and transcripts all hang off.**
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| student_id | uuid | → students |
+| course_offering_id | uuid | |
+| academic_period_id | uuid | carried for uniqueness and fast per-period queries |
+| course_id | uuid | carried so a student can't take the same course twice in one period |
+| status | course_enrollment_status | DEFAULT `REGISTERED` |
+| attempt_number | smallint | DEFAULT 1 · University repeats (A8) |
+| registered_by | uuid | → users |
+| dropped_at | timestamptz | null |
+| drop_reason | text | null |
+
+- FK `(course_offering_id, academic_period_id, course_id) → course_offerings (id, academic_period_id, course_id)`
+- UNIQUE `(student_id, course_offering_id)`
+- UNIQUE `(student_id, academic_period_id, course_id) WHERE status <> 'DROPPED'`
+- Index `(course_offering_id) WHERE status IN ('REGISTERED','COMPLETED')`; index `(student_id, academic_period_id)`
+- Service rule: the student's `current_level_id` must match the offering's level. The student must not already be enrolled in another offering in the same option block.
+
+---
+
+## 8. Academic calendar & public holidays
+
+**Enums**
+- `holiday_rule_type`: `FIXED_DATE`, `NTH_WEEKDAY_OF_MONTH`, `EASTER_OFFSET`, `ANNOUNCED` (lunar or declared: an admin confirms each year)
+- `weekend_substitution`: `NONE`, `NEXT_FREE_WEEKDAY` (moves to the next weekday that is not already a holiday, so Christmas on Saturday → Monday and Boxing Day on Sunday → Tuesday)
+- `holiday_occurrence_status`: `COMPUTED`, `PROVISIONAL`, `CONFIRMED`, `CANCELLED`
+- `holiday_source`: `RULE`, `ADMIN_DECLARED`
+- `calendar_visibility`: `PUBLIC` (also on the public website), `ALL_USERS`, `STAFF_ONLY`
+- `calendar_event_status`: `DRAFT`, `PUBLISHED`, `CANCELLED`
+- `calendar_feed_scope`: `SCHOOL`, `PERSONAL` (school calendar + my exams, appointments, invigilation duties)
+
+### `calendar_event_types`
+Lookup table (admin-extendable). Seeded with: term/semester start and end, registration, mid-term break, vacation, examination period, visiting day, PTA meeting, speech & prize-giving, sports day, matriculation, orientation, graduation, inter-school event, staff in-service day, public holiday, alumni event, other.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| code | text | UNIQUE |
+| name | text | |
+| description | text | null |
+| colour_token | text | design-system token name (never a raw hex), plus an icon, so meaning is never conveyed by colour alone |
+| icon | text | |
+| blocks_classes | boolean | e.g. vacation, mid-term, public holiday, exam period (for that level) |
+| blocks_exams | boolean | |
+| default_visibility | calendar_visibility | |
+| is_system | boolean | seeded types can't be deleted |
+| sort_order | smallint | |
+
+### `calendar_events`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| event_type_id | uuid | → calendar_event_types |
+| title | text | |
+| description | text | null |
+| level_id | uuid | null → levels · null = all levels |
+| academic_year_id | uuid | null → academic_years |
+| academic_period_id | uuid | null → academic_periods |
+| start_date | date | |
+| end_date | date | CHECK `start_date <= end_date` |
+| dates | daterange | GENERATED `daterange(start_date, end_date, '[]')` STORED |
+| all_day | boolean | DEFAULT true |
+| start_time | time | null |
+| end_time | time | null |
+| location | text | null |
+| cover_media_id | uuid | null → media_assets (public events page) |
+| visibility | calendar_visibility | |
+| status | calendar_event_status | DEFAULT `DRAFT` |
+| blocks_classes_override | boolean | null · null = inherit from type |
+| blocks_exams_override | boolean | null |
+| reminder_days_before | smallint[] | DEFAULT `'{}'` · e.g. `{7,1}` → SMS/in-app reminders |
+| holiday_occurrence_id | uuid | null · UNIQUE → public_holiday_occurrences (auto-created event mirroring a holiday) |
+| created_by | uuid | → users |
+| updated_by | uuid | null → users |
+| published_at | timestamptz | null |
+
+- CHECK `(all_day OR (start_time IS NOT NULL AND end_time IS NOT NULL AND start_time < end_time))`
+- GiST index `(dates)`; index `(level_id, start_date)`; index `(visibility, status, start_date)`
+
+### `public_holiday_rules`
+How to compute each Ghanaian public holiday. **Rules are versioned by effective year** because the law changes (Appendix A lists the seed, updated for the 2025 amendment).
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| code | text | UNIQUE · e.g. `REPUBLIC_DAY` |
+| name | text | |
+| rule_type | holiday_rule_type | |
+| month | smallint | null · CHECK 1–12 |
+| day | smallint | null · CHECK 1–31 |
+| weekday | smallint | null · ISO 1 (Mon) – 7 (Sun) |
+| nth | smallint | null · 1–5, or −1 for "last" |
+| easter_offset_days | smallint | null · Good Friday −2, Easter Monday +1 |
+| weekend_substitution | weekend_substitution | |
+| midweek_relocation_possible | boolean | DEFAULT false · the 2025 amendment lets the President move Tue–Thu holidays to Mon/Fri, so midweek occurrences are generated as `PROVISIONAL` and an admin is prompted to confirm |
+| effective_from_year | smallint | |
+| effective_to_year | smallint | null |
+| legal_reference | text | null |
+| is_active | boolean | DEFAULT true |
+
+- CHECK `rule_type = 'FIXED_DATE'` → month and day set; `NTH_WEEKDAY_OF_MONTH` → month, weekday, nth set; `EASTER_OFFSET` → easter_offset_days set
+- CHECK `(effective_to_year IS NULL OR effective_to_year >= effective_from_year)`
+
+### `public_holiday_occurrences`
+A concrete holiday in a concrete year. A yearly job computes the next two years from the rules. It never overwrites `CONFIRMED` or admin-edited rows. Admins can adjust, cancel, or add one-off declared holidays.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| rule_id | uuid | null → public_holiday_rules · null = ad-hoc declared holiday |
+| year | smallint | |
+| name | text | |
+| actual_date | date | the calendar date of the holiday |
+| observed_date | date | the day off (differs when substituted or relocated) |
+| status | holiday_occurrence_status | `ANNOUNCED` rules start `PROVISIONAL` (A43) |
+| source | holiday_source | |
+| admin_modified | boolean | DEFAULT false · protects manual edits from recomputation |
+| confirmed_by | uuid | null → users |
+| confirmed_at | timestamptz | null |
+| notes | text | null · e.g. the government announcement reference |
+
+- UNIQUE `(rule_id, year) WHERE rule_id IS NOT NULL`
+- Index `(observed_date)`
+
+### `non_instructional_days` (materialized view)
+The single source the timetable, exam scheduler, attendance and staff-absence jobs consult. It is refreshed whenever holidays or blocking events change.
+
+| Column | Type | Notes |
+|---|---|---|
+| day | date | |
+| level_id | uuid | null = all levels |
+| blocks_classes | boolean | |
+| blocks_exams | boolean | |
+| reason | text | holiday or event name |
+| source | text | `HOLIDAY` or `EVENT` |
+
+- Built from observed dates of occurrences with status `COMPUTED`/`PROVISIONAL`/`CONFIRMED`, plus every day of published blocking `calendar_events`
+- UNIQUE NULLS NOT DISTINCT index `(day, level_id, source, reason)` (needed for `REFRESH … CONCURRENTLY`); index `(day)`
+
+### `calendar_feed_tokens`
+Secret per-user URLs for `.ics` subscription. Phone calendar apps can't send auth headers.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users |
+| scope | calendar_feed_scope | |
+| token_hash | bytea | UNIQUE |
+| last_accessed_at | timestamptz | null |
+| revoked_at | timestamptz | null |
+
+---
+
+## 9. Staff attendance (clock in / clock out)
+
+**Enums**
+- `clock_event_type`: `CLOCK_IN`, `CLOCK_OUT`
+- `location_enforcement`: `OFF`, `GEOFENCE`, `NETWORK`, `GEOFENCE_OR_NETWORK`, `GEOFENCE_AND_NETWORK`
+- `location_check_result`: `PASSED`, `FAILED_OUTSIDE_GEOFENCE`, `FAILED_OFF_NETWORK`, `FAILED_LOW_ACCURACY`, `NO_LOCATION_PROVIDED`, `NOT_REQUIRED`
+- `staff_day_status`: `ON_TIME`, `LATE`, `ABSENT`, `ON_LEAVE`, `HOLIDAY`, `NON_WORKING_DAY`, `INCOMPLETE` (no clock-out), `EXCUSED`
+- `leave_type`: `ANNUAL`, `SICK`, `MATERNITY`, `PATERNITY`, `STUDY`, `COMPASSIONATE`, `OFFICIAL_DUTY`, `OTHER`
+- `leave_status`: `REQUESTED`, `APPROVED`, `REJECTED`, `CANCELLED`
+
+### `staff_attendance_policies`
+Configurable per institution, level, department or staff type. Nothing is hardcoded.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | |
+| is_default | boolean | DEFAULT false · UNIQUE `WHERE is_default` |
+| level_id | uuid | null → levels |
+| department_id | uuid | null → departments |
+| staff_type | staff_type | null |
+| workdays | smallint[] | DEFAULT `'{1,2,3,4,5}'` |
+| expected_start_time | time | |
+| grace_minutes | smallint | DEFAULT 0 · late = after start + grace |
+| expected_end_time | time | CHECK `> expected_start_time` |
+| earliest_clock_in_time | time | null |
+| absent_if_no_clock_in_by | time | null · the absence job marks ABSENT after this |
+| min_minutes_full_day | int | null |
+| location_enforcement | location_enforcement | DEFAULT `OFF` |
+| effective_from | date | |
+| effective_to | date | null |
+| is_active | boolean | DEFAULT true |
+
+- Resolution: a staff override, then the most specific match (department > level > staff type), then the default.
+
+### `campus_geofences`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | |
+| latitude | numeric(9,6) | CHECK −90..90 |
+| longitude | numeric(9,6) | CHECK −180..180 |
+| radius_m | int | CHECK 25–5000 |
+| max_accuracy_m | int | DEFAULT 100 · reject GPS fixes less accurate than this |
+| is_active | boolean | DEFAULT true |
+
+### `campus_networks`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | |
+| cidr | cidr | the campus public egress range(s) |
+| is_active | boolean | DEFAULT true |
+
+- The IP check uses the client IP as seen through a configured number of trusted proxy hops only, never a raw `X-Forwarded-For`.
+
+### `staff_clock_events` (append-only)
+Every clock attempt, accepted or rejected, timestamped by the server.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | `created_at` **is** the clock time (server `now()`); the API accepts no timestamp from the client |
+| staff_user_id | uuid | → staff_profiles(user_id) |
+| event_type | clock_event_type | |
+| work_date | date | institution-local date of `created_at` |
+| ip | inet | |
+| user_agent | text | |
+| latitude | numeric(9,6) | null |
+| longitude | numeric(9,6) | null |
+| accuracy_m | int | null |
+| location_check | location_check_result | |
+| matched_geofence_id | uuid | null → campus_geofences |
+| matched_network_id | uuid | null → campus_networks |
+| accepted | boolean | false = rejected attempt, kept for audit |
+| rejection_reason | text | null |
+| recorded_by | uuid | → users · self, or an admin recording on someone's behalf (always audited) |
+
+- Index `(staff_user_id, work_date)`
+
+### `staff_attendance_days`
+The daily log per staff member that admins filter, report on and export.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| staff_user_id | uuid | → staff_profiles(user_id) |
+| work_date | date | |
+| policy_id | uuid | → staff_attendance_policies (the policy that applied that day) |
+| clock_in_event_id | uuid | null · UNIQUE → staff_clock_events |
+| clock_out_event_id | uuid | null · UNIQUE → staff_clock_events |
+| clock_in_at | timestamptz | null |
+| clock_out_at | timestamptz | null |
+| worked_minutes | int | null · computed on clock-out |
+| late_minutes | int | DEFAULT 0 |
+| status | staff_day_status | |
+| is_corrected | boolean | DEFAULT false |
+| correction_reason | text | null · required when an admin corrects (CHECK) |
+| corrected_by | uuid | null → users |
+| version | int | DEFAULT 1 |
+
+- UNIQUE `(staff_user_id, work_date)`
+- CHECK `(clock_out_at IS NULL OR clock_out_at > clock_in_at)`
+- CHECK `(NOT is_corrected OR (correction_reason IS NOT NULL AND corrected_by IS NOT NULL))`
+- Index `(work_date, status)`; index `(staff_user_id, work_date DESC)`
+
+### `staff_leave`
+Minimal leave records (A14), so absences and invigilation respect approved leave.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| staff_user_id | uuid | → staff_profiles(user_id) |
+| leave_type | leave_type | |
+| start_date | date | |
+| end_date | date | CHECK `start_date <= end_date` |
+| dates | daterange | GENERATED STORED |
+| status | leave_status | |
+| reason | text | null |
+| approved_by | uuid | null → users |
+| approved_at | timestamptz | null |
+
+- EXCLUDE USING gist `(staff_user_id WITH =, dates WITH &&) WHERE (status = 'APPROVED')`
+
+---
+
+## 10. Student attendance
+
+**Enums**
+- `class_session_status`: `SCHEDULED`, `HELD`, `CANCELLED`
+- `attendance_mark`: `PRESENT`, `LATE`, `ABSENT`, `EXCUSED`
+- `flag_status`: `OPEN`, `ACKNOWLEDGED`, `RESOLVED`
+
+### `class_sessions`
+A dated instance of a timetable slot: "SHS 2A Mathematics, Tue 13 Oct 2026, 08:00–08:40". A job creates sessions from the published timetable on a rolling 14 days, and teachers can also create them on demand. **Days in `non_instructional_days` get no sessions**, so holidays can never count as absences.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| course_offering_id | uuid | → course_offerings |
+| academic_period_id | uuid | carried for per-period queries |
+| timetable_entry_id | uuid | null → timetable_entries · null = make-up or ad-hoc session |
+| session_date | date | |
+| start_time | time | |
+| end_time | time | CHECK `> start_time` |
+| room_id | uuid | null → rooms |
+| taught_by_user_id | uuid | null → users (substitute teacher support) |
+| status | class_session_status | DEFAULT `SCHEDULED` |
+| cancellation_reason | text | null |
+| attendance_submitted_at | timestamptz | null · null + past start time = "attendance still to take" |
+| attendance_submitted_by | uuid | null → users |
+
+- UNIQUE `(timetable_entry_id, session_date) WHERE timetable_entry_id IS NOT NULL`
+- Index `(course_offering_id, session_date)`; index `(session_date) WHERE attendance_submitted_at IS NULL`
+
+### `student_attendance_records`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| class_session_id | uuid | → class_sessions |
+| course_enrollment_id | uuid | → course_enrollments · proves the student is enrolled in that offering |
+| student_id | uuid | → students (carried) |
+| session_date | date | carried for fast date-range history |
+| academic_period_id | uuid | carried |
+| status | attendance_mark | |
+| minutes_late | smallint | null · CHECK `status = 'LATE' OR minutes_late IS NULL` |
+| excuse_note | text | null |
+| recorded_by | uuid | → users (assigned teacher or scoped admin) |
+| updated_by | uuid | null → users |
+| version | int | DEFAULT 1 |
+
+- UNIQUE `(class_session_id, student_id)`
+- Index `(student_id, session_date DESC)`; index `(course_enrollment_id)`
+- Trigger: `course_enrollment.course_offering_id` must equal `class_session.course_offering_id`
+- An "absent" record fires the `attendance.student_absent` notification to linked guardians (subject to their preferences)
+
+### `student_attendance_summaries`
+Rolled-up counts per student per offering. Maintained in the same transaction as record writes and rebuilt nightly as a check. Powers dashboards, report cards, analytics and absence flags without scanning millions of rows.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| course_enrollment_id | uuid | PK → course_enrollments |
+| student_id | uuid | → students |
+| course_offering_id | uuid | → course_offerings |
+| academic_period_id | uuid | → academic_periods |
+| sessions_recorded | int | |
+| present_count | int | |
+| late_count | int | |
+| absent_count | int | |
+| excused_count | int | |
+| attendance_rate | numeric(5,2) | null · formula in A11 |
+| updated_at | timestamptz | |
+
+- Index `(academic_period_id, attendance_rate)`; index `(student_id, academic_period_id)`
+
+### `attendance_flags`
+Chronic-absenteeism flags raised by a nightly job when a rate falls below the configurable threshold (A13).
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| student_id | uuid | → students |
+| academic_period_id | uuid | → academic_periods |
+| course_offering_id | uuid | null → course_offerings · null = overall attendance |
+| attendance_rate | numeric(5,2) | |
+| threshold_percent | numeric(5,2) | threshold in force when raised |
+| status | flag_status | DEFAULT `OPEN` |
+| acknowledged_by | uuid | null → users |
+| resolved_by | uuid | null → users |
+| resolved_at | timestamptz | null |
+| notes | text | null |
+
+- UNIQUE NULLS NOT DISTINCT `(student_id, academic_period_id, course_offering_id) WHERE status <> 'RESOLVED'`
+- Index `(status, academic_period_id)`
+
+---
+
+## 11. Class timetable
+
+**Enums**
+- `bell_slot_type`: `TEACHING`, `BREAK`, `ASSEMBLY`, `LUNCH`, `OTHER`
+- `timetable_status`: `DRAFT`, `PUBLISHED`
+- `entry_source`: `GENERATED`, `MANUAL`
+- `availability_kind`: `UNAVAILABLE` (hard), `PREFER_NOT` (soft)
+- `generation_scope`: `FULL`, `CLASS_GROUPS`, `TEACHERS`, `OFFERINGS`
+- `generation_status`: `QUEUED`, `RUNNING`, `SUCCEEDED`, `PARTIAL` (some lessons couldn't be placed), `FAILED`, `APPLIED`, `DISCARDED`
+
+**Model in one paragraph.**
+
+- There is exactly **one working timetable per academic period**, which is also per level, since periods belong to a level.
+- A generation run never touches it directly. The solver writes a *proposal* (JSON) into `timetable_generation_runs`, and an admin reviews it and **applies** it: fully, or only for the chosen classes or teachers.
+- Applying replaces the non-locked entries in scope, from an `applies_from` date. Past entries are *retired* (`valid_to`) rather than deleted, so attendance already taken against them keeps its history.
+- Every entry writes derived rows into `timetable_resource_bookings`, one per teacher, room and class group. The exclusion constraint on that table guarantees no double-booking (§3.4).
+- Publishing snapshots the timetable into `timetable_versions` and notifies affected users.
+
+### `bell_schedules`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| level_id | uuid | → levels |
+| name | text | |
+| is_default | boolean | DEFAULT false · UNIQUE `(level_id) WHERE is_default` |
+| effective_from | date | null |
+| effective_to | date | null |
+
+### `bell_schedule_slots`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| bell_schedule_id | uuid | → bell_schedules (cascade) |
+| day_of_week | smallint | CHECK 1–7 (ISO) |
+| slot_index | smallint | |
+| start_time | time | |
+| end_time | time | CHECK `> start_time` |
+| slot_type | bell_slot_type | |
+| label | text | null · "Period 3", "Break" |
+| minute_range | int4range | GENERATED from start/end time (minutes since midnight) STORED |
+
+- UNIQUE `(bell_schedule_id, day_of_week, slot_index)`
+- EXCLUDE USING gist `(bell_schedule_id WITH =, day_of_week WITH =, minute_range WITH &&)`: slots never overlap (`minute_range` is a generated `int4range`)
+
+### `teacher_unavailability`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| teacher_user_id | uuid | → staff_profiles(user_id) |
+| academic_period_id | uuid | null → academic_periods · null = standing constraint |
+| day_of_week | smallint | CHECK 1–7 |
+| start_time | time | |
+| end_time | time | CHECK `> start_time` |
+| kind | availability_kind | |
+| reason | text | null |
+
+- Index `(teacher_user_id, day_of_week)`
+
+### `timetables`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| academic_period_id | uuid | UNIQUE → academic_periods |
+| bell_schedule_id | uuid | → bell_schedules |
+| status | timetable_status | DEFAULT `DRAFT` |
+| current_version | int | DEFAULT 0 · last published version number |
+| has_unpublished_changes | boolean | DEFAULT false |
+| last_validated_at | timestamptz | null |
+| published_at | timestamptz | null |
+| published_by | uuid | null → users |
+
+### `timetable_entries`
+One weekly lesson placement.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| timetable_id | uuid | → timetables |
+| course_offering_id | uuid | → course_offerings |
+| day_of_week | smallint | CHECK 1–7 |
+| start_time | time | |
+| end_time | time | CHECK `> start_time` (a double period spans two bell slots) |
+| week_minutes | int4range | maintained by trigger: `[(dow−1)·1440 + start, (dow−1)·1440 + end)` |
+| bell_slot_id | uuid | null → bell_schedule_slots (first slot covered) |
+| room_id | uuid | → rooms |
+| valid_from | date | null · null = period start |
+| valid_to | date | null · null = period end; set when retired by a mid-term change |
+| is_locked | boolean | DEFAULT false · pinned: partial regeneration never moves it |
+| source | entry_source | |
+| generation_run_id | uuid | null → timetable_generation_runs |
+| notes | text | null |
+| created_by | uuid | → users |
+| updated_by | uuid | null → users |
+| version | int | DEFAULT 1 |
+
+- CHECK `(valid_to IS NULL OR valid_from IS NULL OR valid_from <= valid_to)`
+- Index `(timetable_id, day_of_week, start_time)`; index `(course_offering_id)`
+
+### `timetable_resource_bookings`
+Derived rows that carry the no-double-booking guarantee. They are written in the same transaction as their entry and never edited by hand.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| id | uuid | PK |
+| timetable_entry_id | uuid | → timetable_entries (cascade) |
+| resource_type | text | CHECK IN (`TEACHER`, `ROOM`, `CLASS_GROUP`) |
+| resource_id | uuid | teacher user id, room id, or class group id |
+| week_minutes | int4range | copied from entry |
+| effective_dates | daterange | period dates ∩ entry `valid_from`/`valid_to` |
+| parallel_key | uuid | the booking's own id; except CLASS_GROUP bookings of offerings sharing an option block, which share one key so parallel electives don't conflict (A18) |
+
+- **EXCLUDE USING gist `(resource_type WITH =, resource_id WITH =, week_minutes WITH &&, effective_dates WITH &&, parallel_key WITH <>)` DEFERRABLE INITIALLY IMMEDIATE**
+- UNIQUE `(timetable_entry_id, resource_type, resource_id)`; index `(resource_type, resource_id)`
+- Rows: one TEACHER row per active `course_offering_teachers` teacher; one ROOM row unless `rooms.is_shared_space`; one CLASS_GROUP row per `course_offering_audiences` class. Changing a teacher assignment rewrites the bookings in the same transaction, so conflicts are re-validated.
+
+### `timetable_generation_runs`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| timetable_id | uuid | → timetables |
+| scope | generation_scope | |
+| scope_ids | uuid[] | DEFAULT `'{}'` · class group / teacher / offering ids for partial runs |
+| status | generation_status | DEFAULT `QUEUED` |
+| parameters | jsonb | time limit, random seed, soft-constraint weights |
+| proposal | jsonb | null · placements `[{offeringId, day, start, end, roomId}]` |
+| unplaced | jsonb | null · lessons that couldn't be placed, with reason codes |
+| warnings | jsonb | null · soft-constraint violations (teacher prefers not, > max periods/day, …) |
+| metrics | jsonb | null · placed %, backtracks, penalty score, duration |
+| job_run_id | uuid | null → job_runs |
+| requested_by | uuid | → users |
+| started_at | timestamptz | null |
+| finished_at | timestamptz | null |
+| applied_at | timestamptz | null |
+| applied_by | uuid | null → users |
+| applies_from | date | null |
+| error | text | null |
+
+- Index `(timetable_id, created_at DESC)`
+
+### `timetable_versions`
+Published snapshots, for history, "what changed" notifications and PDFs.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| timetable_id | uuid | → timetables |
+| version | int | |
+| snapshot | jsonb | all entries as published |
+| change_summary | text | null |
+| pdf_file_id | uuid | null → files |
+| published_by | uuid | → users |
+
+- UNIQUE `(timetable_id, version)`
+
+---
+
+## 12. Examinations & invigilation
+
+**Enums**
+- `exam_period_status`: `DRAFT`, `SCHEDULING`, `PUBLISHED`, `IN_PROGRESS`, `COMPLETED`
+- `exam_paper_status`: `UNSCHEDULED`, `SCHEDULED`, `CANCELLED`
+- `exam_candidate_status`: `EXPECTED`, `SAT`, `ABSENT`, `EXEMPT`
+- `invigilator_role`: `CHIEF`, `ASSISTANT`
+- `assignment_status`: `ACTIVE`, `REPLACED`, `CANCELLED`
+- `exam_generation_kind`: `PAPERS`, `SEATING`, `INVIGILATION`, `ALL`
+
+**Model.**
+
+- An **exam period** has dated **slots**.
+- A **paper** (a course's exam, possibly Paper 1 and Paper 2) is placed in a slot and seated across one or more **venue sessions** (a room in a slot). Several papers may share a hall in the same slot (A21).
+- Every candidate gets a seat in one venue session.
+- Invigilators are assigned to **venue sessions**, not papers, because one hall with three papers needs one team.
+- The number needed is `max(min_invigilators_per_room, ceil(candidates ÷ students_per_invigilator))`.
+
+### `exam_periods`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| academic_period_id | uuid | → academic_periods |
+| name | text | "End of First Semester Examinations 2026/27" |
+| start_date | date | |
+| end_date | date | CHECK `start_date <= end_date` |
+| students_per_invigilator | smallint | DEFAULT 30 · CHECK > 0 |
+| min_invigilators_per_room | smallint | DEFAULT 1 · CHECK ≥ 1 |
+| min_gap_minutes_between_duties | int | DEFAULT 60 · soft: avoid back-to-back duties |
+| max_duties_per_invigilator_per_day | smallint | null |
+| avoid_own_subject_invigilation | boolean | DEFAULT true (A20) |
+| status | exam_period_status | DEFAULT `DRAFT` |
+| published_at | timestamptz | null |
+| published_by | uuid | null → users |
+| calendar_event_id | uuid | null → calendar_events (blocks classes for the level while exams run: A19) |
+
+### `exam_slots`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| exam_period_id | uuid | → exam_periods (cascade) |
+| exam_date | date | institution-local date |
+| starts_at | timestamptz | |
+| ends_at | timestamptz | CHECK `> starts_at` |
+| label | text | null · "Morning", "Afternoon" |
+
+- UNIQUE `(exam_period_id, starts_at)`
+- Trigger: `exam_date` must be inside the exam period and not a `non_instructional_days` row with `blocks_exams`
+
+### `exam_papers`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| exam_period_id | uuid | → exam_periods |
+| course_id | uuid | → courses |
+| paper_number | smallint | DEFAULT 1 |
+| title | text | null |
+| duration_minutes | int | CHECK > 0 · must fit the slot (trigger) |
+| candidate_count | int | DEFAULT 0 · maintained |
+| required_room_type | room_type | null |
+| exam_slot_id | uuid | null → exam_slots (null = unscheduled) |
+| is_locked | boolean | DEFAULT false |
+| status | exam_paper_status | DEFAULT `UNSCHEDULED` |
+
+- UNIQUE `(exam_period_id, course_id, paper_number)`; index `(exam_slot_id)`
+
+### `exam_paper_offerings`
+Which offerings sit a paper. The candidates are all students enrolled in those offerings.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| exam_paper_id | uuid | → exam_papers (cascade) |
+| course_offering_id | uuid | → course_offerings |
+
+- PK `(exam_paper_id, course_offering_id)`; index `(course_offering_id)`
+
+### `exam_venue_sessions`
+A room in use during a slot.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| exam_slot_id | uuid | → exam_slots |
+| room_id | uuid | → rooms |
+| starts_at | timestamptz | copied from slot |
+| ends_at | timestamptz | copied from slot |
+| sitting | tstzrange | GENERATED `tstzrange(starts_at, ends_at)` STORED |
+| total_candidates | int | DEFAULT 0 · maintained |
+| required_invigilators | smallint | maintained from the ratio |
+
+- UNIQUE `(exam_slot_id, room_id)`
+- **EXCLUDE USING gist `(room_id WITH =, sitting WITH &&)`**
+
+### `exam_venue_allocations`
+How many of a paper's candidates sit in a venue session.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| exam_paper_id | uuid | → exam_papers |
+| exam_venue_session_id | uuid | → exam_venue_sessions |
+| candidate_count | int | CHECK > 0 |
+
+- UNIQUE `(exam_paper_id, exam_venue_session_id)`
+- **Deferrable constraint trigger:** Σ `candidate_count` per venue session ≤ `rooms.exam_capacity`, and the paper's slot equals the venue session's slot
+
+### `exam_candidates`
+Each student's seat for each paper. This is what the student-facing exam timetable reads.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| exam_paper_id | uuid | → exam_papers |
+| student_id | uuid | → students |
+| course_enrollment_id | uuid | → course_enrollments |
+| exam_venue_allocation_id | uuid | null → exam_venue_allocations |
+| seat_number | text | null |
+| sitting | tstzrange | null · set when the paper is scheduled |
+| status | exam_candidate_status | DEFAULT `EXPECTED` |
+
+- UNIQUE `(exam_paper_id, student_id)`
+- **EXCLUDE USING gist `(student_id WITH =, sitting WITH &&) WHERE (sitting IS NOT NULL)`**: considers the student's *whole* course load, not just one class
+- Index `(student_id)`; index `(exam_venue_allocation_id)`
+
+### `invigilator_eligibility`
+Overrides only: by default every active teaching staff member not on approved leave is eligible.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| exam_period_id | uuid | → exam_periods (cascade) |
+| teacher_user_id | uuid | → staff_profiles(user_id) |
+| is_eligible | boolean | |
+| max_duties | smallint | null |
+| notes | text | null |
+
+- PK `(exam_period_id, teacher_user_id)`
+
+### `invigilation_assignments`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| exam_venue_session_id | uuid | → exam_venue_sessions |
+| teacher_user_id | uuid | → staff_profiles(user_id) |
+| role | invigilator_role | DEFAULT `ASSISTANT` |
+| sitting | tstzrange | copied from venue session |
+| status | assignment_status | DEFAULT `ACTIVE` |
+| source | entry_source | |
+| assigned_by | uuid | → users |
+| replaced_by_assignment_id | uuid | null → invigilation_assignments |
+| replacement_reason | text | null · e.g. "sick leave swap" |
+
+- **EXCLUDE USING gist `(teacher_user_id WITH =, sitting WITH &&) WHERE (status = 'ACTIVE')`**
+- UNIQUE `(exam_venue_session_id, teacher_user_id) WHERE status = 'ACTIVE'`
+- Index `(teacher_user_id, sitting)`: the teacher's duty roster
+- Publish validation (not a row constraint): every venue session has ≥ `required_invigilators` active assignments and at most one `CHIEF`
+
+### `exam_generation_runs`
+Same shape as timetable runs.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| exam_period_id | uuid | → exam_periods |
+| kind | exam_generation_kind | |
+| status | generation_status | DEFAULT `QUEUED` |
+| parameters | jsonb | |
+| proposal | jsonb | null |
+| unplaced | jsonb | null |
+| warnings | jsonb | null |
+| metrics | jsonb | null |
+| job_run_id | uuid | null → job_runs |
+| requested_by | uuid | → users |
+| started_at | timestamptz | null |
+| finished_at | timestamptz | null |
+| applied_at | timestamptz | null |
+| applied_by | uuid | null → users |
+| error | text | null |
+
+---
+
+## 13. Assessment, marks & results
+
+**Enums**
+- `grading_scale_type`: `GRADE_BANDS` (JHS/SHS style: 1–9, A1–F9), `GRADE_POINTS` (University: bands carry grade points → GPA)
+- `config_status`: `DRAFT`, `ACTIVE`, `RETIRED`
+- `component_group`: `CONTINUOUS_ASSESSMENT`, `EXAMINATION` (drives the parent-facing "coursework vs exam" breakdown)
+- `mark_special_code`: `ABSENT`, `EXEMPT`, `INCOMPLETE`
+- `result_status`: `IN_PROGRESS`, `SUBMITTED` (teacher finished), `LOCKED` (report published)
+- `amendment_status`: `REQUESTED`, `APPROVED`, `REJECTED`, `APPLIED`
+- `mark_change_phase`: `BEFORE_PUBLICATION`, `AFTER_PUBLICATION`
+
+**Rules of the model.**
+
+- **Grading scales are immutable once used.** Changing one creates a new version, so historical results never silently change.
+- **Weightings are data, not code.** An assessment scheme has components (e.g. CA 30% + Exam 70%, or Test 20% + Project 20% + Exam 60%), set per institution, level or course.
+- **Offerings snapshot their scheme and scale** at creation.
+
+### `grading_scales`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | "SHS WASSCE-style A1–F9 (2026)" |
+| level_id | uuid | null → levels |
+| scale_type | grading_scale_type | |
+| version | smallint | DEFAULT 1 |
+| supersedes_id | uuid | null → grading_scales |
+| pass_mark | numeric(5,2) | |
+| score_decimals | smallint | DEFAULT 0 · CHECK 0–2 · totals are rounded half-up to this many places *before* grading (A4) |
+| status | config_status | DEFAULT `DRAFT` |
+| description | text | null |
+| created_by | uuid | → users |
+
+- UNIQUE `(id, scale_type)`: composite FK target for bands
+- Trigger: bands of an `ACTIVE` scale referenced by any offering cannot be modified
+
+### `grading_scale_bands`
+Bands are defined **by inclusive lower bound only**, so gaps and overlaps are impossible by construction. A score gets the band with the highest `min_score ≤ score`.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| grading_scale_id | uuid | |
+| scale_type | grading_scale_type | carried |
+| min_score | numeric(5,2) | CHECK 0–100 |
+| grade_label | text | "A1", "1", "B+" |
+| grade_point | numeric(3,2) | null |
+| interpretation | text | "Excellent", "Credit", "Highest" |
+| is_pass | boolean | |
+| sort_order | smallint | |
+
+- FK `(grading_scale_id, scale_type) → grading_scales (id, scale_type)` (cascade while DRAFT)
+- CHECK `(scale_type <> 'GRADE_POINTS' OR grade_point IS NOT NULL)`
+- UNIQUE `(grading_scale_id, min_score)`; UNIQUE `(grading_scale_id, grade_label)`
+- Activation check: exactly one band has `min_score = 0`
+
+### `assessment_schemes`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | "SHS standard 30/70" |
+| level_id | uuid | null → levels |
+| course_id | uuid | null → courses · course-specific scheme |
+| is_default | boolean | DEFAULT false · UNIQUE NULLS NOT DISTINCT `(level_id, course_id) WHERE is_default` |
+| status | config_status | DEFAULT `DRAFT` |
+| locked_at | timestamptz | null · set when any offering using it receives its first mark |
+
+- Deferrable constraint trigger: component weights sum to exactly 100.00 when `status = 'ACTIVE'`
+
+### `assessment_components`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| assessment_scheme_id | uuid | → assessment_schemes (cascade while DRAFT) |
+| code | text | `CA`, `EXAM`, `MIDSEM`, `PROJECT` |
+| name | text | "Class score", "End-of-term exam" |
+| component_group | component_group | |
+| weight_percent | numeric(5,2) | CHECK > 0 AND ≤ 100 |
+| max_raw_score | numeric(6,2) | CHECK > 0 · what teachers enter out of (e.g. exam out of 100, CA out of 30) |
+| is_required | boolean | DEFAULT true |
+| sort_order | smallint | |
+
+- UNIQUE `(assessment_scheme_id, code)`
+- Component total contribution = `raw ÷ max_raw × weight_percent`
+
+### `marks`
+One score per student per component. Teachers enter these only for offerings they're assigned to.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| course_enrollment_id | uuid | → course_enrollments |
+| assessment_component_id | uuid | → assessment_components |
+| course_offering_id | uuid | carried for the marks-entry grid query |
+| raw_score | numeric(6,2) | null · CHECK ≥ 0 |
+| special_code | mark_special_code | null |
+| entered_by | uuid | → users |
+| updated_by | uuid | null → users |
+| version | int | DEFAULT 1 |
+
+- CHECK `((raw_score IS NOT NULL) <> (special_code IS NOT NULL))`: a score *or* a code, never both
+- UNIQUE `(course_enrollment_id, assessment_component_id)`
+- Trigger: `raw_score ≤ component.max_raw_score`; the component belongs to the offering's scheme; offering results are not `LOCKED` (after publication, changes go through `grade_amendments` only)
+- Index `(course_offering_id, assessment_component_id)`
+
+### `mark_revisions` (append-only)
+Every change to a mark, including while still in draft. Cheap, and invaluable when a parent disputes a score.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| mark_id | uuid | → marks |
+| old_raw_score | numeric(6,2) | null |
+| new_raw_score | numeric(6,2) | null |
+| old_special_code | mark_special_code | null |
+| new_special_code | mark_special_code | null |
+| phase | mark_change_phase | |
+| grade_amendment_id | uuid | null → grade_amendments |
+| changed_by | uuid | → users |
+| reason | text | null · required after publication |
+
+- Index `(mark_id, created_at)`
+
+### `course_results`
+Computed total, grade and rank per enrollment, plus the teacher's remark. This is the **working (draft) layer**: parents and students never read it.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| course_enrollment_id | uuid | UNIQUE → course_enrollments |
+| course_offering_id | uuid | → course_offerings |
+| academic_period_id | uuid | → academic_periods |
+| student_id | uuid | → students |
+| total_score | numeric(5,2) | null · CHECK 0–100 |
+| grading_scale_band_id | uuid | null → grading_scale_bands |
+| grade_label | text | null |
+| grade_point | numeric(3,2) | null |
+| credit_hours | numeric(3,1) | null · snapshot |
+| quality_points | numeric(6,2) | null · grade_point × credit_hours |
+| is_pass | boolean | null |
+| position | int | null · rank within the offering (A5) |
+| position_tied | boolean | DEFAULT false |
+| teacher_remark | text | null · CHECK length ≤ 500 |
+| status | result_status | DEFAULT `IN_PROGRESS` |
+| computed_at | timestamptz | null |
+| submitted_by | uuid | null → users |
+| submitted_at | timestamptz | null |
+| locked_at | timestamptz | null |
+| version | int | DEFAULT 1 |
+
+- Index `(course_offering_id, total_score DESC)`; index `(student_id, academic_period_id)`
+
+### `grade_amendments`
+Any change after publication. It needs a reason, **two different people**, and a fresh 2FA challenge (captured in the audit log). Applying one reissues the report card as a new version.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| course_result_id | uuid | → course_results |
+| report_card_id | uuid | → report_cards |
+| assessment_component_id | uuid | null → assessment_components |
+| old_raw_score | numeric(6,2) | null |
+| new_raw_score | numeric(6,2) | null |
+| old_total | numeric(5,2) | null |
+| new_total | numeric(5,2) | null |
+| old_grade_label | text | null |
+| new_grade_label | text | null |
+| reason | text | |
+| status | amendment_status | DEFAULT `REQUESTED` |
+| requested_by | uuid | → users |
+| approved_by | uuid | null → users |
+| approved_at | timestamptz | null |
+| applied_at | timestamptz | null |
+
+- CHECK `(approved_by IS NULL OR approved_by <> requested_by)`
+- Index `(status, created_at)`
+
+---
+
+## 14. Terminal reports
+
+**Enums**
+- `report_status`: `DRAFT`, `ADMIN_REVIEWED`, `PUBLISHED`, `WITHDRAWN`
+- `batch_status`: `DRAFT`, `ADMIN_REVIEWED`, `PUBLISHED`, `PARTIALLY_PUBLISHED`
+- `signoff_role`: `CLASS_TEACHER`, `HEAD_OF_DEPARTMENT`, `HEAD_OF_SCHOOL`, `DEAN`, `REGISTRAR`
+- `promotion_decision`: `PROMOTED`, `REPEATED`, `ON_PROBATION`, `GRADUATED`, `NOT_APPLICABLE`
+
+**Workflow.**
+
+- **Build.** Teachers submit results. The system builds a `DRAFT` report card per student (lines and component snapshots are regenerated freely while in draft).
+- **Review.** An admin reviews it (`ADMIN_REVIEWED`) and signs off.
+- **Publish.** Publishing freezes the card: a trigger blocks edits, the PDF is generated and hashed, `offering_result_stats` and `student_period_insights` are computed, and parents are notified.
+- **Visibility.** Parents and students can only read `PUBLISHED` cards.
+- **Changes after publication** go through `grade_amendments`. The old version is archived to `report_card_revisions` and the card is reissued with `version + 1`.
+
+### `report_card_batches`
+Publishing is done per class, in bulk, as a background job.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| academic_period_id | uuid | → academic_periods |
+| class_group_id | uuid | → class_groups |
+| status | batch_status | DEFAULT `DRAFT` |
+| student_count | int | |
+| reviewed_by | uuid | null → users |
+| reviewed_at | timestamptz | null |
+| published_by | uuid | null → users |
+| published_at | timestamptz | null |
+| job_run_id | uuid | null → job_runs (bulk PDF generation) |
+
+- UNIQUE `(academic_period_id, class_group_id)`
+
+### `report_cards`
+One per student per term or semester. Both the JHS/SHS column set and the University column set exist, guarded by CHECKs on `period_type` (§3.1).
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| student_id | uuid | → students |
+| academic_period_id | uuid | |
+| level_id | uuid | |
+| period_type | period_type | |
+| class_group_id | uuid | null → class_groups (snapshot) |
+| batch_id | uuid | null → report_card_batches |
+| status | report_status | DEFAULT `DRAFT` |
+| version | int | DEFAULT 1 · increments on reissue |
+| subjects_count | smallint | |
+| total_score_sum | numeric(7,2) | null |
+| overall_average | numeric(5,2) | null |
+| overall_position | int | null · JHS/SHS |
+| position_tied | boolean | DEFAULT false |
+| class_size | int | null |
+| semester_credits_attempted | numeric(5,1) | null · University |
+| semester_credits_earned | numeric(5,1) | null |
+| semester_quality_points | numeric(7,2) | null |
+| semester_gpa | numeric(4,2) | null |
+| cumulative_credits | numeric(6,1) | null |
+| cumulative_quality_points | numeric(8,2) | null |
+| cgpa | numeric(4,2) | null |
+| attendance_sessions_recorded | int | null |
+| attendance_sessions_present | int | null |
+| attendance_rate | numeric(5,2) | null |
+| days_school_open | smallint | null · (A12) |
+| days_present | smallint | null |
+| conduct | text | null · JHS/SHS report fields |
+| attitude | text | null |
+| interest | text | null |
+| class_teacher_remark | text | null |
+| head_remark | text | null |
+| promotion_decision | promotion_decision | null |
+| next_period_begins_on | date | null |
+| reviewed_by | uuid | null → users |
+| reviewed_at | timestamptz | null |
+| published_by | uuid | null → users |
+| published_at | timestamptz | null |
+| withdrawn_reason | text | null |
+| pdf_file_id | uuid | null → files |
+| pdf_sha256 | bytea | null |
+
+- FK `(academic_period_id, level_id, period_type) → academic_periods (id, level_id, period_type)`
+- UNIQUE `(student_id, academic_period_id)`
+- CHECK `(status <> 'PUBLISHED' OR published_at IS NOT NULL)`
+- CHECK `(status <> 'PUBLISHED' OR period_type = 'TERM' OR (semester_gpa IS NOT NULL AND cgpa IS NOT NULL))`
+- CHECK `(period_type = 'SEMESTER' OR (semester_gpa IS NULL AND cgpa IS NULL))`: no GPA forced onto JHS/SHS
+- Trigger: once `PUBLISHED`, all snapshot columns are immutable except through the reissue procedure
+- Index `(academic_period_id, class_group_id, status)`; index `(student_id, academic_period_id) WHERE status = 'PUBLISHED'`: the parent and student read path
+
+### `report_card_lines`
+**Frozen per-subject snapshot**: what the report said, independent of later catalogue, teacher or grading changes. Transcripts and analytics read from here.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| report_card_id | uuid | → report_cards · rows can be deleted only while the card is `DRAFT` (trigger) |
+| course_result_id | uuid | → course_results |
+| course_offering_id | uuid | → course_offerings |
+| course_id | uuid | → courses |
+| course_code | text | snapshot |
+| course_name | text | snapshot |
+| teacher_name | text | snapshot |
+| credit_hours | numeric(3,1) | null |
+| total_score | numeric(5,2) | null |
+| grade_label | text | null |
+| grade_point | numeric(3,2) | null |
+| quality_points | numeric(6,2) | null |
+| is_pass | boolean | null |
+| position | int | null |
+| position_tied | boolean | DEFAULT false |
+| class_size | int | |
+| class_average | numeric(5,2) | null |
+| class_highest | numeric(5,2) | null · suppressed for very small classes (A26) |
+| subject_attendance_rate | numeric(5,2) | null · for the attendance ↔ score insight |
+| teacher_remark | text | null |
+| sort_order | smallint | |
+
+- UNIQUE `(report_card_id, course_offering_id)`
+- Index `(course_offering_id)`; index `(course_id)` for cross-term trends
+
+### `report_card_line_components`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| id | uuid | PK |
+| report_card_line_id | uuid | → report_card_lines (cascade) |
+| component_code | text | |
+| component_name | text | |
+| component_group | component_group | |
+| weight_percent | numeric(5,2) | |
+| max_raw_score | numeric(6,2) | |
+| raw_score | numeric(6,2) | null |
+| special_code | mark_special_code | null |
+| weighted_score | numeric(5,2) | null |
+
+- UNIQUE `(report_card_line_id, component_code)`
+
+### `report_card_signoffs`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| report_card_batch_id | uuid | null → report_card_batches |
+| report_card_id | uuid | null → report_cards |
+| signer_role | signoff_role | |
+| signer_user_id | uuid | → users |
+| remark | text | null |
+
+- CHECK exactly one of `report_card_batch_id` / `report_card_id` is set
+- UNIQUE NULLS NOT DISTINCT `(report_card_batch_id, report_card_id, signer_role)`
+
+### `report_card_revisions`
+The archive of superseded published versions.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| report_card_id | uuid | → report_cards |
+| version | int | |
+| snapshot | jsonb | the card, its lines and components exactly as published |
+| pdf_file_id | uuid | null → files |
+| originally_published_at | timestamptz | |
+| superseded_by | uuid | → users |
+| reason | text | |
+
+- UNIQUE `(report_card_id, version)`
+
+---
+
+## 15. Transcripts
+
+**Enums**
+- `transcript_type`: `OFFICIAL` (letterhead, serial number, verification QR), `STUDENT_COPY` (watermarked "unofficial")
+- `transcript_status`: `ISSUED`, `REVOKED`
+- `transcript_access_action`: `GENERATED`, `DOWNLOADED`, `VIEWED`, `VERIFIED_PUBLICLY`, `REVOKED`
+
+A transcript is built **only from `PUBLISHED` report cards and their lines**, across every level the student has passed through. University sections show GPA per semester and CGPA. JHS/SHS sections show subject-by-term history with grades, and no GPA.
+
+### `transcripts`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| serial_number | text | UNIQUE · `TR-2026-000123` |
+| student_id | uuid | → students |
+| transcript_type | transcript_type | |
+| scope_level_id | uuid | null → levels · null = full record |
+| up_to_academic_period_id | uuid | → academic_periods |
+| cgpa | numeric(4,2) | null |
+| total_credits | numeric(6,1) | null |
+| content_snapshot | jsonb | exactly the data rendered |
+| source_report_versions | jsonb | `{reportCardId: version}` provenance |
+| pdf_file_id | uuid | → files |
+| pdf_sha256 | bytea | |
+| verification_code_hash | bytea | UNIQUE · the QR/link code; public verification confirms authenticity (name, serial, issue date) without exposing grades |
+| purpose | text | null |
+| status | transcript_status | DEFAULT `ISSUED` |
+| generated_by | uuid | → users |
+| revoked_at | timestamptz | null |
+| revoked_by | uuid | null → users |
+| revoke_reason | text | null |
+
+- Index `(student_id, created_at DESC)`
+
+### `transcript_access_logs` (append-only)
+Every generation, view, download and verification: who, when, for which student.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| transcript_id | uuid | → transcripts |
+| student_id | uuid | → students (carried for per-student audit queries) |
+| action | transcript_access_action | |
+| actor_user_id | uuid | null → users · null = anonymous public verification |
+| ip | inet | null |
+| user_agent | text | null |
+
+- Index `(transcript_id, created_at)`; index `(student_id, created_at)`; index `(actor_user_id, created_at)`
+
+---
+
+## 16. Performance analytics support
+
+Analytics are computed from published data. Two tables make them fast and privacy-safe.
+
+### `offering_result_stats`
+**Aggregate-only** class figures, computed when a batch is published. Peer comparison charts read only this table, never other students' rows.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| course_offering_id | uuid | PK → course_offerings |
+| academic_period_id | uuid | → academic_periods |
+| candidate_count | int | |
+| mean_score | numeric(5,2) | |
+| median_score | numeric(5,2) | |
+| highest_score | numeric(5,2) | null · null when suppressed |
+| lowest_score | numeric(5,2) | null · never shown to parents/students; admin only |
+| std_dev | numeric(5,2) | null |
+| histogram | jsonb | null · counts per 10-point bucket; null when suppressed |
+| component_means | jsonb | `{CA: 21.4, EXAM: 48.9}` |
+| suppressed | boolean | true when `candidate_count` < the minimum cohort size (A26) |
+| computed_at | timestamptz | |
+
+- Index `(academic_period_id)`
+
+### `student_period_insights`
+The parent and student strengths/weaknesses analysis, precomputed per published report card and recomputed on reissue.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| student_id | uuid | → students |
+| academic_period_id | uuid | → academic_periods |
+| report_card_id | uuid | → report_cards |
+| report_card_version | int | |
+| overall_average | numeric(5,2) | null |
+| class_average | numeric(5,2) | null |
+| overall_position | int | null |
+| attendance_rate | numeric(5,2) | null |
+| trend | text | CHECK IN (`IMPROVING`, `STEADY`, `DECLINING`, `INSUFFICIENT_DATA`) |
+| trend_delta | numeric(5,2) | null |
+| strengths | jsonb | `[{courseCode, score, vsOwnAvg, vsClassAvg, messageKey, params}]` |
+| weaknesses | jsonb | same shape, plus `gap` and `severity` (`SMALL_DIP` / `NOTABLE` / `SERIOUS`) |
+| movers | jsonb | improving and declining subjects vs previous periods |
+| attendance_links | jsonb | subjects where low attendance coincides with a low score |
+| component_insights | jsonb | which component (coursework vs exam) is pulling a subject down |
+| computed_at | timestamptz | |
+
+- UNIQUE `(student_id, academic_period_id)`
+- Thresholds (e.g. "meaningful change = 5 points", "serious gap = 10 points") are `settings` keys (A25). Messages are stored as keys plus parameters, so the UI renders plain-language sentences in the user's language.
+
+---
+
+## 17. Notifications & SMS
+
+**Enums**
+- `notification_channel`: `IN_APP`, `EMAIL`, `SMS`
+- `notification_category`: `SECURITY`, `TRANSACTIONAL`, `ACADEMIC`, `ATTENDANCE`, `FINANCIAL`, `COMMUNICATION`, `CALENDAR`, `ANNOUNCEMENT`, `PROMOTIONAL`
+- `delivery_status`: `QUEUED`, `SENDING`, `SENT`, `DELIVERED`, `FAILED`, `UNDELIVERABLE`, `SUPPRESSED` (opted out), `CANCELLED`
+- `provider_kind`: `SMS`, `EMAIL`, `PAYMENT`
+- `provider_mode`: `TEST`, `LIVE`
+- `broadcast_status`: `DRAFT`, `SCHEDULED`, `SENDING`, `COMPLETED`, `PARTIALLY_FAILED`, `CANCELLED`
+- `audience_type`: `ALL_PARENTS`, `LEVEL_PARENTS`, `CLASS_PARENTS`, `ALL_TEACHERS`, `ALL_STAFF`, `ALL_STUDENTS`, `LEVEL_STUDENTS`, `CLASS_STUDENTS`, `CUSTOM`
+- `opt_out_scope`: `PROMOTIONAL`, `ALL_NON_CRITICAL`
+- `opt_out_source`: `STOP_KEYWORD`, `USER_SETTINGS`, `ADMIN`
+
+**Flow.** Business code emits an event (`fees.payment_received`). The notification service then:
+
+1. resolves recipients and each recipient's channel preferences;
+2. renders the templates;
+3. writes an in-app `notifications` row, plus one `message_deliveries` row per email or SMS;
+4. enqueues the email/SMS jobs in BullMQ.
+
+Nothing is sent inside a web request. Provider adapters (Hubtel / mNotify / Arkesel / Africa's Talking / Twilio; Resend / SMTP) sit behind one interface, selected by `integration_providers`.
+
+### `notification_event_types`
+Catalogue of everything the system can notify about (seeded from code). User preferences are expressed against these.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| key | text | PK · e.g. `report.published`, `attendance.student_absent`, `auth.otp` |
+| name | text | |
+| description | text | |
+| category | notification_category | |
+| is_critical | boolean | cannot be switched off (OTPs, security alerts, payment receipts, emergency closures) |
+| default_channels | notification_channel[] | |
+| allowed_channels | notification_channel[] | |
+| applicable_base_roles | base_role[] | |
+
+### `notification_templates`
+Templates with `{{variable}}` substitution, e.g. `Dear {{parentFirstName}}, {{studentFirstName}}'s {{periodName}} report is now available.`
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| event_type_key | text | → notification_event_types |
+| channel | notification_channel | |
+| locale | text | DEFAULT `'en'` |
+| version | int | |
+| subject | text | null · email only |
+| body | text | SMS bodies are checked against a segment budget (GSM-7 160 / UCS-2 70 chars per segment) |
+| variables | jsonb | declared variable names and types; rendering fails closed on unknown variables |
+| is_active | boolean | DEFAULT true |
+| created_by | uuid | → users |
+| approved_by | uuid | null → users |
+
+- UNIQUE `(event_type_key, channel, locale, version)`
+- UNIQUE `(event_type_key, channel, locale) WHERE is_active`
+
+### `notification_preferences`
+Only rows that differ from the event's defaults are stored.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| user_id | uuid | → users (cascade) |
+| event_type_key | text | → notification_event_types |
+| channel | notification_channel | |
+| enabled | boolean | |
+| updated_at | timestamptz | |
+
+- PK `(user_id, event_type_key, channel)`
+- Ignored for `is_critical` events (the service enforces this; the UI shows them locked on)
+
+### `sms_opt_outs`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| phone_e164 | text | PK |
+| scope | opt_out_scope | |
+| source | opt_out_source | |
+| opted_out_at | timestamptz | |
+
+### `notifications` (in-app inbox)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | → users |
+| event_type_key | text | → notification_event_types |
+| title | text | |
+| body | text | |
+| action_url | text | null · CHECK starts with `/` (internal routes only) |
+| entity_type | text | null |
+| entity_id | uuid | null |
+| student_id | uuid | null → students · lets a parent filter by child |
+| dedupe_key | text | null · e.g. `birthday:2026` so a birthday greeting is sent once |
+| read_at | timestamptz | null |
+| archived_at | timestamptz | null |
+
+- UNIQUE `(user_id, dedupe_key) WHERE dedupe_key IS NOT NULL`
+- Index `(user_id, created_at DESC) WHERE archived_at IS NULL`; index `(user_id) WHERE read_at IS NULL` (bell badge)
+- Retention 12 months
+
+### `message_deliveries`
+Log of every outbound SMS and email: status, provider id and cost. It powers the delivery-report dashboard, retries and delivery receipts.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| channel | notification_channel | CHECK IN (`EMAIL`, `SMS`) |
+| integration_provider_id | uuid | → integration_providers |
+| recipient_user_id | uuid | null → users |
+| recipient_address | text | E.164 or email (masked in UI) |
+| event_type_key | text | null → notification_event_types |
+| template_id | uuid | null → notification_templates |
+| category | notification_category | |
+| subject | text | null |
+| body | text | null · **null for `SECURITY` category**: OTP message bodies are never stored |
+| segments | smallint | null |
+| encoding | text | null · `GSM7` or `UCS2` |
+| status | delivery_status | DEFAULT `QUEUED` |
+| provider_message_id | text | null |
+| attempts | smallint | DEFAULT 0 |
+| next_attempt_at | timestamptz | null |
+| last_error | text | null |
+| cost_minor | bigint | null · as reported by the provider |
+| cost_currency | char(3) | null |
+| idempotency_key | text | UNIQUE |
+| broadcast_id | uuid | null → broadcasts |
+| notification_id | uuid | null → notifications |
+| sent_at | timestamptz | null |
+| delivered_at | timestamptz | null |
+| failed_at | timestamptz | null |
+
+- UNIQUE `(integration_provider_id, provider_message_id) WHERE provider_message_id IS NOT NULL`: delivery-receipt webhooks look rows up by this
+- Index `(status, next_attempt_at)`; index `(broadcast_id, status)`; index `(recipient_user_id, created_at DESC)`; BRIN `(created_at)`
+
+### `broadcasts`
+Bulk SMS/email to a targeted audience, with preview, recipient count and estimated cost before sending.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| title | text | internal name |
+| channels | notification_channel[] | |
+| template_id | uuid | null → notification_templates |
+| subject | text | null |
+| body | text | |
+| audience_type | audience_type | |
+| audience_filter | jsonb | `{levelIds, classGroupIds, userIds}` |
+| is_promotional | boolean | adds opt-out instructions and honours promotional opt-outs |
+| is_emergency | boolean | DEFAULT false · e.g. a closure; treated as critical |
+| recipient_count | int | null · computed at preview |
+| estimated_segments | int | null |
+| estimated_cost_minor | bigint | null |
+| status | broadcast_status | DEFAULT `DRAFT` |
+| scheduled_for | timestamptz | null |
+| created_by | uuid | → users |
+| approved_by | uuid | null → users |
+| send_started_at | timestamptz | null |
+| completed_at | timestamptz | null |
+| stats | jsonb | null · counts by delivery status |
+
+- CHECK `NOT (is_promotional AND is_emergency)`
+- Index `(status, scheduled_for)`
+
+### `integration_providers`
+Gateway configuration (SMS, email, payments), editable by the superadmin. **Secrets are write-only**: the API can set them but never returns them.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| kind | provider_kind | |
+| provider | text | `HUBTEL`, `MNOTIFY`, `ARKESEL`, `AFRICAS_TALKING`, `TWILIO`, `RESEND`, `SMTP`, `PAYSTACK`, `FLUTTERWAVE`, `HUBTEL_PAY` |
+| display_name | text | |
+| mode | provider_mode | |
+| is_enabled | boolean | DEFAULT false |
+| priority | smallint | failover order within a kind |
+| config | jsonb | non-secret settings: sender ID, base URL, enabled channels, SMS cost per segment |
+| credentials_ref | text | null · name of a secret in env / secrets manager (preferred) |
+| credentials_enc | bytea | null · AES-256-GCM, when entered through the UI |
+| credentials_key_version | smallint | null |
+| webhook_secret_enc | bytea | null |
+| updated_by | uuid | → users |
+
+- CHECK `(NOT is_enabled OR credentials_ref IS NOT NULL OR credentials_enc IS NOT NULL)`
+- UNIQUE `(kind, provider, mode)`
+
+---
+
+## 18. Communication: messaging, announcements, complaints, appointments
+
+**Enums**
+- `conversation_type`: `DIRECT`, `GROUP`
+- `moderation_status`: `VISIBLE`, `HIDDEN_BY_SENDER`, `REMOVED_BY_ADMIN`
+- `report_reason`: `INAPPROPRIATE`, `HARASSMENT`, `SAFEGUARDING_CONCERN`, `SPAM`, `OTHER`
+- `review_status`: `OPEN`, `UNDER_REVIEW`, `ACTIONED`, `DISMISSED`
+- `escalation_status`: `OPEN`, `RESOLVED`
+- `announcement_status`: `DRAFT`, `SCHEDULED`, `PUBLISHED`, `ARCHIVED`
+- `announcement_target_type`: `EVERYONE`, `ROLE`, `LEVEL`, `CLASS_GROUP`
+- `feedback_type`: `COMPLAINT`, `CONCERN`, `SUGGESTION`, `COMMENDATION`
+- `feedback_target`: `TEACHER`, `ADMINISTRATION`
+- `feedback_status`: `SUBMITTED`, `ACKNOWLEDGED`, `UNDER_REVIEW`, `RESOLVED`
+- `priority`: `LOW`, `NORMAL`, `HIGH`, `URGENT`
+- `feedback_event_type`: `STATUS_CHANGED`, `RESPONSE`, `INTERNAL_NOTE`, `ASSIGNED`, `PRIORITY_CHANGED`
+- `meeting_mode`: `IN_PERSON`, `VIRTUAL`
+- `slot_status`: `OPEN`, `HELD`, `BOOKED`, `BLOCKED`, `CANCELLED`
+- `appointment_status`: `REQUESTED`, `RESCHEDULE_PROPOSED`, `CONFIRMED`, `DECLINED`, `CANCELLED`, `EXPIRED`, `COMPLETED`, `NO_SHOW`
+- `appointment_event_type`: `REQUESTED`, `ACCEPTED`, `DECLINED`, `RESCHEDULE_PROPOSED`, `RESCHEDULE_ACCEPTED`, `RESCHEDULE_REJECTED`, `CANCELLED`, `EXPIRED`, `COMPLETED`, `NO_SHOW`, `NOTE_ADDED`
+
+### `v_student_staff_connections` (view)
+**Who a parent may message, see contact details for, complain about, or book with.**
+
+| Column | Notes |
+|---|---|
+| student_id | |
+| staff_user_id | |
+| connection_type | `SUBJECT_TEACHER` (active offering assignment for one of the child's current enrollments), `CLASS_TEACHER`, `HEAD_OF_DEPARTMENT` (of one of those courses), `LEVEL_ADMIN` (admin whose scope covers the child's level) |
+| course_names | subjects this staff member handles for the child (shown on the profile card) |
+
+All parent communication endpoints check `(linked child, staff)` against this view before doing anything.
+
+### `conversations`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| type | conversation_type | |
+| subject | text | null |
+| student_id | uuid | null → students · **required whenever a participant acts as PARENT** (service + tests) |
+| group_message_id | uuid | null → group_messages · the private thread spawned by a class-wide message |
+| created_by | uuid | → users |
+| last_message_at | timestamptz | null |
+| awaiting_staff_reply_since | timestamptz | null · set when a parent posts, cleared when staff reply; drives the 48-hour escalation |
+| is_locked | boolean | DEFAULT false · admin moderation |
+| archived_at | timestamptz | null |
+
+- Index `(awaiting_staff_reply_since) WHERE awaiting_staff_reply_since IS NOT NULL`; index `(student_id)`; index `(last_message_at DESC)`
+
+### `conversation_participants`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| conversation_id | uuid | → conversations (cascade) |
+| user_id | uuid | → users |
+| acting_role | base_role | CHECK IN (`PARENT`, `TEACHER`, `ADMIN`, `SUPERADMIN`) (A34) |
+| joined_at | timestamptz | |
+| left_at | timestamptz | null |
+| last_read_message_id | uuid | null → messages · read receipts derive from this |
+| last_read_at | timestamptz | null |
+| muted_until | timestamptz | null |
+| nudged_at | timestamptz | null · email/SMS fallback already sent for current unread messages |
+
+- PK `(conversation_id, user_id)`; index `(user_id) WHERE left_at IS NULL`: the unified inbox
+
+### `messages`
+Stored permanently for safeguarding. Users are told this in the interface (`consent_records`, `COMMUNICATIONS_MONITORING_NOTICE`). "Delete" hides a message; it does not erase it.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| conversation_id | uuid | → conversations |
+| sender_user_id | uuid | → users |
+| body | text | CHECK length 1–5000 · plain text, escaped on render |
+| reply_to_message_id | uuid | null → messages |
+| is_system | boolean | DEFAULT false |
+| edited_at | timestamptz | null |
+| moderation_status | moderation_status | DEFAULT `VISIBLE` |
+| moderated_by | uuid | null → users |
+| search_tsv | tsvector | GENERATED `to_tsvector('simple', body)` STORED |
+
+- Index `(conversation_id, created_at DESC)`; GIN `(search_tsv)`
+
+### `message_edits` (append-only)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| message_id | uuid | → messages |
+| previous_body | text | |
+
+### `message_attachments`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| message_id | uuid | → messages |
+| file_id | uuid | → files |
+
+- PK `(message_id, file_id)`
+
+### `group_messages`
+A class teacher messages all parents of a class. Each parent receives it in their own private `DIRECT` conversation, so parents never see each other's replies or contact details.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| sender_user_id | uuid | → users |
+| audience_type | audience_type | |
+| class_group_id | uuid | null → class_groups |
+| level_id | uuid | null → levels |
+| subject | text | |
+| body | text | |
+| recipient_count | int | |
+
+### `message_reports`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| message_id | uuid | → messages |
+| reported_by | uuid | → users |
+| reason | report_reason | |
+| details | text | null |
+| status | review_status | DEFAULT `OPEN` |
+| reviewed_by | uuid | null → users |
+| reviewed_at | timestamptz | null |
+| action_taken | text | null |
+
+- Index `(status, created_at)`
+
+### `conversation_escalations`
+Parent messages left unanswered past `messaging.escalationHours` (default 48) surface on the admin dashboard.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| conversation_id | uuid | → conversations |
+| waiting_since | timestamptz | |
+| status | escalation_status | DEFAULT `OPEN` |
+| assigned_to | uuid | null → users |
+| resolved_by | uuid | null → users |
+| resolved_at | timestamptz | null |
+
+- UNIQUE `(conversation_id) WHERE status = 'OPEN'`
+
+### `announcements`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| title | text | |
+| body | jsonb | structured rich text (never raw HTML); rendered safely |
+| is_pinned | boolean | DEFAULT false |
+| publish_at | timestamptz | |
+| expires_at | timestamptz | null |
+| status | announcement_status | DEFAULT `DRAFT` |
+| fan_out_channels | notification_channel[] | DEFAULT `'{}'` · optional SMS/email fan-out |
+| broadcast_id | uuid | null → broadcasts |
+| created_by | uuid | → users |
+| published_by | uuid | null → users |
+
+- Index `(status, publish_at DESC)`
+
+### `announcement_targets`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| id | uuid | PK |
+| announcement_id | uuid | → announcements (cascade) |
+| target_type | announcement_target_type | |
+| base_role | base_role | null |
+| level_id | uuid | null → levels |
+| class_group_id | uuid | null → class_groups |
+
+- CHECK: the column matching `target_type` is set and the others are null
+- Index `(level_id)`, `(class_group_id)`
+
+### `announcement_attachments`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| announcement_id | uuid | → announcements (cascade) |
+| file_id | uuid | → files |
+
+- PK `(announcement_id, file_id)`
+
+### `announcement_reads`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| announcement_id | uuid | → announcements (cascade) |
+| user_id | uuid | → users |
+| read_at | timestamptz | |
+
+- PK `(announcement_id, user_id)`
+
+### `feedback_categories`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | UNIQUE |
+| applies_to | feedback_type[] | |
+| sort_order | smallint | |
+| is_active | boolean | DEFAULT true |
+
+### `feedback_submissions`
+Complaints, concerns, suggestions, commendations.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| reference_number | text | UNIQUE · `FB-2026-000123` |
+| submitted_by | uuid | → users |
+| student_id | uuid | → students |
+| type | feedback_type | |
+| category_id | uuid | → feedback_categories |
+| target | feedback_target | |
+| target_staff_user_id | uuid | null → users |
+| subject | text | |
+| body | text | CHECK length ≤ 5000 |
+| priority | priority | DEFAULT `NORMAL` |
+| status | feedback_status | DEFAULT `SUBMITTED` |
+| assigned_to_user_id | uuid | null → users |
+| visible_to_target | boolean | DEFAULT true · admin can restrict for safeguarding cases (A36) |
+| acknowledged_at | timestamptz | null |
+| resolved_at | timestamptz | null |
+| resolution_summary | text | null · the official response the parent sees |
+| due_by | timestamptz | null · response target, used for queue ageing |
+
+- CHECK `((target = 'TEACHER') = (target_staff_user_id IS NOT NULL))`
+- **Every submission is visible to administration**, including ones addressed to a teacher.
+- Index `(status, priority, created_at)`: the admin queue; index `(submitted_by, created_at DESC)`; index `(target_staff_user_id)`
+
+### `feedback_events` (append-only)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| submission_id | uuid | → feedback_submissions |
+| actor_user_id | uuid | → users |
+| event_type | feedback_event_type | |
+| from_status | feedback_status | null |
+| to_status | feedback_status | null |
+| body | text | null |
+| is_internal | boolean | DEFAULT false · internal notes are never shown to the parent |
+
+- Index `(submission_id, created_at)`
+
+### `feedback_attachments`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| submission_id | uuid | → feedback_submissions |
+| file_id | uuid | → files |
+
+- PK `(submission_id, file_id)`
+
+### `availability_rules`
+Recurring office hours a staff member defines.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| staff_user_id | uuid | → staff_profiles(user_id) |
+| day_of_week | smallint | CHECK 1–7 |
+| start_time | time | |
+| end_time | time | CHECK `> start_time` |
+| slot_minutes | smallint | CHECK 10–120 |
+| buffer_minutes | smallint | DEFAULT 0 |
+| mode_options | meeting_mode[] | |
+| location | text | null |
+| valid_from | date | |
+| valid_to | date | null |
+| is_active | boolean | DEFAULT true |
+
+### `availability_slots`
+Concrete bookable slots, materialised from rules for the next few weeks (skipping non-instructional days), plus one-off slots.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| staff_user_id | uuid | → staff_profiles(user_id) |
+| availability_rule_id | uuid | null → availability_rules |
+| starts_at | timestamptz | |
+| ends_at | timestamptz | CHECK `> starts_at` |
+| span | tstzrange | GENERATED STORED |
+| mode_options | meeting_mode[] | |
+| location | text | null |
+| status | slot_status | DEFAULT `OPEN` |
+
+- **EXCLUDE USING gist `(staff_user_id WITH =, span WITH &&) WHERE (status <> 'CANCELLED')`**
+- Index `(staff_user_id, starts_at) WHERE status = 'OPEN'`
+
+### `appointments`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| reference_number | text | UNIQUE · `APT-2026-000045` |
+| staff_user_id | uuid | → staff_profiles(user_id) |
+| parent_user_id | uuid | → users |
+| student_id | uuid | → students |
+| slot_id | uuid | → availability_slots |
+| proposed_slot_id | uuid | null → availability_slots · staff "propose a new time" |
+| mode | meeting_mode | |
+| reason | text | |
+| status | appointment_status | DEFAULT `REQUESTED` |
+| decline_reason | text | null · CHECK required when `DECLINED` |
+| cancel_reason | text | null |
+| virtual_meeting_url | text | null · CHECK https |
+| location | text | null |
+| hold_expires_at | timestamptz | request auto-expires and frees the slot (A37) |
+| confirmed_at | timestamptz | null |
+| reminder_sent_at | timestamptz | null |
+| completed_at | timestamptz | null |
+
+- **UNIQUE `(slot_id) WHERE status IN ('REQUESTED','RESCHEDULE_PROPOSED','CONFIRMED')`**: a slot can't be double-booked, and it's held while pending
+- UNIQUE `(proposed_slot_id) WHERE status = 'RESCHEDULE_PROPOSED'`
+- Index `(parent_user_id, status)`; index `(staff_user_id, status)`; index `(status, hold_expires_at)`
+
+### `appointment_events` (append-only)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| appointment_id | uuid | → appointments |
+| actor_user_id | uuid | null → users (null = system, e.g. expiry) |
+| event_type | appointment_event_type | |
+| from_status | appointment_status | null |
+| to_status | appointment_status | null |
+| slot_id | uuid | null → availability_slots |
+| note | text | null |
+
+- Index `(appointment_id, created_at)`
+
+### `appointment_notes`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| appointment_id | uuid | → appointments |
+| author_user_id | uuid | → users |
+| body | text | |
+| shared_with_parent | boolean | DEFAULT false (A38) |
+
+---
+
+## 19. Fees, invoicing, ledger & payments
+
+See §3.2 for the ledger design. **Money is always `bigint` pesewas plus `currency`.**
+
+**Enums**
+- `fee_frequency`: `PER_PERIOD`, `PER_YEAR`, `ONE_TIME`
+- `boarding_applicability`: `ALL`, `BOARDERS`, `DAY_STUDENTS`
+- `discount_kind`: `DISCOUNT`, `SCHOLARSHIP`, `BURSARY`, `SIBLING`, `STAFF_CHILD`, `WAIVER`
+- `calc_method`: `PERCENT`, `FIXED`
+- `award_status`: `PENDING`, `APPROVED`, `REVOKED`, `EXPIRED`
+- `invoice_type`: `PERIOD` (the term/semester bill), `SUPPLEMENTARY`, `ADMISSION`
+- `invoice_status`: `DRAFT`, `ISSUED`, `PARTIALLY_PAID`, `PAID`, `VOID` ("overdue" is derived from `due_date`, never stored, so it can't go stale)
+- `instalment_status`: `PENDING`, `PARTIALLY_PAID`, `PAID`, `WAIVED`
+- `ledger_entry_type`: `INVOICE_CHARGE`, `DISCOUNT_CREDIT`, `PAYMENT`, `REFUND`, `PAYMENT_REVERSAL`, `INVOICE_VOID`, `ADJUSTMENT_DEBIT`, `ADJUSTMENT_CREDIT`, `WRITE_OFF`
+- `ledger_direction`: `DEBIT`, `CREDIT`
+- `payment_method`: `CARD`, `MOBILE_MONEY`, `BANK_TRANSFER`, `CASH`, `CHEQUE`, `OTHER`
+- `payment_source`: `GATEWAY`, `OFFLINE`
+- `payment_status`: `CONFIRMED`, `PARTIALLY_REFUNDED`, `REFUNDED`, `REVERSED`
+- `payment_purpose`: `FEES`, `ADMISSION_APPLICATION_FEE`
+- `requested_channel`: `CARD`, `MOBILE_MONEY`, `ANY`
+- `txn_status`: `INITIATED`, `PENDING` (e.g. MoMo awaiting approval on the phone), `SUCCEEDED`, `FAILED`, `ABANDONED`, `CANCELLED`, `AMOUNT_MISMATCH` (held for human review), `REVERSED`, `REFUNDED`, `PARTIALLY_REFUNDED`
+- `txn_event_source`: `INITIATION`, `WEBHOOK`, `VERIFY_API`, `BROWSER_RETURN` (recorded, never trusted), `RECONCILIATION_JOB`, `ADMIN`
+- `webhook_processing_status`: `RECEIVED`, `PROCESSED`, `IGNORED_DUPLICATE`, `REJECTED_BAD_SIGNATURE`, `FAILED`
+- `refund_status`: `REQUESTED`, `APPROVED`, `REJECTED`, `PROCESSING`, `COMPLETED`, `FAILED`
+- `adjustment_type`: `DEBIT`, `CREDIT`, `WRITE_OFF`
+- `approval_status`: `PENDING`, `APPROVED`, `REJECTED`
+- `risk_flag_status`: `OPEN`, `REVIEWED`, `DISMISSED`
+
+### `fee_categories`
+Lookup table, seeded: tuition, admission, examination, PTA dues, boarding/hostel, feeding, uniform, books, excursion, ICT levy, application fee. Admins can add more.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| code | text | UNIQUE |
+| name | text | |
+| description | text | null |
+| is_system | boolean | |
+| is_active | boolean | DEFAULT true |
+| sort_order | smallint | |
+
+### `fee_items`
+The price list. An item applies to a student when **every non-null targeting column matches** that student.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| fee_category_id | uuid | → fee_categories |
+| name | text | |
+| description | text | null |
+| amount_minor | bigint | CHECK ≥ 0 |
+| currency | char(3) | DEFAULT `'GHS'` |
+| frequency | fee_frequency | |
+| academic_year_id | uuid | null → academic_years |
+| academic_period_id | uuid | null → academic_periods |
+| level_id | uuid | null → levels |
+| year_group_id | uuid | null → year_groups |
+| programme_id | uuid | null → programmes |
+| class_group_id | uuid | null → class_groups |
+| boarding_applicability | boarding_applicability | DEFAULT `ALL` |
+| new_students_only | boolean | DEFAULT false · e.g. admission fee |
+| is_mandatory | boolean | |
+| is_active | boolean | DEFAULT true |
+| created_by | uuid | → users |
+| approved_by | uuid | null → users |
+
+- Trigger: `amount_minor` can't change once any issued invoice line references the item (create a new item instead)
+- Index `(academic_period_id, level_id) WHERE is_active`
+
+### `discount_schemes`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | |
+| kind | discount_kind | |
+| calc_method | calc_method | |
+| percent_bp | int | null · basis points, CHECK 0–10000 |
+| fixed_amount_minor | bigint | null · CHECK ≥ 0 |
+| max_amount_minor | bigint | null |
+| sponsor_name | text | null · scholarship sponsor |
+| requires_approval | boolean | DEFAULT true |
+| is_active | boolean | DEFAULT true |
+
+- CHECK `(calc_method = 'PERCENT') = (percent_bp IS NOT NULL)`; CHECK `(calc_method = 'FIXED') = (fixed_amount_minor IS NOT NULL)`
+
+### `discount_scheme_categories`
+Which fee categories a scheme applies to. No rows means all categories.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| discount_scheme_id | uuid | → discount_schemes (cascade) |
+| fee_category_id | uuid | → fee_categories |
+
+- PK `(discount_scheme_id, fee_category_id)`
+
+### `student_discount_awards`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| student_id | uuid | → students |
+| discount_scheme_id | uuid | → discount_schemes |
+| valid_from_period_id | uuid | → academic_periods |
+| valid_to_period_id | uuid | null → academic_periods |
+| override_percent_bp | int | null |
+| override_amount_minor | bigint | null |
+| reason | text | |
+| status | award_status | DEFAULT `PENDING` |
+| requested_by | uuid | → users |
+| approved_by | uuid | null → users · CHECK ≠ `requested_by` |
+| approved_at | timestamptz | null |
+| revoked_at | timestamptz | null |
+
+- Index `(student_id, status)`
+
+### `fee_accounts`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| student_id | uuid | UNIQUE → students |
+| currency | char(3) | DEFAULT `'GHS'` |
+| balance_minor | bigint | DEFAULT 0 · cached `Σ debits − Σ credits`; positive = owes, negative = credit |
+| last_entry_number | bigint | DEFAULT 0 |
+| last_entry_hash | bytea | null · head of this account's hash chain |
+| status | text | CHECK IN (`ACTIVE`, `CLOSED`) |
+| version | int | DEFAULT 1 |
+
+- Index `(balance_minor) WHERE balance_minor > 0`: defaulters
+
+### `invoices`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| invoice_number | text | UNIQUE · gap-free `INV-2026-000001` (from `number_sequences`) |
+| fee_account_id | uuid | → fee_accounts |
+| student_id | uuid | → students (carried) |
+| academic_period_id | uuid | null → academic_periods |
+| invoice_type | invoice_type | |
+| status | invoice_status | DEFAULT `DRAFT` |
+| issue_date | date | null |
+| due_date | date | null · the payment deadline |
+| currency | char(3) | |
+| subtotal_minor | bigint | CHECK ≥ 0 |
+| discount_minor | bigint | DEFAULT 0 · CHECK ≥ 0 |
+| total_minor | bigint | CHECK `total_minor = subtotal_minor − discount_minor AND total_minor >= 0` |
+| amount_paid_minor | bigint | DEFAULT 0 · Σ active allocations; CHECK `0 ≤ amount_paid_minor ≤ total_minor` |
+| issued_by | uuid | null → users |
+| issued_at | timestamptz | null |
+| voided_by | uuid | null → users |
+| voided_at | timestamptz | null |
+| void_reason | text | null |
+| notes | text | null |
+| version | int | DEFAULT 1 |
+
+- CHECK `(status = 'DRAFT' OR (issue_date IS NOT NULL AND due_date IS NOT NULL))`
+- UNIQUE `(student_id, academic_period_id) WHERE invoice_type = 'PERIOD' AND status <> 'VOID'`: one term bill per student
+- Trigger: lines and totals are immutable once `ISSUED`; later changes are supplementary invoices or approved adjustments
+- Index `(status, due_date)`; index `(fee_account_id, created_at DESC)`; index `(academic_period_id, status)`
+
+### `invoice_lines`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| invoice_id | uuid | → invoices |
+| fee_item_id | uuid | null → fee_items |
+| fee_category_id | uuid | → fee_categories |
+| description | text | |
+| quantity | int | DEFAULT 1 · CHECK > 0 |
+| unit_amount_minor | bigint | CHECK ≥ 0 |
+| gross_amount_minor | bigint | CHECK `= quantity × unit_amount_minor` |
+| discount_minor | bigint | DEFAULT 0 |
+| net_amount_minor | bigint | CHECK `= gross − discount AND >= 0` |
+| is_mandatory | boolean | |
+| is_opted_in | boolean | DEFAULT true · optional items are false until opted in, and excluded from totals (A29) |
+| student_discount_award_id | uuid | null → student_discount_awards |
+| sort_order | smallint | |
+
+- CHECK `(is_mandatory OR is_opted_in OR discount_minor = 0)`
+
+### `invoice_instalments`
+Every issued invoice has at least one instalment (the default single instalment is the full amount).
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| invoice_id | uuid | → invoices |
+| sequence | smallint | |
+| due_date | date | |
+| amount_minor | bigint | CHECK > 0 |
+| amount_paid_minor | bigint | DEFAULT 0 · CHECK `≤ amount_minor` |
+| status | instalment_status | DEFAULT `PENDING` |
+
+- UNIQUE `(invoice_id, sequence)`
+- Deferrable constraint trigger: Σ `amount_minor` = `invoices.total_minor`
+- Index `(due_date) WHERE status IN ('PENDING','PARTIALLY_PAID')`: overdue warnings and defaulter ageing
+
+### `instalment_plan_templates`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| name | text | "3 instalments: 50/30/20" |
+| level_id | uuid | null → levels |
+| splits | jsonb | `[{percentBp, dueDate or dueOffsetDays}]`; validated to total 10000 bp |
+| is_active | boolean | DEFAULT true |
+
+### `ledger_entries` (APPEND-ONLY)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| fee_account_id | uuid | → fee_accounts |
+| entry_number | bigint | per-account sequence |
+| entry_type | ledger_entry_type | |
+| direction | ledger_direction | |
+| amount_minor | bigint | CHECK > 0 |
+| currency | char(3) | |
+| balance_after_minor | bigint | running balance after this entry |
+| invoice_id | uuid | null → invoices |
+| invoice_line_id | uuid | null → invoice_lines |
+| payment_id | uuid | null → payments |
+| refund_id | uuid | null → refunds |
+| adjustment_id | uuid | null → account_adjustments |
+| reverses_entry_id | uuid | null · UNIQUE → ledger_entries (an entry can be reversed at most once) |
+| description | text | |
+| effective_date | date | |
+| created_by | uuid | null → users (null = system/webhook) |
+| prev_hash | bytea | null for the first entry |
+| entry_hash | bytea | sha256(prev_hash ‖ canonical entry) |
+
+- UNIQUE `(fee_account_id, entry_number)`
+- **UNIQUE `(payment_id) WHERE entry_type = 'PAYMENT'`**: a payment credits the ledger exactly once
+- CHECK the direction matches the type (e.g. `PAYMENT` → CREDIT, `REFUND` → DEBIT)
+- Trigger + grants: no UPDATE, no DELETE
+- Index `(invoice_id)`; index `(payment_id)`; index `(fee_account_id, created_at)`
+
+### `payments`
+Money actually received: confirmed gateway transactions and admin-recorded offline payments. Each gets a receipt.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| receipt_number | text | UNIQUE · gap-free `RCT-2026-000001` |
+| fee_account_id | uuid | → fee_accounts |
+| student_id | uuid | → students (carried) |
+| payer_user_id | uuid | null → users |
+| payer_name | text | |
+| source | payment_source | |
+| method | payment_method | |
+| channel_detail | text | null · `MTN`, `TELECEL`, `AT`, `VISA`, `MASTERCARD`, `VERVE`, bank name |
+| amount_minor | bigint | CHECK > 0 |
+| currency | char(3) | |
+| paid_at | timestamptz | |
+| payment_transaction_id | uuid | null · **UNIQUE** → payment_transactions |
+| offline_reference | text | null · bank slip / teller number |
+| offline_evidence_file_id | uuid | null → files |
+| recorded_by | uuid | null → users |
+| status | payment_status | DEFAULT `CONFIRMED` |
+| receipt_file_id | uuid | null → files |
+| notes | text | null |
+
+- CHECK `((source = 'GATEWAY') = (payment_transaction_id IS NOT NULL))`
+- CHECK `(source <> 'OFFLINE' OR recorded_by IS NOT NULL)`
+- UNIQUE `(method, offline_reference) WHERE source = 'OFFLINE' AND offline_reference IS NOT NULL`: the same bank slip can't be recorded twice
+- Index `(fee_account_id, paid_at DESC)`; index `(paid_at)` for collection reports
+
+### `payment_allocations`
+Which invoice or instalment a payment covered.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| payment_id | uuid | → payments |
+| invoice_id | uuid | → invoices |
+| instalment_id | uuid | null → invoice_instalments |
+| amount_minor | bigint | CHECK > 0 |
+| allocated_by | uuid | null → users (null = automatic, oldest instalment first) |
+| released_at | timestamptz | null · on refund or reversal |
+| release_reason | text | null |
+
+- Trigger: Σ active allocations ≤ payment amount; ≤ invoice total; ≤ instalment amount. Invoice and instalment `amount_paid_minor` and status are updated in the same transaction.
+- Index `(invoice_id) WHERE released_at IS NULL`; index `(payment_id)`
+
+### `payment_transactions`
+One row per checkout attempt with the gateway. **The browser redirect never completes a payment**; see §3.2.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| reference | text | **UNIQUE** · our reference sent to the gateway (`PAY-` + random) |
+| idempotency_key | text | client-supplied header on initiation |
+| initiated_by_user_id | uuid | → users |
+| integration_provider_id | uuid | → integration_providers |
+| purpose | payment_purpose | |
+| fee_account_id | uuid | null → fee_accounts |
+| invoice_id | uuid | null → invoices |
+| instalment_id | uuid | null → invoice_instalments |
+| admission_application_id | uuid | null → admission_applications |
+| amount_minor | bigint | CHECK > 0 · the amount we expect; webhook amounts are compared to it |
+| currency | char(3) | |
+| channel_requested | requested_channel | |
+| status | txn_status | DEFAULT `INITIATED` |
+| provider_transaction_id | text | null |
+| authorization_url | text | null · hosted checkout URL |
+| access_code | text | null |
+| channel_used | text | null |
+| card_brand | text | null |
+| card_last4 | char(4) | null · **the only card data stored**; no PAN, CVV, PIN or expiry columns exist |
+| momo_provider | text | null |
+| momo_number_masked | text | null |
+| gateway_fee_minor | bigint | null |
+| gateway_message | text | null |
+| failure_reason | text | null |
+| expires_at | timestamptz | swept to `ABANDONED` after this (verified with the gateway first) |
+| verified_at | timestamptz | null · our server-side verify call confirmed the status |
+| succeeded_at | timestamptz | null |
+| client_ip | inet | |
+| user_agent | text | null |
+
+- UNIQUE `(initiated_by_user_id, idempotency_key)`
+- UNIQUE `(integration_provider_id, provider_transaction_id) WHERE provider_transaction_id IS NOT NULL`
+- CHECK `purpose = 'FEES'` → `fee_account_id` set; `ADMISSION_APPLICATION_FEE` → `admission_application_id` set
+- Index `(status, expires_at) WHERE status IN ('INITIATED','PENDING')`; index `(fee_account_id, created_at DESC)`; index `(initiated_by_user_id, created_at DESC)` (velocity checks)
+
+### `payment_transaction_events` (append-only)
+Every status change, and what caused it.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| payment_transaction_id | uuid | → payment_transactions |
+| from_status | txn_status | null |
+| to_status | txn_status | |
+| source | txn_event_source | |
+| webhook_event_id | uuid | null → webhook_events |
+| actor_user_id | uuid | null → users |
+| detail | jsonb | sanitised |
+
+- Index `(payment_transaction_id, created_at)`
+
+### `webhook_events`
+Every inbound webhook (payments and SMS delivery receipts), stored before processing.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | `created_at` = received time |
+| integration_provider_id | uuid | → integration_providers |
+| dedupe_key | text | provider event id, or a hash of (event type + reference + status) |
+| event_type | text | e.g. `charge.success` |
+| signature_valid | boolean | e.g. Paystack `x-paystack-signature`, HMAC-SHA512 of the raw body |
+| source_ip | inet | |
+| headers | jsonb | allow-listed headers only |
+| payload | jsonb | as received (gateway payloads contain masked card data only) |
+| processing_status | webhook_processing_status | DEFAULT `RECEIVED` |
+| attempts | smallint | DEFAULT 0 |
+| processed_at | timestamptz | null |
+| processing_error | text | null |
+
+- **UNIQUE `(integration_provider_id, dedupe_key)`**
+- Index `(processing_status, created_at)`
+- Invalid signatures are stored (for alerting) but never processed.
+
+### `refunds`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| refund_number | text | UNIQUE |
+| payment_id | uuid | → payments |
+| amount_minor | bigint | CHECK > 0 |
+| reason | text | |
+| status | refund_status | DEFAULT `REQUESTED` |
+| requested_by | uuid | → users |
+| approved_by | uuid | null → users · CHECK ≠ `requested_by`; needs step-up 2FA |
+| approved_at | timestamptz | null |
+| provider_refund_reference | text | null |
+| processed_at | timestamptz | null |
+| failure_reason | text | null |
+
+- Trigger: Σ refunds (excluding `REJECTED`/`FAILED`) ≤ payment amount
+
+### `account_adjustments`
+Manual debits, credits and write-offs. Always two-person.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| adjustment_number | text | UNIQUE |
+| fee_account_id | uuid | → fee_accounts |
+| invoice_id | uuid | null → invoices |
+| adjustment_type | adjustment_type | |
+| amount_minor | bigint | CHECK > 0 |
+| reason | text | |
+| status | approval_status | DEFAULT `PENDING` |
+| requested_by | uuid | → users |
+| approved_by | uuid | null → users · CHECK ≠ `requested_by` |
+| approved_at | timestamptz | null |
+
+### `number_sequences`
+Gap-free document numbers for invoices, receipts, refunds, references. The counter row is locked (`FOR UPDATE`) inside the business transaction, so a rolled-back payment doesn't burn a receipt number.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| key | text | PK · `RECEIPT:2026` |
+| prefix | text | `RCT-2026-` |
+| next_value | bigint | |
+| padding | smallint | DEFAULT 6 |
+| updated_at | timestamptz | |
+
+### `payment_risk_flags`
+Unusual patterns flagged for review: repeated failures, high velocity, amount mismatches, many cards on one account.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| rule_code | text | `REPEATED_FAILURES`, `VELOCITY`, `AMOUNT_MISMATCH`, `MANY_INSTRUMENTS` |
+| user_id | uuid | null → users |
+| fee_account_id | uuid | null → fee_accounts |
+| payment_transaction_id | uuid | null → payment_transactions |
+| details | jsonb | |
+| status | risk_flag_status | DEFAULT `OPEN` |
+| reviewed_by | uuid | null → users |
+| reviewed_at | timestamptz | null |
+
+- Index `(status, created_at)`
+
+### `v_fee_account_ageing` (view)
+Per student: outstanding amount in 0–30 / 31–60 / 61–90 / 90+ day buckets, computed from unpaid instalments. It powers the defaulters list and the collections dashboard (billed vs collected vs outstanding by class, level and period).
+
+---
+
+## 20. Admissions, enquiries & public website content
+
+**Enums**
+- `application_status`: `DRAFT`, `SUBMITTED`, `UNDER_REVIEW`, `SHORTLISTED`, `INTERVIEW_SCHEDULED`, `OFFER_MADE`, `OFFER_ACCEPTED`, `REJECTED`, `WITHDRAWN`, `ENROLLED`
+- `application_fee_status`: `NOT_REQUIRED`, `UNPAID`, `PAID`, `WAIVED`
+- `application_document_type`: `BIRTH_CERTIFICATE`, `RESULTS_SLIP`, `PASSPORT_PHOTO`, `TRANSCRIPT`, `RECOMMENDATION`, `OTHER`
+- `enquiry_source`: `CONTACT_FORM`, `CHATBOT`, `CALLBACK_REQUEST`, `PHONE`, `WALK_IN`
+- `enquiry_status`: `NEW`, `IN_PROGRESS`, `RESPONDED`, `CLOSED`, `SPAM`
+- `response_channel`: `EMAIL`, `SMS`, `PHONE_CALL`, `NOTE`
+- `content_status`: `DRAFT`, `PUBLISHED`, `UNPUBLISHED`, `ARCHIVED`
+- `media_kind`: `IMAGE`, `VIDEO`, `EXTERNAL_VIDEO`, `EXTERNAL_IMAGE`, `PANORAMA_360`, `VIRTUAL_TOUR_LINK`
+- `media_source`: `UPLOAD`, `LINK`
+- `external_media_provider`: `YOUTUBE`, `VIMEO`, `DIRECT_URL`
+- `processing_status`: `PENDING`, `PROCESSING`, `READY`, `FAILED`
+- `rendition_purpose`: `THUMBNAIL`, `SRCSET`, `POSTER`, `VIDEO_TRANSCODE`
+- `rendition_format`: `AVIF`, `WEBP`, `JPEG`, `PNG`, `MP4`, `HLS`
+- `post_type`: `NEWS`, `BLOG`, `ANNOUNCEMENT`, `ALUMNI_STORY`
+- `download_category`: `PROSPECTUS`, `ADMISSION_FORM`, `POLICY`, `CALENDAR`, `OTHER`
+- `nav_item_style`: `LINK`, `BUTTON` (the Portal Login button)
+- `alumni_status`: `PENDING`, `VERIFIED`, `REJECTED`
+- `subscription_status`: `PENDING_CONFIRMATION`, `SUBSCRIBED`, `UNSUBSCRIBED`
+
+### `admission_applications`
+Online applications feed an admin queue. Applicants track status with a private link; they don't need an account.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| application_number | text | UNIQUE · `APP-2026-000321` |
+| academic_year_id | uuid | → academic_years |
+| level_id | uuid | → levels |
+| programme_id | uuid | null → programmes |
+| entry_year_group_id | uuid | null → year_groups |
+| applicant_first_name | text | |
+| applicant_middle_name | text | null |
+| applicant_last_name | text | |
+| applicant_date_of_birth | date | |
+| applicant_gender | gender | null |
+| nationality | char(2) | null |
+| previous_school | text | null |
+| previous_results | jsonb | null · e.g. BECE aggregate |
+| guardian_first_name | text | |
+| guardian_last_name | text | |
+| guardian_relationship | guardian_relationship | |
+| guardian_email | citext | null |
+| guardian_mobile_e164 | text | |
+| guardian_landline_e164 | text | null |
+| address | text | |
+| extra_fields | jsonb | level-specific questions (schema in `settings`) |
+| status | application_status | DEFAULT `DRAFT` |
+| application_fee_status | application_fee_status | |
+| application_fee_minor | bigint | null |
+| submitted_at | timestamptz | null |
+| tracking_token_hash | bytea | UNIQUE |
+| assigned_reviewer_id | uuid | null → users |
+| decision_by | uuid | null → users |
+| decision_at | timestamptz | null |
+| decision_notes | text | null · internal |
+| decision_message | text | null · sent to the applicant |
+| enrolled_student_id | uuid | null → students |
+| privacy_notice_version | text | |
+| source_ip | inet | null |
+| retention_until | date | null · unsuccessful applications are purged after this (A42) |
+
+- Index `(status, level_id, created_at)`; GIN trigram on applicant names
+
+### `application_documents`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| application_id | uuid | → admission_applications |
+| file_id | uuid | → files |
+| document_type | application_document_type | |
+| verified_by | uuid | null → users |
+| verified_at | timestamptz | null |
+
+### `application_status_events` (append-only)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| application_id | uuid | → admission_applications |
+| actor_user_id | uuid | null → users |
+| from_status | application_status | null |
+| to_status | application_status | |
+| note | text | null |
+| applicant_notified | boolean | |
+
+### `enquiries`
+From the contact form, the chatbot ("I couldn't answer that"), or callback requests.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| reference_number | text | UNIQUE |
+| source | enquiry_source | |
+| name | text | |
+| email | citext | null |
+| phone_e164 | text | null |
+| subject | text | null |
+| message | text | CHECK length ≤ 5000 |
+| level_id | uuid | null → levels |
+| department_id | uuid | null → departments |
+| chat_session_id | uuid | null → chat_sessions |
+| preferred_callback_time | text | null |
+| status | enquiry_status | DEFAULT `NEW` |
+| assigned_to | uuid | null → users |
+| first_response_at | timestamptz | null |
+| closed_at | timestamptz | null |
+| source_ip | inet | null |
+
+- CHECK `(email IS NOT NULL OR phone_e164 IS NOT NULL)`
+- Index `(status, created_at)`
+
+### `enquiry_responses`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| enquiry_id | uuid | → enquiries |
+| responder_user_id | uuid | → users |
+| channel | response_channel | |
+| body | text | |
+| message_delivery_id | uuid | null → message_deliveries |
+
+### `media_categories`
+Seeded with: classrooms, science labs, ICT labs, library, dormitories/hostels, canteen/dining, sports facilities, auditorium/assembly hall, administration block, campus grounds, events.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| slug | text | UNIQUE |
+| name | text | |
+| description | text | null |
+| sort_order | smallint | |
+| is_active | boolean | DEFAULT true |
+
+### `media_assets`
+Uploaded files **or** pasted links (YouTube, Vimeo, image or video URL). Either renders on the public site without further work.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| kind | media_kind | |
+| source | media_source | |
+| file_id | uuid | null → files (original upload) |
+| external_url | text | null · CHECK starts with `https://` |
+| external_provider | external_media_provider | null |
+| external_id | text | null · parsed video id |
+| title | text | |
+| caption | text | null |
+| alt_text | text | null |
+| credit | text | null |
+| category_id | uuid | null → media_categories |
+| width | int | null |
+| height | int | null |
+| duration_seconds | int | null |
+| poster_file_id | uuid | null → files |
+| blurhash | text | null · low-quality placeholder while lazy-loading |
+| processing_status | processing_status | DEFAULT `PENDING` |
+| processing_error | text | null |
+| depicts_identifiable_students | boolean | DEFAULT false |
+| consent_confirmed_by | uuid | null → users |
+| status | content_status | DEFAULT `DRAFT` |
+| is_featured | boolean | DEFAULT false |
+| sort_order | int | DEFAULT 0 |
+| published_at | timestamptz | null |
+| created_by | uuid | → users |
+| updated_by | uuid | null → users |
+
+- CHECK `((source = 'UPLOAD') = (file_id IS NOT NULL))`; CHECK `((source = 'LINK') = (external_url IS NOT NULL))`
+- CHECK `(status <> 'PUBLISHED' OR kind NOT IN ('IMAGE','EXTERNAL_IMAGE','PANORAMA_360') OR alt_text IS NOT NULL)`: **no published image without alt text**
+- CHECK `(status <> 'PUBLISHED' OR NOT depicts_identifiable_students OR consent_confirmed_by IS NOT NULL)` (A41)
+- Embed hosts are restricted to an allow-list in the app, which also feeds the CSP `frame-src`
+- Index `(status, category_id, sort_order)`; index `(is_featured) WHERE status = 'PUBLISHED' AND is_featured`
+
+### `media_renditions`
+Generated sizes and formats (AVIF/WebP + fallback), served via CDN with a responsive `srcset`.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| media_asset_id | uuid | → media_assets (cascade) |
+| purpose | rendition_purpose | |
+| format | rendition_format | |
+| width | int | |
+| height | int | |
+| file_id | uuid | → files |
+| bytes | bigint | |
+
+- UNIQUE `(media_asset_id, purpose, format, width)`
+
+### `media_tags`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| slug | text | UNIQUE |
+| name | text | |
+
+### `media_asset_tags`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| media_asset_id | uuid | → media_assets (cascade) |
+| tag_id | uuid | → media_tags |
+
+- PK `(media_asset_id, tag_id)`; index `(tag_id)`
+
+### `site_pages`
+Every CMS page (About, Academics, Admissions sub-pages, …). Content is **structured blocks** (hero, rich text, gallery, CTA, calendar embed), validated by schema. It is never raw HTML, which rules out stored XSS.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| slug | text | UNIQUE · full path, e.g. `about/history` |
+| title | text | |
+| template | text | e.g. `standard`, `home`, `gallery` |
+| blocks | jsonb | |
+| seo_title | text | null |
+| meta_description | text | null · CHECK length ≤ 170 |
+| og_media_id | uuid | null → media_assets |
+| status | content_status | DEFAULT `DRAFT` |
+| published_at | timestamptz | null |
+| updated_by | uuid | → users |
+| version | int | DEFAULT 1 |
+
+### `site_page_revisions` (append-only)
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| page_id | uuid | → site_pages |
+| version | int | |
+| title | text | |
+| blocks | jsonb | |
+| edited_by | uuid | → users |
+
+- UNIQUE `(page_id, version)`
+
+### `nav_menus`
+An admin-configurable navbar (the structure from the brief is seeded, not hardcoded).
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| key | text | UNIQUE · e.g. `primary`, `footer` |
+| name | text | |
+
+### `nav_menu_items`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| menu_id | uuid | → nav_menus (cascade) |
+| parent_id | uuid | null → nav_menu_items · max depth 2 (service) |
+| label | text | |
+| page_id | uuid | null → site_pages |
+| url | text | null · internal route or https URL |
+| style | nav_item_style | DEFAULT `LINK` |
+| open_in_new_tab | boolean | DEFAULT false |
+| sort_order | smallint | |
+| is_visible | boolean | DEFAULT true |
+
+- CHECK `(page_id IS NOT NULL) <> (url IS NOT NULL)`
+
+### `posts`
+News, blog posts, public announcements and alumni stories.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| post_type | post_type | |
+| slug | text | UNIQUE |
+| title | text | |
+| excerpt | text | null |
+| blocks | jsonb | |
+| cover_media_id | uuid | null → media_assets |
+| author_user_id | uuid | → users |
+| status | content_status | DEFAULT `DRAFT` |
+| is_pinned | boolean | DEFAULT false |
+| published_at | timestamptz | null |
+| seo_title | text | null |
+| meta_description | text | null |
+
+- Index `(post_type, status, published_at DESC)`
+
+### `downloads`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| title | text | |
+| description | text | null |
+| category | download_category | |
+| file_id | uuid | → files |
+| status | content_status | DEFAULT `DRAFT` |
+| sort_order | smallint | |
+| download_count | bigint | DEFAULT 0 |
+
+### `faqs`
+Also feeds the visitor chatbot's knowledge base.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| question | text | |
+| answer | text | |
+| category | text | |
+| level_id | uuid | null → levels |
+| sort_order | smallint | |
+| status | content_status | DEFAULT `DRAFT` |
+
+### `alumni_profiles`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| user_id | uuid | null → users |
+| student_id | uuid | null → students (if a former student in the system) |
+| first_name | text | |
+| last_name | text | |
+| email | citext | null |
+| phone_e164 | text | null |
+| graduation_year | smallint | |
+| level_id | uuid | null → levels |
+| programme_name | text | null |
+| occupation | text | null |
+| organisation | text | null |
+| city | text | null |
+| bio | text | null |
+| photo_file_id | uuid | null → files |
+| is_notable | boolean | DEFAULT false |
+| directory_consent | boolean | DEFAULT false · only consenting alumni appear publicly |
+| status | alumni_status | DEFAULT `PENDING` |
+| verified_by | uuid | null → users |
+
+### `newsletter_subscriptions`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| email | citext | UNIQUE |
+| status | subscription_status | DEFAULT `PENDING_CONFIRMATION` (double opt-in) |
+| confirm_token_hash | bytea | null |
+| confirmed_at | timestamptz | null |
+| unsubscribed_at | timestamptz | null |
+| source | text | |
+
+---
+
+## 21. AI chatbot
+
+**Enums**
+- `chat_mode`: `VISITOR`, `AUTHENTICATED`
+- `chat_role`: `USER`, `ASSISTANT`, `TOOL`
+- `chat_session_status`: `ACTIVE`, `HANDED_OFF`, `CLOSED`
+- `chat_rating`: `UP`, `DOWN`
+- `handoff_kind`: `TALK_TO_ADMISSIONS`, `CALLBACK_REQUEST`, `STAFF_HANDOFF`
+- `handoff_status`: `OPEN`, `ACCEPTED`, `CLOSED`
+- `knowledge_source`: `SITE_PAGE`, `POST`, `FAQ`, `DOWNLOAD`, `HELP_ARTICLE`, `PUBLIC_SETTING`
+- `knowledge_visibility`: `PUBLIC`, `AUTHENTICATED_HELP`
+
+**Security model (no tables needed, but it constrains the design):**
+
+- In **visitor mode** the bot's only tools are search over `knowledge_chunks` where `visibility = 'PUBLIC'`, and "create enquiry".
+- In **authenticated mode** its tools are read-only service calls (`getMyChildren`, `getFeeBalance(childRef)`, `getPublishedResults(childRef, period)`, …) executed with the **requesting user's own `AccessScope`** (§3.5), so the database never returns anything the user couldn't see in the normal UI.
+- Tools return opaque short references, not UUIDs.
+- There are **no write tools**. The bot can only deep-link to the screen where the user performs the action.
+
+### `chat_sessions`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| mode | chat_mode | |
+| user_id | uuid | null → users |
+| acting_role | base_role | null |
+| visitor_key_hash | bytea | null · hash of an anonymous cookie id |
+| student_context_id | uuid | null → students · the parent's currently selected child |
+| status | chat_session_status | DEFAULT `ACTIVE` |
+| last_activity_at | timestamptz | |
+| message_count | int | DEFAULT 0 |
+| user_cleared_at | timestamptz | null · history hidden from the user (A40) |
+| purge_after | date | |
+| flagged_for_review | boolean | DEFAULT false |
+| ip_hash | bytea | null |
+
+- CHECK `((mode = 'AUTHENTICATED') = (user_id IS NOT NULL))`
+- Index `(user_id, last_activity_at DESC)`; index `(purge_after)`
+
+### `chat_messages`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| session_id | uuid | → chat_sessions |
+| role | chat_role | |
+| content | text | |
+| tool_name | text | null |
+| tool_args | jsonb | null |
+| tool_result_summary | jsonb | null · what categories of data were shown (for safeguarding review), not raw records |
+| model | text | null |
+| input_tokens | int | null |
+| output_tokens | int | null |
+| latency_ms | int | null |
+| safety_flags | text[] | DEFAULT `'{}'` · e.g. `prompt_injection_suspected` |
+
+- Index `(session_id, created_at)`
+
+### `chat_feedback`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std-append** | | |
+| message_id | uuid | → chat_messages |
+| user_id | uuid | null → users |
+| rating | chat_rating | |
+| comment | text | null |
+
+### `chat_handoffs`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| session_id | uuid | → chat_sessions |
+| kind | handoff_kind | |
+| enquiry_id | uuid | null → enquiries |
+| status | handoff_status | DEFAULT `OPEN` |
+| assigned_to | uuid | null → users |
+
+### `help_articles`
+How-to content ("How do I publish terminal reports?"). Used by the navigation assistant, contextual help tooltips and onboarding tours.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| slug | text | UNIQUE |
+| title | text | |
+| body | text | |
+| audience_roles | base_role[] | |
+| route_hint | text | null · deep link to the relevant screen |
+| status | content_status | DEFAULT `DRAFT` |
+
+### `knowledge_documents`
+Content indexed for retrieval, rebuilt when the source changes.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| source_type | knowledge_source | |
+| source_id | uuid | null |
+| source_key | text | null · for `PUBLIC_SETTING` sources |
+| title | text | |
+| url | text | null |
+| visibility | knowledge_visibility | |
+| content_text | text | |
+| checksum | bytea | skip re-embedding unchanged content |
+| indexed_at | timestamptz | null |
+
+- UNIQUE NULLS NOT DISTINCT `(source_type, source_id, source_key)`
+
+### `knowledge_chunks`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| id | uuid | PK |
+| document_id | uuid | → knowledge_documents (cascade) |
+| visibility | knowledge_visibility | carried, so the retrieval filter never needs a join |
+| chunk_index | int | |
+| content | text | |
+| token_count | int | |
+| embedding | vector(1024) | null · pgvector (D6) |
+| search_tsv | tsvector | GENERATED STORED (full-text fallback / hybrid search) |
+
+- UNIQUE `(document_id, chunk_index)`; HNSW `(embedding vector_cosine_ops)`; GIN `(search_tsv)`; index `(visibility)`
+
+---
+
+## 22. Files & storage
+
+**Enums**
+- `storage_provider`: `LOCAL`, `S3`
+- `file_visibility`: `PRIVATE`, `PUBLIC` (only processed renditions of published CMS media)
+- `scan_status`: `PENDING`, `CLEAN`, `INFECTED`, `SKIPPED`, `ERROR`
+- `file_purpose`: `PROFILE_PHOTO`, `MESSAGE_ATTACHMENT`, `FEEDBACK_ATTACHMENT`, `ANNOUNCEMENT_ATTACHMENT`, `APPLICATION_DOCUMENT`, `GUARDIAN_EVIDENCE`, `OFFLINE_PAYMENT_EVIDENCE`, `REPORT_CARD_PDF`, `TRANSCRIPT_PDF`, `RECEIPT_PDF`, `TIMETABLE_PDF`, `EXAM_SCHEDULE_PDF`, `ANALYTICS_PDF`, `DATA_EXPORT`, `CMS_MEDIA`, `CMS_RENDITION`, `CMS_DOWNLOAD`, `INSTITUTION_BRANDING`
+
+### `files`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| storage_provider | storage_provider | |
+| bucket | text | null |
+| object_key | text | UNIQUE · random; never derived from the user's filename |
+| original_filename | text | sanitised, for display and download name only |
+| detected_mime | text | from magic bytes; must be in the per-purpose allow-list |
+| declared_mime | text | null · what the client claimed (kept for security review) |
+| size_bytes | bigint | CHECK > 0 · per-purpose caps in `settings` |
+| sha256 | bytea | |
+| purpose | file_purpose | |
+| visibility | file_visibility | DEFAULT `PRIVATE` |
+| owner_user_id | uuid | null → users |
+| uploaded_by | uuid | null → users (null = system-generated PDF) |
+| scan_status | scan_status | DEFAULT `PENDING` · files aren't served until `CLEAN` (or `SKIPPED` for system-generated) |
+| scanned_at | timestamptz | null |
+| exif_stripped | boolean | DEFAULT false · CHECK images must be true before serving (service) |
+| width | int | null |
+| height | int | null |
+| retention_until | date | null |
+| deleted_at | timestamptz | null · object purged by a job |
+
+- CHECK `(visibility = 'PRIVATE' OR purpose IN ('CMS_MEDIA','CMS_RENDITION','CMS_DOWNLOAD','INSTITUTION_BRANDING'))`
+- Index `(purpose, created_at)`; index `(owner_user_id)`; index `(sha256)`
+- Private files are only ever served by `GET /files/:id`. That endpoint authorises through the *owning entity* (a message attachment is readable by the thread's participants; a report card PDF by the student, linked guardians and scoped staff) and returns a short-lived signed URL. Storage lives outside the web root.
+
+---
+
+## 23. Audit, security monitoring & platform operations
+
+**Enums**
+- `audit_category`: `AUTH`, `SECURITY`, `ACCESS_CONTROL`, `ACADEMIC`, `FINANCIAL`, `DATA_ACCESS`, `ADMINISTRATION`, `COMMUNICATION`, `SYSTEM`
+- `audit_outcome`: `SUCCESS`, `DENIED`, `FAILED`
+- `alert_severity`: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL`
+- `alert_status`: `OPEN`, `ACKNOWLEDGED`, `RESOLVED`, `FALSE_POSITIVE`
+- `job_status`: `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED`
+- `export_status`: `QUEUED`, `RUNNING`, `READY`, `FAILED`, `EXPIRED`
+- `idempotency_state`: `IN_PROGRESS`, `COMPLETED`
+
+### `audit.audit_logs` (append-only · hash-chained · partitioned monthly)
+See §3.3.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| id | bigint | GENERATED ALWAYS AS IDENTITY |
+| occurred_at | timestamptz | DEFAULT now() · partition key |
+| actor_user_id | uuid | null · logical reference (no FK, by design) |
+| actor_base_role | base_role | null |
+| actor_role_assignment_id | uuid | null |
+| session_id | uuid | null |
+| request_id | text | null · correlates with structured application logs |
+| ip | inet | null |
+| user_agent | text | null |
+| action | text | e.g. `grade.amendment.applied`, `user.role.granted`, `transcript.generated`, `fees.refund.approved`, `settings.updated` |
+| category | audit_category | |
+| outcome | audit_outcome | `DENIED` rows record blocked access attempts (they feed the privilege-escalation alert) |
+| target_type | text | null |
+| target_id | uuid | null |
+| student_id | uuid | null · lets you ask "every sensitive action touching this child" |
+| before | jsonb | null · redacted |
+| after | jsonb | null · redacted |
+| metadata | jsonb | DEFAULT `'{}'` |
+| step_up_verified | boolean | DEFAULT false |
+| prev_hash | bytea | |
+| row_hash | bytea | |
+
+- PK `(id, occurred_at)` (the partition key must be part of the PK)
+- Index `(actor_user_id, occurred_at DESC)`; `(target_type, target_id)`; `(student_id, occurred_at DESC)`; `(action, occurred_at DESC)`; BRIN `(occurred_at)`
+
+### `audit.audit_anchors`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| id | bigint | GENERATED ALWAYS AS IDENTITY PK |
+| anchored_at | timestamptz | |
+| last_audit_id | bigint | |
+| last_row_hash | bytea | |
+| row_count | bigint | |
+| verified | boolean | the chain re-verified clean up to this point |
+| exported_to | text | null · off-site copy location |
+
+### `security_alerts`
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| rule_code | text | `ADMIN_LOGIN_FAILURES`, `MASS_EXPORT`, `PRIVILEGE_ESCALATION_ATTEMPT`, `REFRESH_TOKEN_REUSE`, `CROSS_TENANT_DENIALS`, `PAYMENT_FAILURE_SPIKE`, `WEBHOOK_BAD_SIGNATURES`, `LEDGER_RECONCILIATION_MISMATCH`, `AUDIT_CHAIN_BROKEN` |
+| severity | alert_severity | |
+| subject_user_id | uuid | null → users |
+| details | jsonb | |
+| status | alert_status | DEFAULT `OPEN` |
+| acknowledged_by | uuid | null → users |
+| resolved_by | uuid | null → users |
+| resolved_at | timestamptz | null |
+| notified_at | timestamptz | null · superadmins alerted by email/SMS |
+
+- Index `(status, severity, created_at DESC)`
+
+### `data_exports`
+Every CSV/PDF export (reports, attendance, finance, analytics), for audit and mass-export alerting.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| requested_by | uuid | → users |
+| export_type | text | e.g. `staff_attendance.csv`, `fees.defaulters.pdf`, `analytics.student_summary.pdf` |
+| filters | jsonb | |
+| row_count | int | null |
+| file_id | uuid | null → files |
+| status | export_status | DEFAULT `QUEUED` |
+| job_run_id | uuid | null → job_runs |
+| expires_at | timestamptz | download link lifetime |
+| downloaded_at | timestamptz | null |
+
+- Index `(requested_by, created_at DESC)`
+
+### `job_runs`
+The user-visible record of long-running background jobs (timetable generation, bulk report PDFs, broadcasts, exports). BullMQ/Redis remains the source of truth for queue mechanics and retries.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| **std** | | |
+| queue | text | |
+| job_name | text | |
+| bullmq_job_id | text | null |
+| status | job_status | DEFAULT `QUEUED` |
+| progress | smallint | DEFAULT 0 · CHECK 0–100 |
+| attempts | smallint | DEFAULT 0 |
+| requested_by | uuid | null → users |
+| params | jsonb | |
+| result | jsonb | null |
+| error | text | null |
+| started_at | timestamptz | null |
+| finished_at | timestamptz | null |
+
+- Index `(job_name, created_at DESC)`; index `(status) WHERE status IN ('QUEUED','RUNNING')`
+
+### `idempotency_keys`
+Generic API idempotency for unsafe endpoints: payment initiation, offline payment recording, broadcast send, bulk publish.
+
+| Column | Type | Constraints / notes |
+|---|---|---|
+| user_id | uuid | → users |
+| endpoint | text | |
+| key | text | |
+| request_hash | bytea | the same key with a different body → 422 |
+| state | idempotency_state | |
+| response_status | smallint | null |
+| response_body | jsonb | null |
+| created_at | timestamptz | |
+| expires_at | timestamptz | purged after 48 h |
+
+- PK `(user_id, endpoint, key)`
+
+---
+
+## 24. Assumptions to confirm or correct
+
+These are places where the brief didn't specify a rule, so I picked one. Each is cheap to change **now** and expensive after data exists. Reply by number.
+
+### Institution & identity
+- **A1.** One institution per deployment (one `institutions` row). Multi-campus or multi-school tenancy is out of scope.
+- **A2.** One person has one account that can hold several roles. A teacher who is also a parent switches dashboard context rather than keeping two logins.
+- **A3.** Mobile numbers are unique per active account, because they're used for OTP login and verification. Two parents who share one phone would need separate numbers, or one of them uses email login. **Are shared family phones common enough in your community to design around?**
+
+### Grading & results
+- **A4.** Totals are rounded **half-up to whole numbers** before grading (`score_decimals = 0`, configurable per scale). 69.5 → 70.
+- **A5.** Ties use standard competition ranking (1, 2, 2, 4). Subject position = rank within the offering. Overall position = rank of the overall average within the class group. JHS/SHS overall average = the unweighted mean of subject totals.
+- **A6.** Class positions are shown for JHS/SHS and hidden for University (`levels.show_class_positions`). Some schools stopped printing positions; it's a switch.
+- **A7.** Seed grading scales are **illustrative until you confirm them**: JHS 1–9 bands; SHS A1 (75–100) … F9 (0–39); University A = 80–100 = 4.0, B+ = 75–79 = 3.5, B = 70–74 = 3.0, C+ = 65–69 = 2.5, C = 60–64 = 2.0, D+ = 55–59 = 1.5, D = 50–54 = 1.0, F < 50 = 0.0. **Please send the actual scales per level.**
+- **A8.** University repeats: the **latest attempt** counts toward CGPA and every attempt appears on the transcript (`transcript.repeatPolicy`; alternatives `BEST`, `ALL_COUNT`).
+- **A9.** Default weighting seeded as **CA 30 / Exam 70** for every level, overridable per course. No split is hardcoded.
+- **A10.** Marks are captured per *component* (e.g. one CA score out of 30). Teachers aggregate class tests themselves. Recording Test 1 / Test 2 / Assignment separately would add one table (`assessment_items`). **Do you want that in v1?**
+
+### Attendance
+- **A11.** Attendance rate = (present + late) ÷ (sessions recorded − excused). Late counts as attended; excused sessions are left out of the denominator.
+- **A12.** A terminal report's "days present / days school opened" counts a day as present if the student was present or late at ≥ 1 session that day. Days open = instructional days with ≥ 1 session held for the class.
+- **A13.** Chronic absenteeism threshold **75%**, evaluated only after ≥ 10 recorded sessions, both overall and per subject.
+- **A14.** Staff leave is minimal: just dated leave records, so absences and invigilation respect it. No leave balances, accrual or HR workflow.
+- **A15.** One clock-in/clock-out pair per staff member per day. Absence is auto-marked at the policy cut-off on workdays that aren't holidays or approved leave. A forgotten clock-out becomes `INCOMPLETE` for an admin to correct.
+
+### Scheduling
+- **A16.** The class timetable is a **weekly repeating pattern** per term/semester. A weekly pattern can't dodge a one-off holiday, so holidays are handled when dated sessions are created: no lessons exist on those dates. There is no automatic make-up scheduling.
+- **A17.** Teachers and rooms are shared across levels. Clashes are checked on real clock times, only where two periods' dates overlap.
+- **A18.** SHS electives taught in parallel to parts of one class use **option blocks**. University clashes are prevented per programme cohort. An individual student's clashes are checked when they register.
+- **A19.** While an exam period runs, classes for that level are suspended (the exam period creates a blocking calendar event), so invigilation isn't checked against the class timetable.
+- **A20.** Teachers are kept off invigilating their own subject's paper. This is a soft rule, relaxed if the pool is too small.
+- **A21.** One exam hall can host several papers in the same slot; capacity is summed.
+- **A22.** Exam slots (e.g. 09:00 and 14:00) are defined by admins. The scheduler assigns papers to slots and rooms and does not invent start times.
+
+### Analytics & privacy
+- **A23.** Trends compare with the previous *published* period of the same level. A student's first period shows "not enough data yet".
+- **A24.** "Strongest subject" = above the child's own average **and** above the class average. Above own average only = "relative strength". The weakest-subject logic mirrors this.
+- **A25.** Thresholds: a meaningful change is ±5 points; a gap of 5–10 is "notable"; ≥ 10 is "serious". Attendance link: subject attendance < 80% **and** a score below the child's own average. All are `settings` keys.
+- **A26.** In classes with **fewer than 5 students**, "class highest" and the score distribution are hidden (they would identify individuals). In classes with fewer than 3, the class average is hidden too.
+
+### Fees
+- **A27.** Ghana cedis only; all amounts in pesewas.
+- **A28.** Payments go to the oldest unpaid instalment first unless the parent picks an invoice. Overpayment becomes account credit and is applied automatically to the next invoice.
+- **A29.** Optional fee items (uniform, excursion…) are opted into before the invoice is issued. Opting in afterwards creates a supplementary invoice, because issued invoices never change.
+- **A30.** Discounts and scholarships apply per line to the chosen fee categories. Multiple awards stack additively, capped at the line amount.
+- **A31.** Refunds, write-offs, discounts and manual adjustments need **two different people** (requester ≠ approver) plus a fresh 2FA challenge.
+- **A32.** No automatic late-payment penalties. Application fees stay on the admission application; they are not posted to a student ledger.
+
+### Communication
+- **A33.** Every guardian is a user. Guardians captured at admission get a placeholder `INVITED` account, so fee and absence SMS reach them before they ever register.
+- **A34.** Students don't use messaging in v1 (read-only portal), for safeguarding reasons. Messaging directions are exactly those in the brief.
+- **A35.** Messages are never hard-deleted ("delete" hides them). Administrators can review any thread for safeguarding, and each admin read of someone else's thread is itself audited.
+- **A36.** A complaint about a teacher is visible to that teacher **and** to administration by default. An admin can hide it from the teacher (e.g. safeguarding cases).
+- **A37.** A pending appointment request holds its slot for **48 hours**, then expires and frees the slot.
+- **A38.** Post-meeting notes are staff-only unless the staff member explicitly shares them with the parent.
+
+### Security & data protection
+- **A39.** A trusted device skips the *login* 2FA prompt for 30 days. It never skips step-up for sensitive actions.
+- **A40.** "Clear chat history" hides a conversation from the user immediately. It is purged after 90 days unless flagged for safeguarding review.
+- **A41.** Photos or videos showing identifiable students are published only with recorded guardian media consent.
+- **A42.** Proposed retention (please confirm with your legal counsel under Act 843):
+
+  | Data | Retention |
+  |---|---|
+  | Academic and financial records | permanent |
+  | Audit logs | 7 years |
+  | Unsuccessful applications | 1 year |
+  | Login attempts | 180 days |
+  | In-app notifications | 12 months |
+  | SMS/email delivery logs | 24 months |
+  | Chatbot logs | 90 days |
+
+### Calendar
+- **A43.** Public holidays are seeded from **current** law (Appendix A), not the list in the brief, which predates the 2025 amendment. Each year's computed holidays start **provisional** until an admin confirms the year against the Ministry of the Interior's published list. Provisional dates still block scheduling. Eid al-Fitr, Shaqq Day and Eid al-Adha always need confirmation.
+- **A44.** All institution-local dates (clock-in day, attendance day, due dates) use `Africa/Accra`.
+
+---
+
+## 25. Open decisions (D1–D6)
+
+| # | Decision | Options | My recommendation |
+|---|---|---|---|
+| **D1** | Backend framework | NestJS · Express | **NestJS.** Its modules, guards and pipes map directly onto the RBAC and validation requirements at this size. |
+| **D2** | ORM | Prisma · TypeORM | **Prisma.** Typed client and clean migrations. Constraints it can't express live in raw SQL in the same migration, with tests asserting they exist. |
+| **D3** | Payment gateway | Paystack · Hubtel · Flutterwave | **Paystack.** In GHS it covers Visa/Mastercard plus MTN MoMo, Telecel Cash and AT Money in one hosted checkout, with HMAC-SHA512-signed webhooks and a verify API. MoMo needs approval on the phone (≈180 s), which the `PENDING` state and verify sweep handle. The schema is gateway-agnostic either way. |
+| **D4** | SMS provider | Hubtel · mNotify · Arkesel · Africa's Talking · Twilio | Any local provider you already have an account with. Sender-ID registration can take days, so it's worth starting early. The schema is provider-agnostic. |
+| **D5** | PostgreSQL Row-Level Security as a second lock on child data | (a) code-level scoping + adversarial tests only · (b) also RLS on the ~10 child-data tables for parent and student requests | **(b), limited.** Parent and student requests set `app.user_id` per transaction, and RLS policies restrict rows to linked or own children. It costs one transaction per parent/student request and extra test setup. In return, even a missed `WHERE` clause can't leak another family's data. |
+| **D6** | Chatbot retrieval | pgvector (in Postgres) · full-text search only · external vector DB | **pgvector + full-text hybrid.** No extra infrastructure. The embedding provider is chosen in the API phase. |
+
+---
+
+## 26. Deliberately out of scope for v1 (flagging so nothing is assumed silently)
+
+HR and payroll, leave balances, library circulation, hostel room allocation, transport, inventory, SHS houses, alumni donation processing (the Donate page links out), multi-institution tenancy, student messaging, course prerequisites for University registration, late-payment penalties, multi-currency, mobile push notifications, WhatsApp as a channel.
+
+Each of these can be added as new tables without reworking anything above.
+
+---
+
+## 27. Requirement traceability
+
+| Brief section | Where it lives in this schema |
+|---|---|
+| Brief 2 · Roles & RBAC matrix | §5 `roles`, `permissions`, `role_permissions`, `user_role_assignments`; §3.5 access conditions |
+| Brief 3 · Academic structure, terms vs semesters | §7 `levels` → `academic_periods`, `courses`, `course_offerings`, `class_groups`, `course_enrollments`, `rooms`; §3.1 |
+| Brief 4 · Timetable generator, manual override, partial regeneration | §11 `timetables`, `timetable_entries` (`is_locked`), `timetable_resource_bookings` (exclusion), `timetable_generation_runs` (`scope`), `timetable_versions` |
+| Brief 5 · Exams + invigilators | §12 `exam_periods` (ratio), `exam_slots`, `exam_papers`, `exam_venue_sessions`, `exam_venue_allocations`, `exam_candidates` (student clash), `invigilation_assignments` (swap via `replaced_by`) |
+| Brief 6 · Staff clock in/out | §9 `staff_clock_events` (server time), `staff_attendance_days`, policies, geofences, networks |
+| Brief 7 · Student attendance + chronic flags | §10 `class_sessions`, `student_attendance_records`, `student_attendance_summaries`, `attendance_flags` |
+| Brief 8 · Marks → terminal reports, DRAFT → REVIEWED → PUBLISHED | §13 `assessment_schemes`, `marks`, `course_results`, `grading_scales`; §14 `report_cards`, `report_card_lines`, signoffs, batches |
+| Brief 9 · Transcripts from published data, logged | §15 `transcripts`, `transcript_access_logs`; built from §14 published tables |
+| Brief 10A · Parent performance insights | §16 `student_period_insights`, `offering_result_stats`; §14 line components |
+| Brief 10B · Messaging, contact visibility, complaints, appointments | §18 conversations/messages, `staff_contact_visibility` (§6), `feedback_*`, `availability_*`, `appointments` (+ .ics via API) |
+| Brief 11 · UX (tours, preferences) | §4 `user_preferences.tours_completed`, theme; §21 `help_articles` |
+| Brief 12 · Fees & payments | §19 (all), §3.2 |
+| Brief 13 · Analytics & comparisons | §16 + published §14 tables (aggregate-only peer data) |
+| Brief 14 · SMS & notifications | §17 (all) |
+| Brief 15 · Unified communication, announcements, escalation, moderation | §18 `conversations`, `group_messages`, `announcements`, `conversation_escalations`, `message_reports` |
+| Brief 16 · Registration, verification, personalisation | §4 `users`, `verification_codes`, `user_invitations`; §6 `link_codes`, `guardian_link_requests`; §17 `notifications.dedupe_key` (birthday, welcome-back) |
+| Brief 17 · 2FA, sessions, trusted devices, security | §4 `mfa_factors`, `mfa_recovery_codes`, `auth_sessions`, `refresh_tokens`, `trusted_devices`, `login_attempts`; §23 `security_alerts`; §22 file controls |
+| Brief 18 · Public website, media, admissions | §20 (all) |
+| Brief 19 · Avatar menu | `users.photo_file_id`, notifications unread index, conversations unread (derived) |
+| Brief 20 · Academic calendar + Ghana holidays | §8 (all), Appendix A |
+| Brief 21 · Chatbot | §21 (all), §3.5 |
+| Brief 22 · Non-functional (pagination, audit, isolation) | §28 indexes, §23 audit, §3.5 |
+
+---
+
+## 28. Expected volumes & indexing strategy
+
+Sized for 5,000 students, 300 teachers and 5,000 parents (the Phase 2 load-test target):
+
+| Table | Rows per year (est.) | Hot query | Supporting index |
+|---|---|---|---|
+| `student_attendance_records` | up to ~6.5 M | a student's history; a session's register | `(student_id, session_date DESC)`; UNIQUE `(class_session_id, student_id)` |
+| `class_sessions` | ~250 k | "attendance still to take today" | partial `(session_date) WHERE attendance_submitted_at IS NULL` |
+| `notifications` | ~1–2 M | bell badge, inbox | partial `(user_id) WHERE read_at IS NULL`; `(user_id, created_at DESC)` |
+| `message_deliveries` | ~0.5–1.5 M | retries, delivery dashboard | `(status, next_attempt_at)`; BRIN `(created_at)` |
+| `audit.audit_logs` | ~1–3 M | per actor, target, student | monthly partitions + BRIN |
+| `marks` | ~300 k | marks-entry grid | `(course_offering_id, assessment_component_id)` |
+| `ledger_entries` | ~300 k | account statement | UNIQUE `(fee_account_id, entry_number)` |
+| `report_card_lines` | ~150 k | trends by subject | `(course_id)`, `(course_offering_id)` |
+
+- **Every list endpoint** will be paginated. Keyset (cursor) pagination on `(sort_key, id)` is used for large tables; offset pagination only for small admin lists. The API document (Phase 0.2) will name the index behind each sortable column.
+- **The authorization lookups are the hottest queries in the system.** `student_guardians (guardian_user_id) WHERE status = 'ACTIVE'` and `course_offering_teachers (teacher_user_id) WHERE unassigned_at IS NULL` are partial indexes and are also cached in Redis per session.
+- `student_attendance_records` is the only table likely to warrant partitioning (by academic year). I'll decide from the Phase 2 load test, with `EXPLAIN ANALYZE` evidence, rather than up front.
+
+---
+
+## Appendix A — Ghana public holiday seed rules
+
+The brief's list predates the **Public Holidays (Amendment) Act, 2025**. I checked it against the Ministry of the Interior's published 2026 list:
+
+- **4 August Founders' Day is no longer a holiday.**
+- **21 September is now "Founder's Day"** (previously Kwame Nkrumah Memorial Day).
+- **Republic Day (1 July) is restored.**
+- **Shaqq Day** (after Eid al-Fitr) is new.
+- The President can **move Tuesday–Thursday holidays to a Monday or Friday.** In 2026, Republic Day (Wed 1 July) is observed Fri 3 July.
+
+Because this can change again, rules carry effective years and every year is admin-confirmed (A43).
+
+| Code | Holiday | Rule | Weekend rule | Notes |
+|---|---|---|---|---|
+| `NEW_YEAR` | New Year's Day | FIXED 1 Jan | NEXT_FREE_WEEKDAY | |
+| `CONSTITUTION_DAY` | Constitution Day | FIXED 7 Jan | NEXT_FREE_WEEKDAY | midweek relocation possible |
+| `INDEPENDENCE_DAY` | Independence Day | FIXED 6 Mar | NEXT_FREE_WEEKDAY | midweek relocation possible |
+| `GOOD_FRIDAY` | Good Friday | EASTER −2 | NONE | Easter computed (Gregorian computus) |
+| `EASTER_MONDAY` | Easter Monday | EASTER +1 | NONE | |
+| `MAY_DAY` | May Day / Workers' Day | FIXED 1 May | NEXT_FREE_WEEKDAY | midweek relocation possible |
+| `EID_AL_FITR` | Eid al-Fitr | ANNOUNCED | per announcement | date from the Office of the Chief Imam; always provisional until confirmed |
+| `SHAQQ_DAY` | Shaqq Day | ANNOUNCED | per announcement | added by the 2025 amendment; 2026: Eid Fri 20 Mar, Shaqq Day observed Mon 23 Mar |
+| `EID_AL_ADHA` | Eid al-Adha | ANNOUNCED | per announcement | |
+| `REPUBLIC_DAY` | Republic Day | FIXED 1 Jul | NEXT_FREE_WEEKDAY | restored 2025; midweek relocation possible |
+| `FOUNDERS_DAY` | Founder's Day | FIXED 21 Sep | NEXT_FREE_WEEKDAY | Kwame Nkrumah's birthday; midweek relocation possible |
+| `FARMERS_DAY` | Farmers' Day | 1st Friday of December | NONE | always a Friday |
+| `CHRISTMAS` | Christmas Day | FIXED 25 Dec | NEXT_FREE_WEEKDAY | |
+| `BOXING_DAY` | Boxing Day | FIXED 26 Dec | NEXT_FREE_WEEKDAY | 2026: Sat 26 → observed Mon 28 Dec |
+| `FOUNDERS_DAY_4AUG` | Founders' Day (4 Aug) | FIXED 4 Aug | — | **repealed** by the 2025 amendment; seeded inactive with `effective_to_year` = last year observed, so past calendars stay correct |
+
+Commemorative days (e.g. African Union Day, 25 May) are not public holidays. They can be added as non-blocking calendar events.
+
+Sources: [Ministry of the Interior – Statutory Public Holidays 2026](https://www.mint.gov.gh/statutory-public-holidays/) · [GNA – Government proposes changes to public holidays (June 2025)](https://gna.org.gh/2025/06/government-proposes-changes-to-public-holidays/) · [Graphic Online – Eid-ul-Fitr and Shaqq Day 2026](https://www.graphic.com.gh/news/general-news/march-20-and-23-declared-public-holidays-for-eid-ul-fitr-and-shaqq-day.html) · [Paystack – Payment channels (Ghana)](https://paystack.com/docs/payments/payment-channels/)
+
+---
+
+## Appendix B — Permission catalogue (seed)
+
+Default grants: **SA** = superadmin (all, institution scope). **AD** = admin-based roles (`ANY_IN_SCOPE`). **T** = teacher (`ASSIGNED`). **S** = student (`SELF`). **P** = parent (`LINKED_CHILD`). Codes marked † require step-up 2FA; ‡ are financial (2FA must be enrolled).
+
+| Module | Permission codes | Default grants |
+|---|---|---|
+| Users & access | `users.read`, `users.create`, `users.update`, `users.suspend`, `users.delete`†, `roles.manage`†, `roles.assign`†, `admins.manage`†, `settings.manage`†, `audit.read`, `security_alerts.manage` | SA; AD gets `users.read/create/update` for their scope |
+| Academic structure | `academic_structure.read`, `academic_structure.manage`, `academic_years.manage`, `courses.manage`, `offerings.manage`, `teacher_assignments.manage`, `rooms.manage`, `enrollments.manage` | SA; AD (scope); `academic_structure.read` all staff |
+| Students & guardians | `students.read`, `students.manage`, `students.welfare.read`, `guardian_links.approve`, `link_codes.issue` | SA; AD (scope); T `students.read` (assigned) |
+| Calendar | `calendar.read`, `calendar.manage`, `holidays.manage` | read: everyone; manage: SA, AD (scope); holidays: SA |
+| Staff attendance | `staff_attendance.clock`, `staff_attendance.read`, `staff_attendance.correct`, `staff_attendance.policy.manage`, `staff_leave.manage` | T/AD clock (self); AD read/correct (scope); policy: SA |
+| Student attendance | `student_attendance.record`, `student_attendance.read`, `student_attendance.correct`, `attendance_flags.manage` | T record/read (assigned); AD (scope); S/P read |
+| Timetable | `timetable.read`, `timetable.generate`, `timetable.edit`, `timetable.publish`, `teacher_availability.manage` | read: everyone relevant; others AD (scope); T manages own availability |
+| Exams | `exams.read`, `exams.schedule`, `exams.publish`, `invigilation.assign`, `invigilation.read_own` | AD (scope); T `invigilation.read_own`; S/P `exams.read` |
+| Marks & results | `marks.enter`, `marks.read`, `results.submit`, `grading_scales.manage`, `assessment_schemes.manage` | T enter/read/submit (assigned); AD read (scope); scales/schemes: SA |
+| Reports | `reports.review`, `reports.publish`, `reports.sign`, `reports.read`, `grades.amend.request`, `grades.amend.approve`† | AD review/publish/sign/approve; T request + sign (class teacher); S/P read (published only) |
+| Transcripts | `transcripts.generate`†, `transcripts.read_own`, `transcripts.revoke`† | AD generate/revoke; S/P read_own |
+| Analytics | `analytics.read`, `analytics.institution.read` | S/P read; AD institution (scope) |
+| Notifications & SMS | `broadcasts.send`, `templates.manage`, `delivery_reports.read`, `providers.manage`† | AD send/reports (scope); templates/providers: SA |
+| Communication | `messaging.use`, `messaging.moderate`, `announcements.publish`, `group_messages.send`, `feedback.submit`, `feedback.manage`, `appointments.book`, `appointments.manage_own`, `availability.manage_own`, `contact_visibility.manage_own`, `contact_visibility.override` | P use/submit/book; T use/group (class teacher)/manage_own; AD moderate/publish/manage/override |
+| Fees & payments | `fees.read`, `fees.pay`‡, `fee_items.manage`‡, `invoices.issue`‡, `invoices.void`†‡, `payments.record_offline`‡, `refunds.request`‡, `refunds.approve`†‡, `adjustments.request`‡, `adjustments.approve`†‡, `discounts.manage`‡, `finance.reports.read`‡, `payment_gateways.manage`†‡ | P read/pay; S read; Bursar role gets finance codes; gateways: SA |
+| Public site | `cms.manage`, `media.manage`, `admissions.manage`, `enquiries.manage`, `alumni.manage` | AD (as assigned) |
+| Chatbot & exports | `chatbot.use`, `chatbot.logs.read`, `data.export` | everyone uses; logs: SA; export: AD (scope) |

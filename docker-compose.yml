@@ -1,0 +1,55 @@
+# Local development infrastructure.
+#
+# NOTE ON PORTS: this machine already runs a local PostgreSQL 13 Windows service
+# on 5432. That service is left untouched — our Postgres 17 is published on 5433.
+# PG 13 could not run this schema in any case: NULLS NOT DISTINCT needs 15+, and
+# the design also relies on exclusion constraints and generated columns.
+
+services:
+  postgres:
+    # pgvector image so the chatbot retrieval option (D6) stays open without a
+    # later image swap. It is Postgres 17 with the standard contrib modules plus
+    # pgvector, which covers pgcrypto, citext, btree_gist and pg_trgm.
+    image: pgvector/pgvector:pg17
+    container_name: sms-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sms_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-sms}
+      # Deterministic collation, so ORDER BY does not drift between machines.
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    ports:
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/prisma/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sms} -d ${POSTGRES_DB:-sms}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  redis:
+    # Queue mechanics for BullMQ, the session revocation deny-list, rate-limit
+    # buckets, and the cached authorization lookups (schema §28).
+    image: redis:7-alpine
+    container_name: sms-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "${REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
+    name: sms_postgres_data
+  redis_data:
+    name: sms_redis_data

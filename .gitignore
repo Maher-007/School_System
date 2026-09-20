@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Environment and secrets — NEVER commit these (brief §17B)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Local file storage (dev uses local disk, prod uses S3)
+storage/
+uploads/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Test output
+coverage/
+.nyc_output/
+
+# Prisma
+prisma/*.db
+prisma/*.db-journal
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Caches
+.cache/
+.turbo/
+.eslintcache

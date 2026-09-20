@@ -1,0 +1,634 @@
+// School Management System — Prisma schema
+//
+// Models are added module by module, following 01-database-schema.md.
+// Currently covers: §4 Identity, authentication & sessions · §5 Roles & permissions.
+//
+// STANDING RULE FOR THIS SCHEMA:
+//
+//   Everything Prisma cannot express goes in hand-written SQL inside the SAME
+//   migration — CHECK constraints, partial and NULLS NOT DISTINCT unique
+//   indexes, EXCLUDE constraints, triggers, partitions, generated columns and
+//   GRANTs. Tests then assert those objects exist, because they carry
+//   invariants the application layer is not allowed to be the only guard for
+//   (schema §3.2, §3.3, §3.4).
+//
+// Conventions (schema §2.1): snake_case tables via @@map, plural table names,
+// UUID primary keys, timestamptz everywhere, NOT NULL unless the design says
+// otherwise. Tokens, OTPs and recovery codes are stored only as hashes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §4 Identity, authentication & sessions
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum UserStatus {
+  INVITED // created by an admin, not yet activated
+  PENDING_VERIFICATION // self-registered, contact unverified: restricted access
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+
+  @@map("user_status")
+}
+
+enum Gender {
+  FEMALE
+  MALE
+  OTHER
+  UNDISCLOSED
+
+  @@map("gender")
+}
+
+enum ThemePreference {
+  LIGHT
+  DARK
+  SYSTEM
+
+  @@map("theme_preference")
+}
+
+enum MfaFactorType {
+  TOTP
+  SMS
+
+  @@map("mfa_factor_type")
+}
+
+enum OtpPurpose {
+  VERIFY_EMAIL
+  VERIFY_MOBILE
+  LOGIN_2FA
+  STEP_UP
+  PASSWORD_RESET
+  CONTACT_CHANGE
+
+  @@map("otp_purpose")
+}
+
+enum OtpChannel {
+  SMS
+  EMAIL
+
+  @@map("otp_channel")
+}
+
+enum SessionRevokeReason {
+  LOGOUT
+  LOGOUT_ALL
+  PASSWORD_CHANGED
+  REFRESH_REUSE_DETECTED
+  ADMIN_REVOKED
+  ACCOUNT_SUSPENDED
+
+  @@map("session_revoke_reason")
+}
+
+enum LoginOutcome {
+  SUCCESS
+  BAD_CREDENTIALS
+  LOCKED
+  MFA_REQUIRED
+  MFA_FAILED
+  UNVERIFIED
+  SUSPENDED
+  RATE_LIMITED
+
+  @@map("login_outcome")
+}
+
+enum ConsentType {
+  TERMS_OF_USE
+  PRIVACY_NOTICE
+  COMMUNICATIONS_MONITORING_NOTICE
+  CHATBOT_LOGGING_NOTICE
+  SMS_PROMOTIONAL
+  MEDIA_PUBLICATION
+
+  @@map("consent_type")
+}
+
+/// One row per person. A person may hold several roles (a teacher who is also a
+/// parent), so roles live in UserRoleAssignment, never here.
+model User {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// Login handle for accounts without email or phone — e.g. a JHS pupil
+  /// logging in with their admission number.
+  username         String?   @db.Citext
+  email            String?   @db.Citext
+  emailVerifiedAt  DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  mobileE164       String?   @map("mobile_e164")
+  mobileVerifiedAt DateTime? @map("mobile_verified_at") @db.Timestamptz(6)
+  /// Home/landline number, required at self-registration (brief §16A).
+  landlineE164     String?   @map("landline_e164")
+
+  /// argon2id encoded string. Null until an invited user activates.
+  passwordHash      String?   @map("password_hash")
+  passwordChangedAt DateTime? @map("password_changed_at") @db.Timestamptz(6)
+
+  firstName     String  @map("first_name")
+  middleName    String? @map("middle_name")
+  lastName      String  @map("last_name")
+  /// Overrides the first name in greetings when set (brief §16C).
+  preferredName String? @map("preferred_name")
+
+  dateOfBirth DateTime? @map("date_of_birth") @db.Date
+  gender      Gender?
+  photoFileId String?   @map("photo_file_id") @db.Uuid
+
+  status       UserStatus @default(PENDING_VERIFICATION)
+  statusReason String?    @map("status_reason")
+
+  failedLoginCount Int       @default(0) @map("failed_login_count")
+  /// Exponential back-off lockout.
+  lockedUntil      DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastLoginAt      DateTime? @map("last_login_at") @db.Timestamptz(6)
+
+  /// Embedded in access tokens. Bumping it invalidates every outstanding token
+  /// at once — password change, "log out everywhere" (API §4.1.1).
+  tokenVersion Int @default(0) @map("token_version")
+
+  mfaEnabled    Boolean   @default(false) @map("mfa_enabled")
+  /// Deadline to enrol 2FA after gaining a role that requires it.
+  mfaGraceUntil DateTime? @map("mfa_grace_until") @db.Timestamptz(6)
+
+  createdById String?   @map("created_by") @db.Uuid
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  createdBy    User?  @relation("UserCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdUsers User[] @relation("UserCreatedBy")
+
+  preferences       UserPreference?
+  invitationsIssued UserInvitation[]     @relation("InvitationInvitedBy")
+  invitation        UserInvitation?      @relation("InvitationUser")
+  sessions          AuthSession[]
+  trustedDevices    TrustedDevice[]
+  mfaFactors        MfaFactor[]
+  recoveryCodes     MfaRecoveryCode[]
+  verificationCodes VerificationCode[]
+  loginAttempts     LoginAttempt[]
+  consents          ConsentRecord[]
+  roleAssignments   UserRoleAssignment[] @relation("AssignmentUser")
+  rolesGranted      UserRoleAssignment[] @relation("AssignmentGrantedBy")
+  rolesRevoked      UserRoleAssignment[] @relation("AssignmentRevokedBy")
+  rolesCreated      Role[]
+  permissionGrants  RolePermission[]
+
+  // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
+  // login identifier" CHECK are added as raw SQL in the migration — Prisma
+  // cannot express either.
+  @@index([lastName, firstName])
+  @@index([status])
+  @@map("users")
+}
+
+model UserPreference {
+  userId String @id @map("user_id") @db.Uuid
+
+  theme    ThemePreference @default(SYSTEM)
+  language String          @default("en")
+  timezone String          @default("Africa/Accra")
+
+  /// A parent's default child. The service verifies an ACTIVE guardian link
+  /// before honouring it (schema §4).
+  defaultStudentId String? @map("default_student_id") @db.Uuid
+
+  /// Tour version completed per role, e.g. { "PARENT": 2, "TEACHER": 1 }.
+  toursCompleted  Json  @default("{}") @map("tours_completed")
+  dashboardLayout Json? @map("dashboard_layout")
+
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+/// Staff accounts are created by invitation only. Guardians captured at
+/// admission get an invitation too, so fee and absence SMS reach them before
+/// they ever register (A33).
+model UserInvitation {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userId     String  @unique @map("user_id") @db.Uuid
+  email      String? @db.Citext
+  mobileE164 String? @map("mobile_e164")
+
+  roleId    String    @map("role_id") @db.Uuid
+  scopeType ScopeType @map("scope_type")
+  scopeId   String?   @map("scope_id") @db.Uuid
+
+  /// SHA-256 of a 256-bit token. The plaintext is shown once, at send time.
+  tokenHash   Bytes     @unique @map("token_hash")
+  invitedById String    @map("invited_by") @db.Uuid
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  acceptedAt  DateTime? @map("accepted_at") @db.Timestamptz(6)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  user      User @relation("InvitationUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invitedBy User @relation("InvitationInvitedBy", fields: [invitedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role      Role @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("user_invitations")
+}
+
+/// One row per signed-in device or browser. This is what "active sessions" in
+/// Security settings lists and revokes.
+model AuthSession {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userId     String   @map("user_id") @db.Uuid
+  lastSeenAt DateTime @map("last_seen_at") @db.Timestamptz(6)
+  /// Absolute session lifetime, independent of refresh rotation.
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(6)
+
+  ip          String  @db.Inet
+  userAgent   String  @map("user_agent")
+  deviceLabel String? @map("device_label")
+
+  trustedDeviceId String? @map("trusted_device_id") @db.Uuid
+
+  /// 2FA completed at login.
+  mfaVerifiedAt    DateTime? @map("mfa_verified_at") @db.Timestamptz(6)
+  /// Last fresh 2FA challenge. Sensitive actions require this to be recent
+  /// (API §4.1.4, security.stepUpMinutes).
+  stepUpVerifiedAt DateTime? @map("step_up_verified_at") @db.Timestamptz(6)
+
+  /// The dashboard context a multi-role user is currently acting under.
+  activeRoleAssignmentId String? @map("active_role_assignment_id") @db.Uuid
+
+  revokedAt    DateTime?            @map("revoked_at") @db.Timestamptz(6)
+  revokeReason SessionRevokeReason? @map("revoke_reason")
+
+  user                 User                @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  trustedDevice        TrustedDevice?      @relation(fields: [trustedDeviceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  activeRoleAssignment UserRoleAssignment? @relation(fields: [activeRoleAssignmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  refreshTokens        RefreshToken[]
+
+  // Partial index (user_id) WHERE revoked_at IS NULL added in raw SQL.
+  @@index([userId])
+  @@map("auth_sessions")
+}
+
+/// Rotating refresh tokens with reuse detection. Presenting a token whose
+/// usedAt is already set revokes the whole session and raises a security alert
+/// (API §4.1.1) — reuse is treated as theft, not as a retry.
+model RefreshToken {
+  id        String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId String @map("session_id") @db.Uuid
+
+  tokenHash Bytes    @unique @map("token_hash")
+  issuedAt  DateTime @default(now()) @map("issued_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+
+  /// Set when rotated. A second presentation is the theft signal.
+  usedAt       DateTime? @map("used_at") @db.Timestamptz(6)
+  replacedById String?   @unique @map("replaced_by_id") @db.Uuid
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  session    AuthSession   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken? @relation("TokenRotation", fields: [replacedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  replaces   RefreshToken? @relation("TokenRotation")
+
+  @@index([sessionId])
+  @@map("refresh_tokens")
+}
+
+/// "Remember this device for 30 days". Skips the 2FA prompt at login only —
+/// it never skips step-up for sensitive actions (A39).
+model TrustedDevice {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userId    String  @map("user_id") @db.Uuid
+  tokenHash Bytes   @unique @map("token_hash")
+  label     String
+  userAgent String  @map("user_agent")
+  firstIp   String  @map("first_ip") @db.Inet
+  lastIp    String? @map("last_ip") @db.Inet
+
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(6)
+  /// CHECK (expires_at <= created_at + interval '30 days') added in raw SQL.
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sessions AuthSession[]
+
+  @@index([userId])
+  @@map("trusted_devices")
+}
+
+model MfaFactor {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userId String        @map("user_id") @db.Uuid
+  type   MfaFactorType
+  /// e.g. "Authenticator app", "SMS to +233 24•••67"
+  label  String
+
+  /// AES-256-GCM encrypted; keyVersion allows rotation without re-enrolment.
+  totpSecretEnc    Bytes?  @map("totp_secret_enc")
+  totpKeyVersion   Int?    @map("totp_key_version") @db.SmallInt
+  /// Rejects replay of the same 30-second code.
+  totpLastUsedStep BigInt? @map("totp_last_used_step")
+
+  phoneE164 String? @map("phone_e164")
+
+  verifiedAt DateTime? @map("verified_at") @db.Timestamptz(6)
+  lastUsedAt DateTime? @map("last_used_at") @db.Timestamptz(6)
+  disabledAt DateTime? @map("disabled_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // CHECK on type/column pairing and UNIQUE (user_id, type) WHERE disabled_at
+  // IS NULL are added in raw SQL.
+  @@index([userId])
+  @@map("mfa_factors")
+}
+
+/// One-time recovery codes, shown once at enrolment and stored only as
+/// HMAC-SHA256 hashes with a server-side pepper.
+model MfaRecoveryCode {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userId  String @map("user_id") @db.Uuid
+  /// Regenerating codes invalidates the previous batch.
+  batchId String @map("batch_id") @db.Uuid
+
+  codeHash      Bytes     @map("code_hash")
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(6)
+  invalidatedAt DateTime? @map("invalidated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId])
+  @@map("mfa_recovery_codes")
+}
+
+/// All OTPs and email verification links: sign-up verification, login 2FA by
+/// SMS, step-up, password reset, contact change. Hard-deleted by a retention
+/// job after 30 days.
+model VerificationCode {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userId  String?    @map("user_id") @db.Uuid
+  purpose OtpPurpose
+  channel OtpChannel
+
+  /// HMAC of the normalised phone/email. Enables per-destination rate limits
+  /// and cooldown without storing the destination in plain text.
+  destinationHash   Bytes  @map("destination_hash")
+  /// e.g. "+233 24•••••67" — safe to show back to the user.
+  destinationMasked String @map("destination_masked")
+
+  /// CONTACT_CHANGE only: the new email/mobile, applied on success.
+  newValueEnc Bytes? @map("new_value_enc")
+
+  /// HMAC-SHA256(6-digit code, pepper). Never the code itself.
+  codeHash      Bytes? @map("code_hash")
+  /// Email verification links.
+  linkTokenHash Bytes? @unique @map("link_token_hash")
+
+  attemptCount Int @default(0) @map("attempt_count") @db.SmallInt
+  maxAttempts  Int @default(5) @map("max_attempts") @db.SmallInt
+
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(6)
+  /// Single use.
+  consumedAt    DateTime? @map("consumed_at") @db.Timestamptz(6)
+  /// Superseded by a resend.
+  invalidatedAt DateTime? @map("invalidated_at") @db.Timestamptz(6)
+  requestedIp   String    @map("requested_ip") @db.Inet
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([destinationHash, purpose, createdAt(sort: Desc)])
+  @@map("verification_codes")
+}
+
+/// Append-only. Feeds lockout back-off and the "repeated failed admin logins"
+/// security alert. Retention 180 days.
+model LoginAttempt {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  /// HMAC of the submitted email/phone/username — never the raw identifier.
+  identifierHash Bytes        @map("identifier_hash")
+  userId         String?      @map("user_id") @db.Uuid
+  ip             String       @db.Inet
+  userAgent      String?      @map("user_agent")
+  outcome        LoginOutcome
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([identifierHash, createdAt(sort: Desc)])
+  @@index([ip, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("login_attempts")
+}
+
+/// Evidence of notices shown and consents given, for Ghana's Data Protection
+/// Act 843. Most data subjects here are minors, so this is not optional.
+model ConsentRecord {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userId           String      @map("user_id") @db.Uuid
+  consentType      ConsentType @map("consent_type")
+  /// Set when a guardian consents on behalf of a child, e.g. media publication.
+  subjectStudentId String?     @map("subject_student_id") @db.Uuid
+
+  /// Version of the notice or terms that was actually shown.
+  documentVersion String    @map("document_version")
+  granted         Boolean
+  withdrawnAt     DateTime? @map("withdrawn_at") @db.Timestamptz(6)
+  ip              String?   @db.Inet
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([userId, consentType])
+  @@index([subjectStudentId, consentType])
+  @@map("consent_records")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §5 Roles & permissions (RBAC)
+//
+// The matrix is data, not code. Permission CODES are defined by the code (it
+// has to check them) and upserted by migration; which role holds which
+// permission under which condition is editable by a superadmin without a
+// deployment (schema §5).
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum BaseRole {
+  SUPERADMIN
+  ADMIN
+  TEACHER
+  STUDENT
+  PARENT
+
+  @@map("base_role")
+}
+
+enum ScopeType {
+  INSTITUTION
+  LEVEL
+  FACULTY
+  DEPARTMENT
+  CLASS_GROUP
+
+  @@map("scope_type")
+}
+
+enum AccessCondition {
+  /// Anything inside the assignment's scope.
+  ANY_IN_SCOPE
+  /// Only what the user is assigned to teach or supervise.
+  ASSIGNED
+  /// Only the parent's own linked children.
+  LINKED_CHILD
+  /// Only the user's own records.
+  SELF
+
+  @@map("access_condition")
+}
+
+model Role {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// e.g. SUPERADMIN, ADMIN, SHS_ADMIN, BURSAR, HOD, TEACHER
+  key         String  @unique
+  name        String
+  description String?
+
+  /// Custom roles derive from a base role: Bursar and SHS Admin from ADMIN,
+  /// HOD from TEACHER. This is what permission guard rails are checked against.
+  baseRole BaseRole @map("base_role")
+
+  /// The five seeded base roles: cannot be deleted or have baseRole changed.
+  isSystem    Boolean @default(false) @map("is_system")
+  /// CHECK: admin-type roles must require MFA (added in raw SQL).
+  requiresMfa Boolean @map("requires_mfa")
+
+  /// e.g. SHS_ADMIN → {LEVEL}, HOD → {DEPARTMENT}
+  allowedScopeTypes ScopeType[] @map("allowed_scope_types")
+
+  isActive    Boolean @default(true) @map("is_active")
+  createdById String? @map("created_by") @db.Uuid
+
+  createdBy   User?                @relation(fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  permissions RolePermission[]
+  assignments UserRoleAssignment[]
+  invitations UserInvitation[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  /// e.g. marks.enter, refunds.approve (full catalogue: schema Appendix B)
+  code        String @unique
+  module      String
+  description String
+
+  /// Guard rail: refunds.approve can never be granted to a PARENT-based role.
+  allowedBaseRoles BaseRole[] @map("allowed_base_roles")
+
+  /// Holders must have 2FA enrolled.
+  isFinancial    Boolean @default(false) @map("is_financial")
+  /// Fresh 2FA challenge required: changing a published grade, generating a
+  /// transcript, issuing a refund, changing a role, altering security settings.
+  requiresStepUp Boolean @default(false) @map("requires_step_up")
+
+  roles RolePermission[]
+
+  @@index([module])
+  @@map("permissions")
+}
+
+/// The editable matrix. Every change is written to the audit log with
+/// before/after values.
+model RolePermission {
+  roleId       String @map("role_id") @db.Uuid
+  permissionId String @map("permission_id") @db.Uuid
+
+  accessCondition AccessCondition @map("access_condition")
+
+  grantedById String?  @map("granted_by") @db.Uuid
+  grantedAt   DateTime @default(now()) @map("granted_at") @db.Timestamptz(6)
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  grantedBy  User?      @relation(fields: [grantedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Trigger: the role's baseRole must appear in the permission's
+  // allowedBaseRoles. Added in raw SQL.
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+/// Who holds which role, over which scope. The resolution of ANY_IN_SCOPE
+/// depends entirely on scopeType/scopeId (API §4.2.2).
+model UserRoleAssignment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  userId String @map("user_id") @db.Uuid
+  roleId String @map("role_id") @db.Uuid
+
+  /// Must appear in roles.allowedScopeTypes (trigger).
+  scopeType ScopeType @map("scope_type")
+  /// Id of the level / faculty / department / class group. Validated by trigger.
+  /// CHECK ((scope_type = 'INSTITUTION') = (scope_id IS NULL)).
+  scopeId   String?   @map("scope_id") @db.Uuid
+
+  grantedById String    @map("granted_by") @db.Uuid
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(6)
+
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedById  String?   @map("revoked_by") @db.Uuid
+  revokeReason String?   @map("revoke_reason")
+
+  user      User  @relation("AssignmentUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  role      Role  @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  grantedBy User  @relation("AssignmentGrantedBy", fields: [grantedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revokedBy User? @relation("AssignmentRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  sessions AuthSession[]
+
+  // Added in raw SQL: UNIQUE NULLS NOT DISTINCT (user_id, role_id, scope_type,
+  // scope_id) WHERE revoked_at IS NULL; partial indexes; and the trigger
+  // asserting at least one active SUPERADMIN assignment always exists.
+  @@index([userId])
+  @@index([roleId, scopeType, scopeId])
+  @@map("user_role_assignments")
+}
