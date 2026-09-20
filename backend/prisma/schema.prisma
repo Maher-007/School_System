@@ -169,21 +169,36 @@ model User {
   createdBy    User?  @relation("UserCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   createdUsers User[] @relation("UserCreatedBy")
 
-  preferences       UserPreference?
-  invitationsIssued UserInvitation[]     @relation("InvitationInvitedBy")
-  invitation        UserInvitation?      @relation("InvitationUser")
-  sessions          AuthSession[]
-  trustedDevices    TrustedDevice[]
-  mfaFactors        MfaFactor[]
-  recoveryCodes     MfaRecoveryCode[]
-  verificationCodes VerificationCode[]
-  loginAttempts     LoginAttempt[]
-  consents          ConsentRecord[]
-  roleAssignments   UserRoleAssignment[] @relation("AssignmentUser")
-  rolesGranted      UserRoleAssignment[] @relation("AssignmentGrantedBy")
-  rolesRevoked      UserRoleAssignment[] @relation("AssignmentRevokedBy")
-  rolesCreated      Role[]
-  permissionGrants  RolePermission[]
+  preferences                 UserPreference?
+  invitationsIssued           UserInvitation[]         @relation("InvitationInvitedBy")
+  invitation                  UserInvitation?          @relation("InvitationUser")
+  sessions                    AuthSession[]
+  trustedDevices              TrustedDevice[]
+  mfaFactors                  MfaFactor[]
+  recoveryCodes               MfaRecoveryCode[]
+  verificationCodes           VerificationCode[]
+  loginAttempts               LoginAttempt[]
+  consents                    ConsentRecord[]
+  roleAssignments             UserRoleAssignment[]     @relation("AssignmentUser")
+  rolesGranted                UserRoleAssignment[]     @relation("AssignmentGrantedBy")
+  rolesRevoked                UserRoleAssignment[]     @relation("AssignmentRevokedBy")
+  rolesCreated                Role[]
+  permissionGrants            RolePermission[]
+  // §6 and §7 back-relations. Prisma requires both sides of every relation.
+  settingsUpdated             Setting[]
+  facultiesDeaned             Faculty[]
+  departmentsHeaded           Department[]
+  staffProfile                StaffProfile?
+  contactVisibilityUpdated    StaffContactVisibility[] @relation("ContactVisibilityUpdatedBy")
+  contactVisibilityRestricted StaffContactVisibility[] @relation("ContactVisibilityRestrictedBy")
+  studentRecord               Student?
+  guardianOf                  StudentGuardian[]        @relation("GuardianLink")
+  guardianLinksApproved       StudentGuardian[]        @relation("GuardianLinkApprovedBy")
+  guardianLinksRevoked        StudentGuardian[]        @relation("GuardianLinkRevokedBy")
+  linkCodesIssued             LinkCode[]               @relation("LinkCodeIssuedBy")
+  linkCodesRedeemed           LinkCode[]               @relation("LinkCodeRedeemedBy")
+  linkRequestsMade            GuardianLinkRequest[]    @relation("LinkRequestRequester")
+  linkRequestsReviewed        GuardianLinkRequest[]    @relation("LinkRequestReviewedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -631,4 +646,493 @@ model UserRoleAssignment {
   @@index([userId])
   @@index([roleId, scopeType, scopeId])
   @@map("user_role_assignments")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §7 Institution & academic structure (minimal slice)
+//
+// Only the tables §6 depends on. The rest of §7 — academic years, periods,
+// courses, offerings, enrollments, rooms — arrives with the timetable and
+// results modules, which are the things that actually need them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum PeriodType {
+  TERM // JHS and SHS
+  SEMESTER // University
+
+  @@map("period_type")
+}
+
+model Institution {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// CHECK (singleton) in raw SQL enforces exactly one row (A1).
+  singleton Boolean @unique @default(true)
+
+  name       String
+  shortName  String  @map("short_name")
+  motto      String?
+  logoFileId String? @map("logo_file_id") @db.Uuid
+  address    String
+  phoneE164  String? @map("phone_e164")
+  email      String? @db.Citext
+  websiteUrl String? @map("website_url")
+
+  timezone    String @default("Africa/Accra")
+  countryCode String @default("GH") @map("country_code") @db.Char(2)
+  currency    String @default("GHS") @db.Char(3)
+
+  /// Registrar name, signature files, footer text — used on every PDF.
+  letterhead Json @default("{}")
+
+  @@map("institutions")
+}
+
+/// Typed key/value configuration. Every key has a Zod schema in code and
+/// unknown keys are rejected, so this cannot become a junk drawer.
+model Setting {
+  key       String  @id
+  namespace String
+  value     Json
+  /// Readable by the public website and the visitor chatbot.
+  isPublic  Boolean @default(false) @map("is_public")
+
+  description String
+  updatedById String?  @map("updated_by") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([namespace])
+  @@map("settings")
+}
+
+/// JHS, SHS, University. `periodType` decides terms vs semesters for
+/// everything beneath it, and is carried down through composite foreign keys
+/// so the database itself rejects a semester under a JHS level (schema §3.1).
+model Level {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// Text rather than an enum, so Primary or KG can be added without a migration.
+  code String @unique
+  name String
+
+  periodType     PeriodType @map("period_type")
+  periodsPerYear Int        @map("periods_per_year") @db.SmallInt
+
+  /// Some schools have stopped printing class positions; it is a switch (A6).
+  showClassPositions Boolean @default(true) @map("show_class_positions")
+  sortOrder          Int     @default(0) @map("sort_order") @db.SmallInt
+  isActive           Boolean @default(true) @map("is_active")
+
+  faculties   Faculty[]
+  departments Department[]
+  programmes  Programme[]
+  yearGroups  YearGroup[]
+  students    Student[]
+
+  /// Composite-FK target, so children inherit period_type inseparably.
+  @@unique([id, periodType])
+  @@map("levels")
+}
+
+model Faculty {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  levelId    String  @map("level_id") @db.Uuid
+  code       String
+  name       String
+  deanUserId String? @map("dean_user_id") @db.Uuid
+  isActive   Boolean @default(true) @map("is_active")
+
+  level       Level        @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  dean        User?        @relation(fields: [deanUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  departments Department[]
+
+  @@unique([levelId, code])
+  @@unique([id, levelId])
+  @@map("faculties")
+}
+
+/// Allowed at every level: SHS has departments with heads too. `facultyId` is
+/// used only by University.
+model Department {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  levelId    String  @map("level_id") @db.Uuid
+  facultyId  String? @map("faculty_id") @db.Uuid
+  code       String
+  name       String
+  headUserId String? @map("head_user_id") @db.Uuid
+  isActive   Boolean @default(true) @map("is_active")
+
+  level   Level    @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Composite FK: a department's faculty must sit in the same level.
+  faculty Faculty? @relation(fields: [facultyId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
+  head    User?    @relation(fields: [headUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  staff      StaffProfile[]
+  programmes Programme[]
+
+  @@unique([levelId, code])
+  @@map("departments")
+}
+
+/// SHS programmes (General Science, Business...) and University degrees.
+model Programme {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  levelId      String  @map("level_id") @db.Uuid
+  departmentId String? @map("department_id") @db.Uuid
+  code         String
+  name         String
+  /// e.g. "BSc Computer Science"
+  awardTitle   String? @map("award_title")
+
+  durationYears        Int      @map("duration_years") @db.SmallInt
+  minCreditsToGraduate Decimal? @map("min_credits_to_graduate") @db.Decimal(5, 1)
+  isActive             Boolean  @default(true) @map("is_active")
+
+  level      Level       @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  students   Student[]
+
+  @@unique([levelId, code])
+  @@map("programmes")
+}
+
+/// "JHS 1", "SHS 2", "Level 300".
+model YearGroup {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  levelId String @map("level_id") @db.Uuid
+  ordinal Int    @db.SmallInt
+  code    String
+  name    String
+
+  level Level @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([levelId, ordinal])
+  @@unique([id, levelId])
+  @@map("year_groups")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §6 People: staff, students, guardians
+//
+// `student_guardians` is the table the entire parent-facing authorization
+// story rests on: AccessScope.linkedStudentIds resolves from it, and it is the
+// hottest lookup in the system (schema §3.5, §28).
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum StaffType {
+  TEACHING
+  NON_TEACHING
+
+  @@map("staff_type")
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  ON_LEAVE
+  SUSPENDED
+  EXITED
+
+  @@map("employment_status")
+}
+
+enum StudentStatus {
+  ACTIVE
+  SUSPENDED
+  DEFERRED
+  WITHDRAWN
+  TRANSFERRED_OUT
+  GRADUATED
+
+  @@map("student_status")
+}
+
+enum BoardingStatus {
+  DAY
+  BOARDER
+
+  @@map("boarding_status")
+}
+
+enum GuardianRelationship {
+  MOTHER
+  FATHER
+  GUARDIAN
+  GRANDPARENT
+  SIBLING
+  SPONSOR
+  OTHER
+
+  @@map("guardian_relationship")
+}
+
+enum GuardianLinkStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  REVOKED
+
+  @@map("guardian_link_status")
+}
+
+enum GuardianLinkMethod {
+  LINK_CODE
+  ADMIN_APPROVAL
+  ADMIN_CREATED
+
+  @@map("guardian_link_method")
+}
+
+enum LinkCodePurpose {
+  GUARDIAN_LINK
+  STUDENT_ACTIVATION
+
+  @@map("link_code_purpose")
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+
+  @@map("request_status")
+}
+
+/// Teachers and administrators. Keyed by userId: a staff member is a user with
+/// employment details, not a separate identity.
+model StaffProfile {
+  userId String @id @map("user_id") @db.Uuid
+
+  staffNumber String    @unique @map("staff_number")
+  staffType   StaffType @map("staff_type")
+  jobTitle    String    @map("job_title")
+
+  primaryLevelId String? @map("primary_level_id") @db.Uuid
+  departmentId   String? @map("department_id") @db.Uuid
+
+  employmentStatus    EmploymentStatus @default(ACTIVE) @map("employment_status")
+  employmentStartDate DateTime?        @map("employment_start_date") @db.Date
+  employmentEndDate   DateTime?        @map("employment_end_date") @db.Date
+
+  officeLocation String? @map("office_location")
+  /// The ONLY phone number that may ever be shown to a parent. Never
+  /// users.mobile_e164, which is personal (schema §6).
+  workPhoneE164  String? @map("work_phone_e164")
+  workEmail      String? @map("work_email") @db.Citext
+
+  /// Timetable load caps, used by the generator (schema §11).
+  maxPeriodsPerDay  Int? @map("max_periods_per_day") @db.SmallInt
+  maxPeriodsPerWeek Int? @map("max_periods_per_week") @db.SmallInt
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user              User                    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  department        Department?             @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  contactVisibility StaffContactVisibility?
+
+  @@index([departmentId, employmentStatus])
+  @@index([primaryLevelId, employmentStatus])
+  @@map("staff_profiles")
+}
+
+/// What each staff member lets parents see.
+///
+/// EVERYTHING DEFAULTS TO HIDDEN. A parent gets in-app messaging and nothing
+/// else until the staff member opts in. A phone number must never be exposed
+/// by default (brief §10B).
+model StaffContactVisibility {
+  userId String @id @map("user_id") @db.Uuid
+
+  showWorkPhone      Boolean @default(false) @map("show_work_phone")
+  /// Renders a tel: link.
+  allowCall          Boolean @default(false) @map("allow_call")
+  /// Renders an sms: link.
+  allowSms           Boolean @default(false) @map("allow_sms")
+  showWorkEmail      Boolean @default(false) @map("show_work_email")
+  showOfficeLocation Boolean @default(false) @map("show_office_location")
+  showAvailableHours Boolean @default(false) @map("show_available_hours")
+  availableHoursNote String? @map("available_hours_note")
+
+  /// Admin override for safeguarding: parents see messaging only, whatever the
+  /// flags above say.
+  adminRestricted     Boolean @default(false) @map("admin_restricted")
+  adminRestrictedById String? @map("admin_restricted_by") @db.Uuid
+
+  updatedById String   @map("updated_by") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  staff             StaffProfile @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  adminRestrictedBy User?        @relation("ContactVisibilityRestrictedBy", fields: [adminRestrictedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy         User         @relation("ContactVisibilityUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("staff_contact_visibility")
+}
+
+model Student {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// Every student has a user row (INVITED until activated). Names and date of
+  /// birth live on `users`, never duplicated here.
+  userId String @unique @map("user_id") @db.Uuid
+
+  admissionNumber String  @unique @map("admission_number")
+  /// Current external exam index (BECE/WASSCE). Unique where present, via a
+  /// partial index in raw SQL.
+  indexNumber     String? @map("index_number")
+
+  currentLevelId     String  @map("current_level_id") @db.Uuid
+  currentProgrammeId String? @map("current_programme_id") @db.Uuid
+
+  admissionDate          DateTime  @map("admission_date") @db.Date
+  expectedCompletionDate DateTime? @map("expected_completion_date") @db.Date
+  exitDate               DateTime? @map("exit_date") @db.Date
+
+  status         StudentStatus  @default(ACTIVE)
+  /// Drives boarding and feeding fee applicability.
+  boardingStatus BoardingStatus @default(DAY) @map("boarding_status")
+
+  nationality    String? @db.Char(2)
+  homeAddress    String? @map("home_address")
+  previousSchool String? @map("previous_school")
+
+  /// Medical and allergy notes, AES-256-GCM encrypted. Readable only with
+  /// permission students.welfare.read, and every read is audited.
+  welfareNotesEnc   Bytes? @map("welfare_notes_enc")
+  welfareKeyVersion Int?   @map("welfare_key_version") @db.SmallInt
+
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  level     Level      @relation(fields: [currentLevelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  programme Programme? @relation(fields: [currentProgrammeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  guardians    StudentGuardian[]
+  linkCodes    LinkCode[]
+  linkRequests GuardianLinkRequest[]
+
+  @@index([currentLevelId, status])
+  @@index([currentProgrammeId])
+  @@map("students")
+}
+
+/// THE PARENT-CHILD LINK. All parent data isolation depends on this table.
+model StudentGuardian {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studentId      String               @map("student_id") @db.Uuid
+  guardianUserId String               @map("guardian_user_id") @db.Uuid
+  relationship   GuardianRelationship
+  isPrimary      Boolean              @default(false) @map("is_primary")
+
+  receivesAcademicNotifications  Boolean @default(true) @map("receives_academic_notifications")
+  receivesFinancialNotifications Boolean @default(true) @map("receives_financial_notifications")
+  /// Decision E4: only flagged guardians may pay. Separated parents are common,
+  /// and one paying party is often the agreed arrangement.
+  canMakePayments                Boolean @default(true) @map("can_make_payments")
+
+  status    GuardianLinkStatus
+  linkedVia GuardianLinkMethod @map("linked_via")
+
+  approvedById String?   @map("approved_by") @db.Uuid
+  approvedAt   DateTime? @map("approved_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  revokedById  String?   @map("revoked_by") @db.Uuid
+  revokeReason String?   @map("revoke_reason")
+
+  student      Student @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  guardianUser User    @relation("GuardianLink", fields: [guardianUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy   User?   @relation("GuardianLinkApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revokedBy    User?   @relation("GuardianLinkRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Raw SQL adds: UNIQUE (student_id) WHERE is_primary AND status = 'ACTIVE',
+  // plus the partial index on (guardian_user_id) WHERE status = 'ACTIVE' that
+  // every parent request depends on.
+  @@unique([studentId, guardianUserId])
+  @@map("student_guardians")
+}
+
+/// Admin-issued single-use codes. Nobody self-claims a child by guessing an
+/// admission number (schema §6).
+model LinkCode {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  purpose   LinkCodePurpose
+  studentId String          @map("student_id") @db.Uuid
+
+  /// 10-character base32, stored only as a hash.
+  codeHash Bytes  @unique @map("code_hash")
+  /// Last two characters, so staff can identify which code they issued.
+  codeHint String @map("code_hint")
+
+  issuedById   String  @map("issued_by") @db.Uuid
+  issuedToNote String? @map("issued_to_note")
+
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
+  redeemedAt   DateTime? @map("redeemed_at") @db.Timestamptz(6)
+  redeemedById String?   @map("redeemed_by") @db.Uuid
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  student    Student @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  issuedBy   User    @relation("LinkCodeIssuedBy", fields: [issuedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  redeemedBy User?   @relation("LinkCodeRedeemedBy", fields: [redeemedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("link_codes")
+}
+
+/// The fallback when a parent has no code: they submit details and an admin
+/// approves. The matched student is shown only to the reviewing admin, never
+/// echoed back to the requester.
+model GuardianLinkRequest {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  requesterUserId String @map("requester_user_id") @db.Uuid
+
+  submittedAdmissionNumber  String               @map("submitted_admission_number")
+  submittedStudentFirstName String               @map("submitted_student_first_name")
+  submittedStudentDob       DateTime?            @map("submitted_student_dob") @db.Date
+  relationship              GuardianRelationship
+
+  evidenceFileId    String? @map("evidence_file_id") @db.Uuid
+  /// Matched server-side; never returned to the requester.
+  resolvedStudentId String? @map("resolved_student_id") @db.Uuid
+
+  status       RequestStatus @default(PENDING)
+  reviewedById String?       @map("reviewed_by") @db.Uuid
+  reviewedAt   DateTime?     @map("reviewed_at") @db.Timestamptz(6)
+  reviewNote   String?       @map("review_note")
+
+  requester       User     @relation("LinkRequestRequester", fields: [requesterUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  resolvedStudent Student? @relation(fields: [resolvedStudentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy      User?    @relation("LinkRequestReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([status, createdAt])
+  @@index([requesterUserId])
+  @@map("guardian_link_requests")
 }

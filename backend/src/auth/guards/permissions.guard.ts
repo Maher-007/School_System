@@ -57,7 +57,7 @@ export class PermissionsGuard implements CanActivate {
       this.reflector.getAllAndOverride<boolean>(AUTHENTICATED_METADATA, [handler, controller]) ===
       true
     ) {
-      request.scope = this.buildScope(request, 'SELF');
+      request.scope = await this.buildScope(request, 'SELF');
       return true;
     }
 
@@ -109,8 +109,23 @@ export class PermissionsGuard implements CanActivate {
       throw ProblemException.stepUpRequired();
     }
 
-    request.scope = this.buildScope(request, grant.accessCondition);
+    request.scope = await this.buildScope(request, grant.accessCondition);
     return true;
+  }
+
+  /**
+   * A parent's children, from ACTIVE guardian links only.
+   *
+   * A revoked or suspended link must stop granting access on the very next
+   * request rather than whenever the access token happens to expire, which is
+   * why status is filtered here and not merely at link-creation time.
+   */
+  private async resolveLinkedStudents(guardianUserId: string): Promise<string[]> {
+    const links = await this.prisma.studentGuardian.findMany({
+      where: { guardianUserId, status: 'ACTIVE', student: { deletedAt: null } },
+      select: { studentId: true },
+    });
+    return links.map((link) => link.studentId);
   }
 
   private hasFreshStepUp(request: AuthenticatedRequest): boolean {
@@ -119,10 +134,15 @@ export class PermissionsGuard implements CanActivate {
     return Date.now() - verifiedAt.getTime() <= STEP_UP_WINDOW_MS;
   }
 
-  private buildScope(
+  private async buildScope(
     request: AuthenticatedRequest,
     condition: AccessScope['condition'],
-  ): AccessScope {
+  ): Promise<AccessScope> {
+    // Resolved only for the condition that needs it. A parent request pays one
+    // indexed lookup; nobody else pays anything.
+    const linkedStudentIds =
+      condition === 'LINKED_CHILD' ? await this.resolveLinkedStudents(request.auth.userId) : [];
+
     return {
       userId: request.auth.userId,
       baseRole: request.role.baseRole,
@@ -130,12 +150,11 @@ export class PermissionsGuard implements CanActivate {
       scopeType: request.role.scopeType,
       scopeId: request.role.scopeId,
 
-      // These resolve from `student_guardians` and `course_offering_teachers`,
-      // which arrive with schema §6 and §7. Until then they are empty, which
-      // fails CLOSED: an empty list must yield no rows, never all rows
-      // (see the note in access-scope.ts). They will be cached in Redis per
-      // session and invalidated on writes to those tables (schema §28).
-      linkedStudentIds: [],
+      // Resolved above from `student_guardians` (ACTIVE links only). An empty
+      // list yields NO rows rather than all rows — the failure direction that
+      // matters (see the note in access-scope.ts). Redis caching per session,
+      // invalidated on writes to that table, is still to come (schema §28).
+      linkedStudentIds,
       assignedOfferingIds: [],
       classTeacherOfClassGroupIds: [],
     };
