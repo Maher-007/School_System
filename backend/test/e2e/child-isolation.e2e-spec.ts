@@ -172,5 +172,10 @@ describe('A parent sees only their own children (e2e)', () => {
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.status).toBe(403);
+    // Asserting WHICH layer refused, not merely that something did. The guard
+    // and the repository both answer 403, so without this the test would pass
+    // even if the guard silently coerced the scope and the repository caught
+    // it — the second line of defence doing the first line's job.
+    expect(res.body.detail).toContain('in your current role');
   });
 });

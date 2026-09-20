@@ -85,6 +85,20 @@ export class PermissionsGuard implements CanActivate {
       throw ProblemException.permissionDenied('perform this action');
     }
 
+    // The route declares the access condition it was written for. The matrix
+    // decides which condition a role actually holds. When those disagree, the
+    // handler would run against a scope it was never designed for — a route
+    // written for LINKED_CHILD served under an ANY_IN_SCOPE grant is the
+    // dangerous direction — so refuse rather than silently coerce.
+    //
+    // Discovered by an adversarial test: a TEACHER holds students.read under
+    // ASSIGNED and reached a LINKED_CHILD route, where only the repository's
+    // own defensive check stopped it. That is the second line of defence doing
+    // the first line's job.
+    if (grant.accessCondition !== required.condition) {
+      throw ProblemException.permissionDenied('use this endpoint in your current role');
+    }
+
     // Financial permissions require an enrolled second factor, whatever the
     // role's own policy says (brief §17A).
     if (grant.permission.isFinancial) {
