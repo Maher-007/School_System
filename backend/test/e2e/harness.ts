@@ -1,0 +1,120 @@
+/**
+ * Boots the real application for end-to-end tests.
+ *
+ * Deliberately mirrors main.ts: the global prefix, cookie parsing and the
+ * problem-document filter all affect what a caller actually sees, so a test
+ * against a differently-configured app would prove very little.
+ *
+ * NOTE ON THE DATABASE: these run against the development database. It holds
+ * no real data — only the seeded roles and permissions — and fixtures use
+ * randomised phone numbers and are cleaned up afterwards. A dedicated
+ * sms_test database with its own migrate/seed step is the better long-term
+ * answer; this is a deliberate shortcut, recorded rather than hidden.
+ */
+
+import type { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import cookieParser from 'cookie-parser';
+import { AppModule } from '../../src/app.module';
+import { ProblemExceptionFilter } from '../../src/common/filters/problem-exception.filter';
+import { PrismaService } from '../../src/prisma/prisma.service';
+
+export async function createTestApp(): Promise<INestApplication> {
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+
+  const app = moduleRef.createNestApplication({ rawBody: true });
+  app.use(cookieParser());
+  app.setGlobalPrefix('api/v1', { exclude: ['healthz', 'readyz'] });
+  app.useGlobalFilters(new ProblemExceptionFilter());
+
+  await app.init();
+  return app;
+}
+
+/** Unique per run, so repeated runs cannot collide on the unique phone index. */
+export function randomPhone(): string {
+  return '+2332' + Math.floor(10_000_000 + Math.random() * 89_999_999).toString();
+}
+
+export const TEST_PASSWORD = 'correct horse battery staple';
+
+/**
+ * Creates an ACTIVE user holding one role.
+ *
+ * Registration goes through the real endpoint so the actual code path runs;
+ * activation and the role grant are done directly, because the verification
+ * route is not wired yet and no endpoint issues role assignments.
+ */
+export async function createUserWithRole(
+  app: INestApplication,
+  roleKey: 'ADMIN' | 'TEACHER' | 'STUDENT' | 'PARENT',
+): Promise<{ userId: string; phone: string }> {
+  const prisma = app.get(PrismaService);
+  const phone = randomPhone();
+
+  const request = (await import('supertest')).default;
+  await request(app.getHttpServer())
+    .post('/api/v1/auth/register')
+    .send({
+      firstName: 'Test',
+      lastName: roleKey,
+      mobileE164: phone,
+      password: TEST_PASSWORD,
+      acceptedTermsVersion: '2026-01',
+    })
+    .expect(202);
+
+  // mobileE164 is unique only via a PARTIAL index in raw SQL (scoped to
+  // deleted_at IS NULL), which Prisma does not know about, so it cannot be
+  // used as an update where-clause. Look it up first.
+  const found = await prisma.user.findFirstOrThrow({
+    where: { mobileE164: phone, deletedAt: null },
+    select: { id: true },
+  });
+  const user = await prisma.user.update({
+    where: { id: found.id },
+    data: { status: 'ACTIVE', mobileVerifiedAt: new Date() },
+    select: { id: true },
+  });
+
+  const role = await prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
+  await prisma.userRoleAssignment.create({
+    data: {
+      userId: user.id,
+      roleId: role.id,
+      scopeType: 'INSTITUTION',
+      scopeId: null,
+      grantedById: user.id,
+    },
+  });
+
+  return { userId: user.id, phone };
+}
+
+export async function login(
+  app: INestApplication,
+  phone: string,
+): Promise<{ accessToken: string; refreshCookie: string }> {
+  const request = (await import('supertest')).default;
+  const res = await request(app.getHttpServer())
+    .post('/api/v1/auth/login')
+    .send({ identifier: phone, password: TEST_PASSWORD })
+    .expect(200);
+
+  const setCookie = res.headers['set-cookie'] as unknown as string[] | undefined;
+  const refreshCookie = (setCookie ?? []).find((c) => c.startsWith('sms_refresh=')) ?? '';
+
+  return { accessToken: res.body.accessToken as string, refreshCookie };
+}
+
+/** Removes everything a test created. Users are soft-deleted: login_attempts
+ *  is append-only and its trigger correctly refuses to release the rows. */
+export async function cleanupUsers(app: INestApplication, userIds: string[]): Promise<void> {
+  if (userIds.length === 0) return;
+  const prisma = app.get(PrismaService);
+  await prisma.userRoleAssignment.deleteMany({ where: { userId: { in: userIds } } });
+  await prisma.user.updateMany({
+    where: { id: { in: userIds } },
+    data: { deletedAt: new Date(), status: 'DEACTIVATED' },
+  });
+}
