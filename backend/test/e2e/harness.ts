@@ -278,3 +278,8 @@ export async function cleanupAcademicYearByName(
   await prisma.academicPeriod.deleteMany({ where: { academicYearId: year.id } });
   await prisma.academicYear.delete({ where: { id: year.id } });
 }
+
+export async function cleanupCourses(app: INestApplication, codes: string[]): Promise<void> {
+  if (codes.length === 0) return;
+  await app.get(PrismaService).course.deleteMany({ where: { code: { in: codes } } });
+}

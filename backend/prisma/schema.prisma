@@ -735,6 +735,7 @@ model Level {
   yearGroups  YearGroup[]
   students    Student[]
   periods     AcademicPeriod[]
+  courses     Course[]
 
   /// Composite-FK target, so children inherit period_type inseparably.
   @@unique([id, periodType])
@@ -782,6 +783,7 @@ model Department {
 
   staff      StaffProfile[]
   programmes Programme[]
+  courses    Course[]
 
   @@unique([levelId, code])
   @@map("departments")
@@ -1237,4 +1239,69 @@ model AcademicPeriod {
   @@unique([id, levelId, periodType])
   @@index([status])
   @@map("academic_periods")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §7 Courses — the catalogue
+//
+// A subject (JHS/SHS) or a course (University). What is actually taught in a
+// given period is a course_offering, which arrives with the timetable module.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum RoomType {
+  CLASSROOM
+  LECTURE_HALL
+  SCIENCE_LAB
+  ICT_LAB
+  LIBRARY
+  AUDITORIUM
+  WORKSHOP
+  SPORTS_FACILITY
+  EXAM_HALL
+  OTHER
+
+  @@map("room_type")
+}
+
+model Course {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  levelId    String     @map("level_id") @db.Uuid
+  /// Carried so the credit-hours CHECK below can be written at all.
+  periodType PeriodType @map("period_type")
+
+  departmentId String? @map("department_id") @db.Uuid
+
+  /// e.g. MATH-CORE, CSC201
+  code      String
+  name      String
+  /// For dense timetable grids and SMS, where the full name will not fit.
+  shortName String? @map("short_name")
+
+  description String?
+  isCore      Boolean @default(false) @map("is_core")
+
+  /// Required exactly when the level runs semesters, by CHECK constraint:
+  /// a University course carries GPA weight, a JHS subject does not.
+  defaultCreditHours Decimal? @map("default_credit_hours") @db.Decimal(3, 1)
+
+  /// Weekly contact periods, which is what the timetable solver consumes.
+  defaultPeriodsPerWeek Int @map("default_periods_per_week") @db.SmallInt
+  /// Consecutive periods per lesson; a double period is 2.
+  defaultSessionLength  Int @default(1) @map("default_session_length") @db.SmallInt
+
+  requiredRoomType RoomType? @map("required_room_type")
+  isActive         Boolean   @default(true) @map("is_active")
+
+  /// Composite key again: a course cannot claim a period type its level does
+  /// not have, which is what lets the credit-hours rule mean anything.
+  level      Level       @relation(fields: [levelId, periodType], references: [id, periodType], onDelete: Restrict, onUpdate: Restrict)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([levelId, code])
+  @@unique([id, levelId])
+  @@index([levelId, isActive])
+  @@map("courses")
 }
