@@ -341,3 +341,144 @@ export async function cleanupStaffProfiles(
   if (userIds.length === 0) return;
   await app.get(PrismaService).staffProfile.deleteMany({ where: { userId: { in: userIds } } });
 }
+
+// ── Teaching fixtures: offering, assignment, enrollment, session ─────────────
+
+export interface TeachingFixture {
+  levelId: string;
+  academicYearId: string;
+  academicPeriodId: string;
+  courseId: string;
+  offeringId: string;
+}
+
+/** An academic year, term, course and offering, ready to teach. */
+export async function createTeachingFixture(
+  app: INestApplication,
+  levelId: string,
+  tag: string,
+): Promise<TeachingFixture> {
+  const prisma = app.get(PrismaService);
+  const n = Math.floor(100_000 + Math.random() * 899_999).toString();
+
+  const year = await prisma.academicYear.create({
+    data: {
+      name: `${3200 + (Number(n) % 300)}/${3201 + (Number(n) % 300)}`,
+      startDate: new Date(`${3200 + (Number(n) % 300)}-09-01`),
+      endDate: new Date(`${3201 + (Number(n) % 300)}-07-31`),
+    },
+    select: { id: true, startDate: true },
+  });
+
+  const level = await prisma.level.findUniqueOrThrow({ where: { id: levelId } });
+
+  const period = await prisma.academicPeriod.create({
+    data: {
+      academicYearId: year.id,
+      levelId,
+      periodType: level.periodType,
+      sequence: 1,
+      name: `${tag} Term 1`,
+      startDate: year.startDate,
+      endDate: new Date(year.startDate.getTime() + 90 * 86_400_000),
+    },
+    select: { id: true },
+  });
+
+  const course = await prisma.course.create({
+    data: {
+      levelId,
+      periodType: level.periodType,
+      code: `${tag}-${n}`,
+      name: `${tag} Subject`,
+      defaultPeriodsPerWeek: 5,
+      defaultCreditHours: level.periodType === 'SEMESTER' ? 3 : null,
+    },
+    select: { id: true },
+  });
+
+  const offering = await prisma.courseOffering.create({
+    data: {
+      academicPeriodId: period.id,
+      levelId,
+      periodType: level.periodType,
+      courseId: course.id,
+      periodsPerWeek: 5,
+      creditHours: level.periodType === 'SEMESTER' ? 3 : null,
+      status: 'ACTIVE',
+    },
+    select: { id: true },
+  });
+
+  return {
+    levelId,
+    academicYearId: year.id,
+    academicPeriodId: period.id,
+    courseId: course.id,
+    offeringId: offering.id,
+  };
+}
+
+/** Assigns a teacher. Returns the assignment id so it can be ended later. */
+export async function assignTeacher(
+  app: INestApplication,
+  offeringId: string,
+  teacherUserId: string,
+): Promise<string> {
+  const row = await app.get(PrismaService).courseOfferingTeacher.create({
+    data: { courseOfferingId: offeringId, teacherUserId, assignedById: teacherUserId },
+    select: { id: true },
+  });
+  return row.id;
+}
+
+/** Ends an assignment without deleting it: rights stop, history remains. */
+export async function unassignTeacher(app: INestApplication, assignmentId: string): Promise<void> {
+  await app
+    .get(PrismaService)
+    .courseOfferingTeacher.update({
+      where: { id: assignmentId },
+      data: { unassignedAt: new Date() },
+    });
+}
+
+export async function enrolStudent(
+  app: INestApplication,
+  studentId: string,
+  fixture: TeachingFixture,
+  registeredById: string,
+): Promise<string> {
+  const row = await app.get(PrismaService).courseEnrollment.create({
+    data: {
+      studentId,
+      courseOfferingId: fixture.offeringId,
+      academicPeriodId: fixture.academicPeriodId,
+      courseId: fixture.courseId,
+      registeredById,
+    },
+    select: { id: true },
+  });
+  return row.id;
+}
+
+/** Removes a teaching fixture and everything hanging off it, in FK order. */
+export async function cleanupTeachingFixture(
+  app: INestApplication,
+  fixture: TeachingFixture,
+): Promise<void> {
+  const prisma = app.get(PrismaService);
+  const sessions = await prisma.classSession.findMany({
+    where: { courseOfferingId: fixture.offeringId },
+    select: { id: true },
+  });
+  const sessionIds = sessions.map((s) => s.id);
+
+  await prisma.studentAttendanceRecord.deleteMany({ where: { classSessionId: { in: sessionIds } } });
+  await prisma.classSession.deleteMany({ where: { courseOfferingId: fixture.offeringId } });
+  await prisma.courseEnrollment.deleteMany({ where: { courseOfferingId: fixture.offeringId } });
+  await prisma.courseOfferingTeacher.deleteMany({ where: { courseOfferingId: fixture.offeringId } });
+  await prisma.courseOffering.deleteMany({ where: { id: fixture.offeringId } });
+  await prisma.course.deleteMany({ where: { id: fixture.courseId } });
+  await prisma.academicPeriod.deleteMany({ where: { id: fixture.academicPeriodId } });
+  await prisma.academicYear.deleteMany({ where: { id: fixture.academicYearId } });
+}

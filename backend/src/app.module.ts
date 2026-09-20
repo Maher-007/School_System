@@ -5,6 +5,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { randomUUID } from 'node:crypto';
 import { AcademicModule } from './academic/academic.module';
+import { AttendanceModule } from './attendance/attendance.module';
 import { AuthModule } from './auth/auth.module';
 import { validateEnv, type Env } from './config/env';
 import { HealthModule } from './health/health.module';
@@ -83,6 +84,7 @@ import { RedisModule } from './redis/redis.module';
     RedisModule,
     AuthModule,
     AcademicModule,
+    AttendanceModule,
     HealthModule,
     MeModule,
     UsersModule,
