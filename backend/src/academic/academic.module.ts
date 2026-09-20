@@ -3,6 +3,8 @@ import { AcademicPeriodsController } from './academic-periods.controller';
 import { AcademicPeriodsRepository } from './academic-periods.repository';
 import { AcademicYearsController } from './academic-years.controller';
 import { AcademicYearsRepository } from './academic-years.repository';
+import { ClassGroupsController } from './class-groups.controller';
+import { ClassGroupsRepository } from './class-groups.repository';
 import { CoursesController } from './courses.controller';
 import { CoursesRepository } from './courses.repository';
 
@@ -11,8 +13,23 @@ import { CoursesRepository } from './courses.repository';
  * enrollments following in that order.
  */
 @Module({
-  controllers: [AcademicYearsController, AcademicPeriodsController, CoursesController],
-  providers: [AcademicYearsRepository, AcademicPeriodsRepository, CoursesRepository],
-  exports: [AcademicYearsRepository, AcademicPeriodsRepository, CoursesRepository],
+  controllers: [
+    AcademicYearsController,
+    AcademicPeriodsController,
+    CoursesController,
+    ClassGroupsController,
+  ],
+  providers: [
+    AcademicYearsRepository,
+    AcademicPeriodsRepository,
+    CoursesRepository,
+    ClassGroupsRepository,
+  ],
+  exports: [
+    AcademicYearsRepository,
+    AcademicPeriodsRepository,
+    CoursesRepository,
+    ClassGroupsRepository,
+  ],
 })
 export class AcademicModule {}

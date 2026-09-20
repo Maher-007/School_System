@@ -283,3 +283,61 @@ export async function cleanupCourses(app: INestApplication, codes: string[]): Pr
   if (codes.length === 0) return;
   await app.get(PrismaService).course.deleteMany({ where: { code: { in: codes } } });
 }
+
+// ── Year group, staff and class fixtures ─────────────────────────────────────
+
+export async function ensureYearGroup(
+  app: INestApplication,
+  levelId: string,
+  ordinal: number,
+  code: string,
+  name: string,
+): Promise<string> {
+  const prisma = app.get(PrismaService);
+  const existing = await prisma.yearGroup.findUnique({
+    where: { levelId_ordinal: { levelId, ordinal } },
+  });
+  if (existing) return existing.id;
+
+  const created = await prisma.yearGroup.create({
+    data: { levelId, ordinal, code, name },
+    select: { id: true },
+  });
+  return created.id;
+}
+
+/**
+ * Gives a user an employment record.
+ *
+ * Holding the TEACHER role is NOT the same as being staff: the role says what
+ * someone may do, the staff profile says the institution employs them. Several
+ * constraints care about the latter.
+ */
+export async function makeStaff(app: INestApplication, userId: string): Promise<void> {
+  const prisma = app.get(PrismaService);
+  const suffix = Math.floor(100_000 + Math.random() * 899_999).toString();
+  await prisma.staffProfile.create({
+    data: {
+      userId,
+      staffNumber: 'E2E-STAFF-' + suffix,
+      staffType: 'TEACHING',
+      jobTitle: 'Teacher',
+    },
+  });
+}
+
+export async function cleanupClassGroups(
+  app: INestApplication,
+  codes: string[],
+): Promise<void> {
+  if (codes.length === 0) return;
+  await app.get(PrismaService).classGroup.deleteMany({ where: { code: { in: codes } } });
+}
+
+export async function cleanupStaffProfiles(
+  app: INestApplication,
+  userIds: string[],
+): Promise<void> {
+  if (userIds.length === 0) return;
+  await app.get(PrismaService).staffProfile.deleteMany({ where: { userId: { in: userIds } } });
+}

@@ -199,6 +199,7 @@ model User {
   linkCodesRedeemed           LinkCode[]               @relation("LinkCodeRedeemedBy")
   linkRequestsMade            GuardianLinkRequest[]    @relation("LinkRequestRequester")
   linkRequestsReviewed        GuardianLinkRequest[]    @relation("LinkRequestReviewedBy")
+  classesTaught               ClassGroup[]             @relation("ClassTeacher")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -806,9 +807,10 @@ model Programme {
   minCreditsToGraduate Decimal? @map("min_credits_to_graduate") @db.Decimal(5, 1)
   isActive             Boolean  @default(true) @map("is_active")
 
-  level      Level       @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  students   Student[]
+  level       Level        @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  department  Department?  @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  students    Student[]
+  classGroups ClassGroup[]
 
   @@unique([levelId, code])
   @@map("programmes")
@@ -825,7 +827,8 @@ model YearGroup {
   code    String
   name    String
 
-  level Level @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  level       Level        @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  classGroups ClassGroup[]
 
   @@unique([levelId, ordinal])
   @@unique([id, levelId])
@@ -1167,7 +1170,8 @@ model AcademicYear {
   /// raw SQL, so two concurrent writes cannot both win.
   isCurrent Boolean @default(false) @map("is_current")
 
-  periods AcademicPeriod[]
+  periods     AcademicPeriod[]
+  classGroups ClassGroup[]
 
   @@index([status])
   @@map("academic_years")
@@ -1304,4 +1308,48 @@ model Course {
   @@unique([id, levelId])
   @@index([levelId, isActive])
   @@map("courses")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §7 Class groups
+//
+// A class or cohort FOR ONE ACADEMIC YEAR: "SHS 2 Science A" (JHS/SHS) or
+// "BSc CS Level 200" (a University programme cohort). Students belong to one
+// per year, which is also their progression history.
+// ─────────────────────────────────────────────────────────────────────────────
+
+model ClassGroup {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  academicYearId String  @map("academic_year_id") @db.Uuid
+  levelId        String  @map("level_id") @db.Uuid
+  yearGroupId    String  @map("year_group_id") @db.Uuid
+  programmeId    String? @map("programme_id") @db.Uuid
+
+  /// e.g. 2SCI-A
+  code String
+  name String
+
+  /// The form master or mistress. Signs terminal reports, sees the whole class,
+  /// and may message every parent in it at once — so a trigger checks the user
+  /// is actually staff.
+  classTeacherUserId String? @map("class_teacher_user_id") @db.Uuid
+
+  capacity Int?
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Composite key: the year group must belong to the same level as the class.
+  yearGroup    YearGroup    @relation(fields: [yearGroupId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
+  programme    Programme?   @relation(fields: [programmeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  classTeacher User?        @relation("ClassTeacher", fields: [classTeacherUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([academicYearId, code])
+  /// Composite-FK targets for enrollments and offerings.
+  @@unique([id, academicYearId])
+  @@unique([id, levelId])
+  @@index([classTeacherUserId])
+  @@index([levelId, academicYearId])
+  @@map("class_groups")
 }
