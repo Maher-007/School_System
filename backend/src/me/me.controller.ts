@@ -10,10 +10,11 @@
  */
 
 import { Controller, Get, Req } from '@nestjs/common';
-import { ProblemException } from '../common/problem';
-import { PrismaService } from '../prisma/prisma.service';
 import type { AuthenticatedRequest } from '../auth/auth-request';
 import { AuthenticatedOnly } from '../auth/permissions.decorator';
+import { ProblemException } from '../common/problem';
+import { MeRepository } from './me.repository';
+import { greetingFor } from '../common/format/greeting';
 
 export interface MeResponse {
   id: string;
@@ -39,36 +40,18 @@ export interface MeResponse {
 
 @Controller('me')
 export class MeController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly me: MeRepository) {}
 
   @Get()
   @AuthenticatedOnly()
-  async me(@Req() request: AuthenticatedRequest): Promise<MeResponse> {
-    const user = await this.prisma.user.findFirst({
-      where: { id: request.auth.userId, deletedAt: null },
-      select: {
-        id: true,
-        firstName: true,
-        lastName: true,
-        preferredName: true,
-        email: true,
-        mobileE164: true,
-        status: true,
-        mfaEnabled: true,
-        preferences: { select: { theme: true, language: true, timezone: true } },
-        roleAssignments: {
-          where: {
-            revokedAt: null,
-            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
-          },
-          select: {
-            id: true,
-            scopeType: true,
-            role: { select: { key: true, baseRole: true } },
-          },
-        },
-      },
-    });
+  async profile(@Req() request: AuthenticatedRequest): Promise<MeResponse> {
+    // PermissionsGuard populates this with a SELF scope. Its absence means the
+    // guard chain did not run, and reading unscoped would be worse than failing.
+    if (!request.scope) {
+      throw ProblemException.permissionDenied('view your profile');
+    }
+
+    const user = await this.me.findOwnProfile(request.scope);
 
     // The guard chain already proved this user exists; a miss here means the
     // account was deleted mid-request.
@@ -103,28 +86,4 @@ export class MeController {
       preferences: user.preferences,
     };
   }
-}
-
-/**
- * "Good morning" / "Good afternoon" / "Good evening" in the user's own
- * timezone, not the server's. A parent in Accra should not be wished good
- * evening because the container runs in UTC.
- */
-export function greetingFor(now: Date, timezone: string): string {
-  let hour: number;
-
-  try {
-    hour = Number(
-      new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: timezone }).format(
-        now,
-      ),
-    );
-  } catch {
-    // An unknown timezone should not break the dashboard.
-    hour = now.getUTCHours();
-  }
-
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
 }

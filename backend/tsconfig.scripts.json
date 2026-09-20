@@ -1,0 +1,15 @@
+{
+  // Type-checks the files that are RUN but never BUNDLED: the Prisma seed and,
+  // later, one-off maintenance scripts.
+  //
+  // They cannot go in tsconfig.json's `include`, because `nest build` uses that
+  // and would emit them into dist/ as if they were part of the application.
+  // Leaving them out entirely was the other option, and it meant the seed —
+  // which writes the entire permission matrix — was the one file nobody checked.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "include": ["prisma/**/*.ts", "src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

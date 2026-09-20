@@ -20,7 +20,8 @@ import type { Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { revokedSessionKey } from './guards/jwt-auth.guard';
-import { TokenService, parseDuration } from './token.service';
+import { TokenService } from './token.service';
+import { parseDuration } from '../common/time/duration';
 
 export interface SessionContext {
   ip: string;

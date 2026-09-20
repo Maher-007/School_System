@@ -25,10 +25,6 @@
     "prisma:studio": "prisma studio --schema backend/prisma/schema.prisma",
     "db:seed": "prisma db seed"
   },
-  "prisma": {
-    "schema": "backend/prisma/schema.prisma",
-    "seed": "ts-node --compiler-options {\"module\":\"CommonJS\"} backend/prisma/seed.ts"
-  },
   "devDependencies": {
     "typescript": "^5.7.2"
   }

@@ -19,6 +19,7 @@ import { ProblemException } from '../common/problem';
 import { PrismaService } from '../prisma/prisma.service';
 import type { LoginInput, RegisterInput, VerifyConfirmInput } from './dto/auth.dto';
 import { SessionService, type IssuedSession, type SessionContext } from './session.service';
+import { maskPhone } from '../common/format/phone';
 
 /** OTP lifetime. Short enough to limit a stolen code, long enough to read an SMS. */
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -323,12 +324,3 @@ export class AuthService {
  */
 const DUMMY_HASH =
   '$argon2id$v=19$m=19456,t=2,p=1$c21zLWR1bW15LXNhbHQtdg$0HqM1cFq1Zz3Lp8sJ3eG4vQ0m5rWxYk2tN6bH9dC1aE';
-
-/** `+233244123456` → `+233 24•••••56` */
-export function maskPhone(e164: string): string {
-  if (e164.length < 6) return '•'.repeat(e164.length);
-  const country = e164.slice(0, 4);
-  const lead = e164.slice(4, 6);
-  const tail = e164.slice(-2);
-  return `${country} ${lead}${'•'.repeat(Math.max(0, e164.length - 8))}${tail}`;
-}
