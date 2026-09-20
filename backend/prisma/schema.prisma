@@ -734,6 +734,7 @@ model Level {
   programmes  Programme[]
   yearGroups  YearGroup[]
   students    Student[]
+  periods     AcademicPeriod[]
 
   /// Composite-FK target, so children inherit period_type inseparably.
   @@unique([id, periodType])
@@ -1164,6 +1165,76 @@ model AcademicYear {
   /// raw SQL, so two concurrent writes cannot both win.
   isCurrent Boolean @default(false) @map("is_current")
 
+  periods AcademicPeriod[]
+
   @@index([status])
   @@map("academic_years")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §7 Academic periods — terms AND semesters in one table
+//
+// The composite foreign key below is the mechanism behind schema §3.1: a
+// period inherits `periodType` from its level inseparably, so the database
+// itself rejects a SEMESTER under a JHS level. Nothing downstream has to
+// remember which model a level uses.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum PeriodKind {
+  REGULAR
+  /// University only; guarded by a CHECK.
+  SUMMER
+
+  @@map("period_kind")
+}
+
+enum PeriodStatus {
+  PLANNED
+  OPEN
+  MARKS_ENTRY_CLOSED
+  CLOSED
+
+  @@map("period_status")
+}
+
+model AcademicPeriod {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  academicYearId String @map("academic_year_id") @db.Uuid
+
+  /// Carried, not looked up: it is half of the composite key to `levels`.
+  levelId    String     @map("level_id") @db.Uuid
+  periodType PeriodType @map("period_type")
+  kind       PeriodKind @default(REGULAR)
+
+  /// Term 1-3, or Semester 1-2 plus an optional summer session.
+  sequence Int    @db.SmallInt
+  name     String
+
+  startDate DateTime @map("start_date") @db.Date
+  endDate   DateTime @map("end_date") @db.Date
+
+  registrationOpensAt  DateTime? @map("registration_opens_at") @db.Timestamptz(6)
+  registrationClosesAt DateTime? @map("registration_closes_at") @db.Timestamptz(6)
+  marksEntryDeadline   DateTime? @map("marks_entry_deadline") @db.Timestamptz(6)
+  /// Printed on terminal reports as "Next term begins".
+  nextPeriodStartsOn   DateTime? @map("next_period_starts_on") @db.Date
+
+  status PeriodStatus @default(PLANNED)
+
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  /// THE COMPOSITE KEY. A period cannot claim a periodType its level does not
+  /// have, so "semester under JHS" is unrepresentable rather than merely
+  /// discouraged. ON UPDATE RESTRICT stops a level changing type underneath
+  /// existing periods.
+  level Level @relation(fields: [levelId, periodType], references: [id, periodType], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([academicYearId, levelId, sequence])
+  /// Composite-FK target for offerings, reports and everything else time-bound.
+  @@unique([id, levelId, periodType])
+  @@index([status])
+  @@map("academic_periods")
 }
