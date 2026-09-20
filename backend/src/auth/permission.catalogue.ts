@@ -55,7 +55,11 @@ export const PERMISSION_CATALOGUE = [
   { code: 'enrollments.manage', module: 'academic', description: 'Enrol students in classes and courses', allowedBaseRoles: ADMINS },
 
   // ── Students & guardians ───────────────────────────────────────────────────
-  { code: 'students.read', module: 'students', description: 'View student records', allowedBaseRoles: ALL_STAFF },
+  // PARENT belongs here: reading their OWN child is the entire point of the
+  // LINKED_CHILD condition, and GET /me/children declares exactly this code.
+  // The guard rail exists to keep things like refunds.approve away from a
+  // parent, not to keep a parent away from their own child.
+  { code: 'students.read', module: 'students', description: 'View student records', allowedBaseRoles: ['SUPERADMIN', 'ADMIN', 'TEACHER', 'PARENT'] },
   { code: 'students.manage', module: 'students', description: 'Create and edit student records', allowedBaseRoles: ADMINS },
   { code: 'students.welfare.read', module: 'students', description: 'View medical and welfare notes', allowedBaseRoles: ADMINS },
   { code: 'guardian_links.approve', module: 'students', description: 'Approve or revoke a parent-child link', allowedBaseRoles: ADMINS },

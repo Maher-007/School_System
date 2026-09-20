@@ -159,12 +159,39 @@ async function main(): Promise<void> {
   let created = 0;
   let preserved = 0;
 
-  // SUPERADMIN holds every permission at institution scope, by definition.
+  // SUPERADMIN holds every permission the guard rails allow it to hold —
+  // which is not quite "every permission".
+  //
+  // A few codes are PARENT-only by nature: feedback.submit means "a parent
+  // files a complaint about their child", and appointments.book means "a
+  // parent asks a teacher for a meeting". A superadmin has no child in the
+  // system, so those are meaningless for them, and the allowed_base_roles
+  // guard rail on each permission says so. Granting them anyway is refused by
+  // a trigger, correctly.
   const superadminId = roleIds.get('SUPERADMIN');
   if (!superadminId) throw new Error('SUPERADMIN role missing after seeding');
 
-  for (const permissionId of permissionIds.values()) {
+  let superadminSkipped = 0;
+
+  for (const definition of PERMISSION_CATALOGUE) {
+    // Widened deliberately: the catalogue is `as const`, so an entry declared
+    // ['PARENT'] has type readonly ["PARENT"] and .includes('SUPERADMIN') is a
+    // compile error rather than simply false.
+    const allowedBaseRoles: readonly string[] = definition.allowedBaseRoles;
+
+    if (!allowedBaseRoles.includes('SUPERADMIN')) {
+      superadminSkipped++;
+      continue;
+    }
+
+    const permissionId = permissionIds.get(definition.code);
+    if (!permissionId) throw new Error(`Permission ${definition.code} is not in the catalogue`);
+
     (await grant(superadminId, permissionId, 'ANY_IN_SCOPE')) ? created++ : preserved++;
+  }
+
+  if (superadminSkipped > 0) {
+    console.log(`  superadmin:  ${superadminSkipped} permission(s) not applicable to the role`);
   }
 
   for (const [roleKey, grants] of Object.entries(DEFAULT_ROLE_GRANTS)) {

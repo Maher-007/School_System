@@ -24,6 +24,12 @@ const config: Config = {
   // correct; a suite that fails one run in fifty is worse than one that fails
   // every time, because it teaches people to re-run rather than look.
   maxWorkers: 1,
+
+  // Prepares the dedicated test database once: migrate, wipe, seed.
+  globalSetup: '<rootDir>/test/global-setup.ts',
+  // Runs in every worker BEFORE application modules load, so DATABASE_URL
+  // points at sms_test by the time any PrismaClient is constructed.
+  setupFiles: ['<rootDir>/test/setup-env.ts'],
 };
 
 export default config;
