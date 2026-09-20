@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { randomUUID } from 'node:crypto';
+import { AcademicModule } from './academic/academic.module';
 import { AuthModule } from './auth/auth.module';
 import { validateEnv, type Env } from './config/env';
 import { HealthModule } from './health/health.module';
@@ -81,6 +82,7 @@ import { RedisModule } from './redis/redis.module';
     PrismaModule,
     RedisModule,
     AuthModule,
+    AcademicModule,
     HealthModule,
     MeModule,
     UsersModule,

@@ -50,6 +50,18 @@ export class RouteAuthorizationAssertion implements OnApplicationBootstrap {
         const handler = (instance as Record<string, unknown>)[method];
         if (typeof handler !== 'function') continue;
 
+        // Only ACTUAL ROUTES. Nest stamps 'path' and 'method' onto handlers it
+        // has mapped; a private helper carries neither.
+        //
+        // Without this the assertion refuses to boot over any controller with
+        // a private method — which it duly did, on the first controller that
+        // had one. A safety net that fires on correct code gets disabled, and
+        // then it is protecting nothing.
+        const isRoute =
+          Reflect.getMetadata('path', handler) !== undefined &&
+          Reflect.getMetadata('method', handler) !== undefined;
+        if (!isRoute) continue;
+
         const hasPermission = Reflect.getMetadata(PERMISSION_METADATA, handler) !== undefined;
         const isPublic = controllerPublic || Reflect.getMetadata(PUBLIC_METADATA, handler) === true;
         const isAuthenticatedOnly =

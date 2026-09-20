@@ -211,3 +211,40 @@ export async function cleanupStudents(
     data: { deletedAt: new Date(), status: 'DEACTIVATED' },
   });
 }
+
+// ── Scoped roles and academic-year fixtures ──────────────────────────────────
+
+/**
+ * A user whose role is granted over a NARROWER scope than the institution —
+ * an "SHS Admin" rather than an institution-wide one.
+ *
+ * This is the isolation axis this system actually has. It is single-institution
+ * by design (assumption A1), so the boundary that matters is between levels,
+ * faculties and departments, not between schools.
+ */
+export async function createUserWithScopedRole(
+  app: INestApplication,
+  roleKey: 'ADMIN' | 'TEACHER',
+  scopeType: 'LEVEL' | 'FACULTY' | 'DEPARTMENT',
+  scopeId: string,
+): Promise<{ userId: string; phone: string }> {
+  const prisma = app.get(PrismaService);
+  const { userId, phone } = await createUserWithRole(app, roleKey);
+
+  // Replace the institution-wide assignment created above with a scoped one.
+  await prisma.userRoleAssignment.deleteMany({ where: { userId } });
+  const role = await prisma.role.findUniqueOrThrow({ where: { key: roleKey } });
+  await prisma.userRoleAssignment.create({
+    data: { userId, roleId: role.id, scopeType, scopeId, grantedById: userId },
+  });
+
+  return { userId, phone };
+}
+
+export async function cleanupAcademicYears(
+  app: INestApplication,
+  names: string[],
+): Promise<void> {
+  if (names.length === 0) return;
+  await app.get(PrismaService).academicYear.deleteMany({ where: { name: { in: names } } });
+}

@@ -1136,3 +1136,34 @@ model GuardianLinkRequest {
   @@index([requesterUserId])
   @@map("guardian_link_requests")
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §7 Academic years
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum AcademicYearStatus {
+  PLANNING
+  ACTIVE
+  CLOSED
+
+  @@map("academic_year_status")
+}
+
+/// "2026/2027". Everything time-bound hangs off the periods beneath it.
+model AcademicYear {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  name      String             @unique
+  startDate DateTime           @map("start_date") @db.Date
+  endDate   DateTime           @map("end_date") @db.Date
+  status    AcademicYearStatus @default(PLANNING)
+
+  /// Exactly one year may be current. Enforced by a partial unique index in
+  /// raw SQL, so two concurrent writes cannot both win.
+  isCurrent Boolean @default(false) @map("is_current")
+
+  @@index([status])
+  @@map("academic_years")
+}
