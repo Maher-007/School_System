@@ -1,0 +1,128 @@
+"""Environment configuration, validated at import time.
+
+The application refuses to start on a missing or malformed setting rather than
+failing later on the first request that needs it. A server that boots and then
+500s on sign-in is harder to diagnose than one that never boots.
+
+Reads the SAME ``.env`` at the repository root that the Node application uses,
+so both stacks point at one database during the changeover and cannot drift
+apart over a copied value. The field names below match that file exactly.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+_DURATION = re.compile(r"^(\d+)([smhd])$")
+_UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86_400}
+
+
+def parse_duration(value: str) -> int:
+    """Turns ``10m`` or ``30d`` into seconds.
+
+    The .env carries the durations in the shorthand the Node application uses.
+    Reading them rather than hardcoding the numbers means the two stacks cannot
+    disagree about how long a token lives.
+    """
+    match = _DURATION.match(value.strip())
+    if not match:
+        raise ValueError(f"Cannot read {value!r} as a duration; use a form like 10m or 30d.")
+    amount, unit = match.groups()
+    return int(amount) * _UNIT_SECONDS[unit]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ── Runtime ──────────────────────────────────────────────────────────────
+    node_env: Literal["development", "test", "production"] = "development"
+    log_level: Literal["trace", "debug", "info", "warn", "error", "fatal"] = "info"
+
+    # Deliberately NOT bound to PORT, which the Node application already owns.
+    # Both stacks run side by side during the changeover, and sharing a port
+    # would mean whichever booted second failed silently.
+    api_port: int = 3001
+
+    # ── Data stores ──────────────────────────────────────────────────────────
+    database_url: str
+    redis_url: str = "redis://localhost:6379"
+
+    # ── Tokens ───────────────────────────────────────────────────────────────
+    # The same secrets the Node application signs with, so a token issued by
+    # either stack is accepted by the other while both are running.
+    jwt_access_secret: str = Field(min_length=32)
+    jwt_refresh_secret: str = Field(min_length=32)
+    jwt_access_ttl: str = "10m"
+    jwt_refresh_ttl: str = "30d"
+
+    # ── Hashing ──────────────────────────────────────────────────────────────
+    # A server-side pepper, so a stolen database alone cannot verify a short
+    # code by brute force (schema §4).
+    code_hash_pepper: str = Field(min_length=16)
+
+    institution_timezone: str = "Africa/Accra"
+    cors_origins: str = "http://localhost:5173"
+
+    @field_validator("database_url")
+    @classmethod
+    def _must_be_postgres(cls, value: str) -> str:
+        if not value.startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
+            raise ValueError("DATABASE_URL must be a PostgreSQL connection string.")
+        return value
+
+    @property
+    def async_database_url(self) -> str:
+        """SQLAlchemy needs the driver named; the .env carries a plain URL.
+
+        Query parameters are stripped because asyncpg rejects the libpq-style
+        ones Prisma writes into the same variable, such as ``?schema=public``.
+        """
+        url = self.database_url
+        for prefix in ("postgresql://", "postgres://"):
+            if url.startswith(prefix):
+                url = "postgresql+asyncpg://" + url[len(prefix) :]
+                break
+        return url.split("?", 1)[0]
+
+    @property
+    def sync_database_url(self) -> str:
+        """Alembic runs its migrations synchronously."""
+        return self.async_database_url.replace("postgresql+asyncpg://", "postgresql://")
+
+    @property
+    def database_name(self) -> str:
+        return self.async_database_url.rsplit("/", 1)[-1]
+
+    @property
+    def access_token_seconds(self) -> int:
+        return parse_duration(self.jwt_access_ttl)
+
+    @property
+    def refresh_token_seconds(self) -> int:
+        return parse_duration(self.jwt_refresh_ttl)
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def is_production(self) -> bool:
+        return self.node_env == "production"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]
