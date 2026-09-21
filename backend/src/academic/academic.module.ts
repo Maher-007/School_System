@@ -7,10 +7,12 @@ import { ClassGroupsController } from './class-groups.controller';
 import { ClassGroupsRepository } from './class-groups.repository';
 import { CoursesController } from './courses.controller';
 import { CoursesRepository } from './courses.repository';
+import { OperationsController } from './operations.controller';
+import { OperationsRepository } from './operations.repository';
 
 /**
- * Academic structure: years now, with periods, courses, class groups and
- * enrollments following in that order.
+ * Academic structure, and the operational surface on top of it: levels,
+ * offerings, teacher assignments, enrolments and pupils.
  */
 @Module({
   controllers: [
@@ -18,18 +20,21 @@ import { CoursesRepository } from './courses.repository';
     AcademicPeriodsController,
     CoursesController,
     ClassGroupsController,
+    OperationsController,
   ],
   providers: [
     AcademicYearsRepository,
     AcademicPeriodsRepository,
     CoursesRepository,
     ClassGroupsRepository,
+    OperationsRepository,
   ],
   exports: [
     AcademicYearsRepository,
     AcademicPeriodsRepository,
     CoursesRepository,
     ClassGroupsRepository,
+    OperationsRepository,
   ],
 })
 export class AcademicModule {}
