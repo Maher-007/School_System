@@ -12,6 +12,7 @@ import { HealthModule } from './health/health.module';
 import { MeModule } from './me/me.module';
 import { UsersModule } from './users/users.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { ResultsModule } from './results/results.module';
 import { RedisModule } from './redis/redis.module';
 
 @Module({
@@ -87,6 +88,7 @@ import { RedisModule } from './redis/redis.module';
     AttendanceModule,
     HealthModule,
     MeModule,
+    ResultsModule,
     UsersModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

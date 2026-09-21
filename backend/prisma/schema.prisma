@@ -207,6 +207,11 @@ model User {
   attendanceSubmitted         ClassSession[]            @relation("AttendanceSubmittedBy")
   attendanceRecorded          StudentAttendanceRecord[] @relation("AttendanceRecordedBy")
   attendanceUpdated           StudentAttendanceRecord[] @relation("AttendanceUpdatedBy")
+  gradingScalesCreated        GradingScale[]            @relation("GradingScaleCreatedBy")
+  marksEntered                Mark[]                    @relation("MarkEnteredBy")
+  marksUpdated                Mark[]                    @relation("MarkUpdatedBy")
+  markRevisions               MarkRevision[]            @relation("MarkRevisionChangedBy")
+  resultsSubmitted            CourseResult[]            @relation("ResultSubmittedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -737,13 +742,15 @@ model Level {
   sortOrder          Int     @default(0) @map("sort_order") @db.SmallInt
   isActive           Boolean @default(true) @map("is_active")
 
-  faculties   Faculty[]
-  departments Department[]
-  programmes  Programme[]
-  yearGroups  YearGroup[]
-  students    Student[]
-  periods     AcademicPeriod[]
-  courses     Course[]
+  faculties         Faculty[]
+  departments       Department[]
+  programmes        Programme[]
+  yearGroups        YearGroup[]
+  students          Student[]
+  periods           AcademicPeriod[]
+  courses           Course[]
+  gradingScales     GradingScale[]
+  assessmentSchemes AssessmentScheme[]
 
   /// Composite-FK target, so children inherit period_type inseparably.
   @@unique([id, periodType])
@@ -1047,6 +1054,7 @@ model Student {
   classEnrollments  ClassGroupEnrollment[]
   courseEnrollments CourseEnrollment[]
   attendanceRecords StudentAttendanceRecord[]
+  courseResults     CourseResult[]
 
   @@index([currentLevelId, status])
   @@index([currentProgrammeId])
@@ -1249,7 +1257,8 @@ model AcademicPeriod {
   /// existing periods.
   level Level @relation(fields: [levelId, periodType], references: [id, periodType], onDelete: Restrict, onUpdate: Restrict)
 
-  offerings CourseOffering[]
+  offerings     CourseOffering[]
+  courseResults CourseResult[]
 
   @@unique([academicYearId, levelId, sequence])
   /// Composite-FK target for offerings, reports and everything else time-bound.
@@ -1317,7 +1326,8 @@ model Course {
   level      Level       @relation(fields: [levelId, periodType], references: [id, periodType], onDelete: Restrict, onUpdate: Restrict)
   department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
-  offerings CourseOffering[]
+  offerings         CourseOffering[]
+  assessmentSchemes AssessmentScheme[]
 
   @@unique([levelId, code])
   @@unique([id, levelId])
@@ -1438,9 +1448,21 @@ model CourseOffering {
   academicPeriod AcademicPeriod @relation(fields: [academicPeriodId, levelId, periodType], references: [id, levelId, periodType], onDelete: Restrict, onUpdate: Restrict)
   course         Course         @relation(fields: [courseId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
 
+  /// SNAPSHOTS taken when the offering is created. Nullable because an
+  /// offering may be planned before the scheme is chosen; a trigger refuses
+  /// the first mark until both are set, which is the moment they start to
+  /// matter. Re-pointing them after marks exist would restate every total.
+  assessmentSchemeId String? @map("assessment_scheme_id") @db.Uuid
+  gradingScaleId     String? @map("grading_scale_id") @db.Uuid
+
+  assessmentScheme AssessmentScheme? @relation(fields: [assessmentSchemeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  gradingScale     GradingScale?     @relation(fields: [gradingScaleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
   enrollments CourseEnrollment[]
   teachers    CourseOfferingTeacher[]
   sessions    ClassSession[]
+  marks       Mark[]
+  results     CourseResult[]
 
   @@unique([academicPeriodId, courseId, sectionCode])
   /// Composite-FK target for enrollments.
@@ -1507,6 +1529,8 @@ model CourseEnrollment {
   // Raw SQL adds: UNIQUE (student_id, academic_period_id, course_id)
   // WHERE status <> 'DROPPED' — no taking the same course twice at once.
   attendanceRecords StudentAttendanceRecord[]
+  marks             Mark[]
+  result            CourseResult?
 
   @@unique([studentId, courseOfferingId])
   @@index([courseOfferingId])
@@ -1653,4 +1677,314 @@ model StudentAttendanceRecord {
   @@index([studentId, sessionDate])
   @@index([courseEnrollmentId])
   @@map("student_attendance_records")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §13 Assessment, marks & results
+//
+// Three rules shape everything here:
+//
+//   1. WEIGHTINGS ARE DATA, NOT CODE. "CA 30% + Exam 70%" is a JHS convention,
+//      not a universal truth; a University course may be 20/20/60. Hard-coding
+//      either would make the other level unrepresentable — the same mistake
+//      §3.1 avoids for terms vs semesters.
+//
+//   2. GRADING SCALES ARE IMMUTABLE ONCE USED. Editing a scale in place would
+//      silently restate results already issued to parents. Changes create a
+//      new version instead.
+//
+//   3. BANDS ARE DEFINED BY LOWER BOUND ONLY. Storing min and max invites the
+//      gap at 79.5 that awards nobody a grade. One bound cannot have a gap.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum GradingScaleType {
+  /// JHS/SHS: 1-9, A1-F9. A label, with no arithmetic on top of it.
+  GRADE_BANDS
+  /// University: every band carries a grade point, which feeds the GPA.
+  GRADE_POINTS
+
+  @@map("grading_scale_type")
+}
+
+enum ConfigStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+
+  @@map("config_status")
+}
+
+enum ComponentGroup {
+  CONTINUOUS_ASSESSMENT
+  EXAMINATION
+
+  @@map("component_group")
+}
+
+enum MarkSpecialCode {
+  ABSENT
+  EXEMPT
+  INCOMPLETE
+
+  @@map("mark_special_code")
+}
+
+enum ResultStatus {
+  IN_PROGRESS
+  /// The teacher has finished. Still not visible to parents.
+  SUBMITTED
+  /// The report card is published. Changes now need an amendment.
+  LOCKED
+
+  @@map("result_status")
+}
+
+enum MarkChangePhase {
+  BEFORE_PUBLICATION
+  AFTER_PUBLICATION
+
+  @@map("mark_change_phase")
+}
+
+model GradingScale {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  name      String
+  /// Null means the scale serves every level.
+  levelId   String?          @map("level_id") @db.Uuid
+  scaleType GradingScaleType @map("scale_type")
+
+  /// A superseded scale is RETIRED, never edited, so a transcript printed in
+  /// 2026 still says what it said in 2026.
+  version      Int     @default(1) @db.SmallInt
+  supersedesId String? @map("supersedes_id") @db.Uuid
+
+  passMark Decimal @map("pass_mark") @db.Decimal(5, 2)
+
+  /// Totals are rounded half-up to this many places BEFORE grading, so a 79.4
+  /// is not quietly promoted into the next band by a display rounding.
+  scoreDecimals Int @default(0) @map("score_decimals") @db.SmallInt
+
+  status      ConfigStatus @default(DRAFT)
+  description String?
+
+  createdById String @map("created_by") @db.Uuid
+
+  level        Level?         @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supersedes   GradingScale?  @relation("ScaleVersion", fields: [supersedesId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supersededBy GradingScale[] @relation("ScaleVersion")
+  createdBy    User           @relation("GradingScaleCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  bands     GradingScaleBand[]
+  offerings CourseOffering[]
+  results   CourseResult[]
+
+  /// Composite-FK target, so a band cannot belong to a scale of another type.
+  @@unique([id, scaleType])
+  @@index([levelId, status])
+  @@map("grading_scales")
+}
+
+/// A score gets the band with the highest `minScore` less than or equal to it.
+model GradingScaleBand {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  gradingScaleId String           @map("grading_scale_id") @db.Uuid
+  /// Carried so the CHECK below can demand a grade point on GRADE_POINTS
+  /// scales without a subquery.
+  scaleType      GradingScaleType @map("scale_type")
+
+  minScore       Decimal  @map("min_score") @db.Decimal(5, 2)
+  gradeLabel     String   @map("grade_label")
+  gradePoint     Decimal? @map("grade_point") @db.Decimal(3, 2)
+  interpretation String?
+  isPass         Boolean  @map("is_pass")
+  sortOrder      Int      @map("sort_order") @db.SmallInt
+
+  scale   GradingScale   @relation(fields: [gradingScaleId, scaleType], references: [id, scaleType], onDelete: Cascade, onUpdate: Restrict)
+  results CourseResult[]
+
+  @@unique([gradingScaleId, minScore])
+  @@unique([gradingScaleId, gradeLabel])
+  @@index([gradingScaleId, sortOrder])
+  @@map("grading_scale_bands")
+}
+
+model AssessmentScheme {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  name     String
+  /// Both null is the institution-wide default. A course-specific scheme wins
+  /// over a level default, which wins over the institution default.
+  levelId  String? @map("level_id") @db.Uuid
+  courseId String? @map("course_id") @db.Uuid
+
+  isDefault Boolean      @default(false) @map("is_default")
+  status    ConfigStatus @default(DRAFT)
+
+  /// Set when the first mark lands against any offering using this scheme.
+  /// Re-weighting after marks exist would restate scores already entered.
+  lockedAt DateTime? @map("locked_at") @db.Timestamptz(6)
+
+  level  Level?  @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course Course? @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  components AssessmentComponent[]
+  offerings  CourseOffering[]
+
+  // Raw SQL adds: UNIQUE NULLS NOT DISTINCT (level_id, course_id)
+  // WHERE is_default — one default per scope. NULLS NOT DISTINCT is what makes
+  // that hold for the institution-wide row, where both columns are null.
+  @@index([status])
+  @@map("assessment_schemes")
+}
+
+model AssessmentComponent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  assessmentSchemeId String @map("assessment_scheme_id") @db.Uuid
+
+  code           String
+  name           String
+  componentGroup ComponentGroup @map("component_group")
+
+  /// Share of the final total. A deferrable trigger requires these to sum to
+  /// exactly 100 before the scheme may go ACTIVE.
+  weightPercent Decimal @map("weight_percent") @db.Decimal(5, 2)
+  /// What the teacher enters out of — an exam may be out of 100 while the
+  /// class score is out of 30. Contribution is raw / maxRaw * weightPercent.
+  maxRawScore   Decimal @map("max_raw_score") @db.Decimal(6, 2)
+
+  isRequired Boolean @default(true) @map("is_required")
+  sortOrder  Int     @map("sort_order") @db.SmallInt
+
+  scheme AssessmentScheme @relation(fields: [assessmentSchemeId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  marks  Mark[]
+
+  @@unique([assessmentSchemeId, code])
+  @@index([assessmentSchemeId, sortOrder])
+  @@map("assessment_components")
+}
+
+/// One score per student per component.
+model Mark {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  courseEnrollmentId    String @map("course_enrollment_id") @db.Uuid
+  assessmentComponentId String @map("assessment_component_id") @db.Uuid
+  /// Carried so the marks-entry grid is one indexed read.
+  courseOfferingId      String @map("course_offering_id") @db.Uuid
+
+  /// A score OR a code, never both and never neither — enforced by CHECK. An
+  /// un-entered mark is simply no row, which is how "not marked yet" stays
+  /// distinct from "absent, and therefore zero".
+  rawScore    Decimal?         @map("raw_score") @db.Decimal(6, 2)
+  specialCode MarkSpecialCode? @map("special_code")
+
+  enteredById String  @map("entered_by") @db.Uuid
+  updatedById String? @map("updated_by") @db.Uuid
+  version     Int     @default(1)
+
+  enrollment CourseEnrollment    @relation(fields: [courseEnrollmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  component  AssessmentComponent @relation(fields: [assessmentComponentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  offering   CourseOffering      @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  enteredBy  User                @relation("MarkEnteredBy", fields: [enteredById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy  User?               @relation("MarkUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  revisions MarkRevision[]
+
+  @@unique([courseEnrollmentId, assessmentComponentId])
+  @@index([courseOfferingId, assessmentComponentId])
+  @@map("marks")
+}
+
+/// Append-only. Every change to a mark, including while still in draft — cheap
+/// to write, and the only answer to "this was 68 last week" worth anything.
+model MarkRevision {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  markId String @map("mark_id") @db.Uuid
+
+  oldRawScore    Decimal?         @map("old_raw_score") @db.Decimal(6, 2)
+  newRawScore    Decimal?         @map("new_raw_score") @db.Decimal(6, 2)
+  oldSpecialCode MarkSpecialCode? @map("old_special_code")
+  newSpecialCode MarkSpecialCode? @map("new_special_code")
+
+  phase  MarkChangePhase
+  /// Required once the result is published; a trigger enforces that.
+  reason String?
+
+  changedById String @map("changed_by") @db.Uuid
+
+  mark      Mark @relation(fields: [markId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  changedBy User @relation("MarkRevisionChangedBy", fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([markId, createdAt])
+  @@map("mark_revisions")
+}
+
+/// The computed total, grade and rank for one enrollment. THE DRAFT LAYER:
+/// parents and students never read this table. What they see is the report
+/// card (§14), a snapshot taken at publication — so a teacher still correcting
+/// a total on Tuesday afternoon does not flicker on a parent's phone.
+model CourseResult {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  courseEnrollmentId String @unique @map("course_enrollment_id") @db.Uuid
+  courseOfferingId   String @map("course_offering_id") @db.Uuid
+  academicPeriodId   String @map("academic_period_id") @db.Uuid
+  studentId          String @map("student_id") @db.Uuid
+
+  totalScore Decimal? @map("total_score") @db.Decimal(5, 2)
+
+  gradingScaleId     String?  @map("grading_scale_id") @db.Uuid
+  gradingScaleBandId String?  @map("grading_scale_band_id") @db.Uuid
+  gradeLabel         String?  @map("grade_label")
+  gradePoint         Decimal? @map("grade_point") @db.Decimal(3, 2)
+
+  /// Snapshots, so a later edit to the offering cannot restate a GPA.
+  creditHours   Decimal? @map("credit_hours") @db.Decimal(3, 1)
+  qualityPoints Decimal? @map("quality_points") @db.Decimal(6, 2)
+
+  isPass Boolean? @map("is_pass")
+
+  /// Rank within the offering. Ties share a position and set positionTied,
+  /// because two pupils on 84 are second equal, not second and third.
+  position     Int?
+  positionTied Boolean @default(false) @map("position_tied")
+
+  teacherRemark String? @map("teacher_remark")
+
+  status     ResultStatus @default(IN_PROGRESS)
+  computedAt DateTime?    @map("computed_at") @db.Timestamptz(6)
+
+  submittedById String?   @map("submitted_by") @db.Uuid
+  submittedAt   DateTime? @map("submitted_at") @db.Timestamptz(6)
+  lockedAt      DateTime? @map("locked_at") @db.Timestamptz(6)
+  version       Int       @default(1)
+
+  enrollment  CourseEnrollment  @relation(fields: [courseEnrollmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  offering    CourseOffering    @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  period      AcademicPeriod    @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student     Student           @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  scale       GradingScale?     @relation(fields: [gradingScaleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  band        GradingScaleBand? @relation(fields: [gradingScaleBandId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  submittedBy User?             @relation("ResultSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([courseOfferingId, totalScore(sort: Desc)])
+  @@index([studentId, academicPeriodId])
+  @@map("course_results")
 }

@@ -482,3 +482,244 @@ export async function cleanupTeachingFixture(
   await prisma.academicPeriod.deleteMany({ where: { id: fixture.academicPeriodId } });
   await prisma.academicYear.deleteMany({ where: { id: fixture.academicYearId } });
 }
+
+// ── Marking fixtures (§13) ───────────────────────────────────────────────────
+
+export interface MarkingFixture {
+  gradingScaleId: string;
+  assessmentSchemeId: string;
+  componentIdByCode: Record<string, string>;
+}
+
+/**
+ * A WASSCE-shaped scale: A1 at 80, down to F9 at 0.
+ *
+ * The band at 0 is not decoration — the database refuses to activate a scale
+ * without one, because a pupil scoring 12 would otherwise match no band and
+ * come out with no grade at all.
+ */
+const GRADE_BANDS: Array<[number, string, string, boolean]> = [
+  [80, 'A1', 'Excellent', true],
+  [70, 'B2', 'Very good', true],
+  [65, 'B3', 'Good', true],
+  [60, 'C4', 'Credit', true],
+  [55, 'C5', 'Credit', true],
+  [50, 'C6', 'Credit', true],
+  [45, 'D7', 'Pass', true],
+  [40, 'E8', 'Pass', true],
+  [0, 'F9', 'Fail', false],
+];
+
+/** A four-point scale, where every band carries the grade point a GPA needs. */
+const GRADE_POINTS: Array<[number, string, number, boolean]> = [
+  [80, 'A', 4.0, true],
+  [70, 'B', 3.0, true],
+  [60, 'C', 2.0, true],
+  [50, 'D', 1.0, true],
+  [0, 'F', 0.0, false],
+];
+
+export async function createGradingScale(
+  app: INestApplication,
+  levelId: string,
+  createdById: string,
+  scaleType: 'GRADE_BANDS' | 'GRADE_POINTS' = 'GRADE_BANDS',
+  scoreDecimals = 0,
+): Promise<string> {
+  const prisma = app.get(PrismaService);
+
+  const scale = await prisma.gradingScale.create({
+    data: {
+      name: `E2E ${scaleType} ${randomPhone().slice(-6)}`,
+      levelId,
+      scaleType,
+      passMark: 40,
+      scoreDecimals,
+      createdById,
+      bands: {
+        // No scaleType here: it is half of the composite foreign key
+        // (grading_scale_id, scale_type), so Prisma fills both columns from
+        // the parent scale. That is the point of the composite key — a band
+        // cannot claim a type its own scale does not have.
+        create:
+          scaleType === 'GRADE_BANDS'
+            ? GRADE_BANDS.map(([minScore, gradeLabel, interpretation, isPass], i) => ({
+                minScore,
+                gradeLabel,
+                interpretation,
+                isPass,
+                sortOrder: i,
+              }))
+            : GRADE_POINTS.map(([minScore, gradeLabel, gradePoint, isPass], i) => ({
+                minScore,
+                gradeLabel,
+                gradePoint,
+                isPass,
+                sortOrder: i,
+              })),
+      },
+    },
+    select: { id: true },
+  });
+
+  // Activated only once the bands are in: the completeness trigger checks the
+  // bands at the moment of activation, so an empty scale cannot go ACTIVE.
+  await prisma.gradingScale.update({ where: { id: scale.id }, data: { status: 'ACTIVE' } });
+  return scale.id;
+}
+
+/**
+ * A marking scheme, created through the database rather than the API so a test
+ * can set up weightings without first standing up an administrator.
+ *
+ * DRAFT while the components go in, ACTIVE afterwards, because the
+ * weights-sum-to-100 trigger only applies to an ACTIVE scheme — which is what
+ * lets a scheme be assembled one component at a time.
+ */
+export async function createAssessmentScheme(
+  app: INestApplication,
+  levelId: string,
+  components: Array<{
+    code: string;
+    weightPercent: number;
+    maxRawScore: number;
+    group?: 'CONTINUOUS_ASSESSMENT' | 'EXAMINATION';
+    isRequired?: boolean;
+  }>,
+): Promise<{ id: string; componentIdByCode: Record<string, string> }> {
+  const prisma = app.get(PrismaService);
+
+  const scheme = await prisma.assessmentScheme.create({
+    data: {
+      name: `E2E scheme ${randomPhone().slice(-6)}`,
+      levelId,
+      components: {
+        create: components.map((c, i) => ({
+          code: c.code,
+          name: c.code,
+          componentGroup: c.group ?? (c.code === 'EXAM' ? 'EXAMINATION' : 'CONTINUOUS_ASSESSMENT'),
+          weightPercent: c.weightPercent,
+          maxRawScore: c.maxRawScore,
+          isRequired: c.isRequired ?? true,
+          sortOrder: i,
+        })),
+      },
+    },
+    select: { id: true },
+  });
+
+  await prisma.assessmentScheme.update({ where: { id: scheme.id }, data: { status: 'ACTIVE' } });
+
+  const rows = await prisma.assessmentComponent.findMany({
+    where: { assessmentSchemeId: scheme.id },
+    select: { id: true, code: true },
+  });
+
+  return {
+    id: scheme.id,
+    componentIdByCode: Object.fromEntries(rows.map((r) => [r.code, r.id])),
+  };
+}
+
+/** Points an offering at a scheme and a scale — the §13 snapshot. */
+export async function attachMarking(
+  app: INestApplication,
+  offeringId: string,
+  assessmentSchemeId: string,
+  gradingScaleId: string,
+): Promise<void> {
+  await app.get(PrismaService).courseOffering.update({
+    where: { id: offeringId },
+    data: { assessmentSchemeId, gradingScaleId },
+  });
+}
+
+/**
+ * The usual case in one call: a 30/70 scheme on a WASSCE-shaped scale, both
+ * attached to the offering.
+ */
+export async function setUpMarking(
+  app: INestApplication,
+  fixture: TeachingFixture,
+  createdById: string,
+): Promise<MarkingFixture> {
+  const gradingScaleId = await createGradingScale(app, fixture.levelId, createdById);
+  const scheme = await createAssessmentScheme(app, fixture.levelId, [
+    { code: 'CA', weightPercent: 30, maxRawScore: 30 },
+    { code: 'EXAM', weightPercent: 70, maxRawScore: 100 },
+  ]);
+
+  await attachMarking(app, fixture.offeringId, scheme.id, gradingScaleId);
+
+  return {
+    gradingScaleId,
+    assessmentSchemeId: scheme.id,
+    componentIdByCode: scheme.componentIdByCode,
+  };
+}
+
+/**
+ * Removes marking configuration. Marks and results go first, then the scheme
+ * and scale — FK order, and the scale's bands cannot be deleted while any
+ * result still points at them.
+ */
+export async function cleanupMarking(
+  app: INestApplication,
+  fixture: TeachingFixture,
+  marking: MarkingFixture,
+): Promise<void> {
+  const prisma = app.get(PrismaService);
+
+  const markIds = (
+    await prisma.mark.findMany({
+      where: { courseOfferingId: fixture.offeringId },
+      select: { id: true },
+    })
+  ).map((m) => m.id);
+
+  // mark_revisions is append-only by trigger, so it is emptied with a raw
+  // DELETE that runs with the trigger disabled for this statement only.
+  if (markIds.length > 0) {
+    await prisma.$transaction([
+      prisma.$executeRaw`ALTER TABLE mark_revisions DISABLE TRIGGER mark_revisions_append_only`,
+      prisma.$executeRaw`DELETE FROM mark_revisions WHERE mark_id = ANY(${markIds}::uuid[])`,
+      prisma.$executeRaw`ALTER TABLE mark_revisions ENABLE TRIGGER mark_revisions_append_only`,
+    ]);
+  }
+
+  await prisma.courseResult.deleteMany({ where: { courseOfferingId: fixture.offeringId } });
+  await prisma.mark.deleteMany({ where: { courseOfferingId: fixture.offeringId } });
+  await prisma.courseOffering.updateMany({
+    where: { id: fixture.offeringId },
+    data: { assessmentSchemeId: null, gradingScaleId: null },
+  });
+
+  // Two guards stand between here and a deleted component, and both are doing
+  // their job:
+  //
+  //   * the scheme LOCKS ITSELF on the first mark, so re-weighting cannot
+  //     restate totals already computed;
+  //   * an ACTIVE scheme's weights must sum to 100, and removing the
+  //     components takes that to zero.
+  //
+  // Retiring the scheme first is the honest way past the second: a RETIRED
+  // scheme is not held to the sum, because nothing is being marked against it
+  // any more. Test teardown, not something the application ever does.
+  await prisma.assessmentScheme.updateMany({
+    where: { id: marking.assessmentSchemeId },
+    data: { lockedAt: null, status: 'RETIRED' },
+  });
+  await prisma.assessmentComponent.deleteMany({
+    where: { assessmentSchemeId: marking.assessmentSchemeId },
+  });
+  await prisma.assessmentScheme.deleteMany({ where: { id: marking.assessmentSchemeId } });
+
+  await prisma.gradingScale.updateMany({
+    where: { id: marking.gradingScaleId },
+    data: { status: 'RETIRED' },
+  });
+  await prisma.gradingScaleBand.deleteMany({
+    where: { gradingScaleId: marking.gradingScaleId },
+  });
+  await prisma.gradingScale.deleteMany({ where: { id: marking.gradingScaleId } });
+}
