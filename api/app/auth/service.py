@@ -1,0 +1,452 @@
+"""Sign-in, sessions and step-up — 02-api-surface.md §4.1.
+
+The security decisions that are easy to get subtly wrong are all in here, each
+with the reason attached, because the reason is what stops the next person
+"simplifying" it away.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from dataclasses import dataclass
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth import hashing, tokens
+from app.common.problem import ProblemError
+from app.models.enums import LoginOutcome, SessionRevokeReason, UserStatus
+from app.models.identity import (
+    AuthSession,
+    LoginAttempt,
+    RefreshToken,
+    User,
+    UserRoleAssignment,
+)
+
+#: After this many consecutive failures the account is locked for a while.
+#: Back-off rather than a permanent lock: a permanent one turns a guessing
+#: attempt into a denial of service against the real person.
+MAX_FAILED_ATTEMPTS = 5
+LOCKOUT = dt.timedelta(minutes=15)
+
+
+async def _persist_then_raise(session: AsyncSession, problem: ProblemError) -> None:
+    """Commits the audit trail, THEN raises.
+
+    A failed sign-in writes two things that must outlive the failure: the
+    ``login_attempts`` row, and the incremented lockout counter. The request
+    runs in one transaction and raising rolls it back, so without this commit
+    the attempt is never recorded and the account never locks — the back-off
+    silently does nothing, and the only symptom is that brute force works.
+
+    Prisma did not have this problem because each call auto-committed. It is
+    the one behavioural difference in the port that could have shipped
+    unnoticed.
+    """
+    await session.commit()
+    raise problem
+
+
+@dataclass(frozen=True, slots=True)
+class RequestContext:
+    ip: str
+    user_agent: str
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedSession:
+    session_id: uuid.UUID
+    access_token: str
+    refresh_token: str
+    refresh_expires_at: dt.datetime
+    expires_in: int
+
+
+async def _record_attempt(
+    session: AsyncSession,
+    *,
+    identifier: str,
+    user_id: uuid.UUID | None,
+    context: RequestContext,
+    outcome: LoginOutcome,
+) -> None:
+    session.add(
+        LoginAttempt(
+            identifier_hash=hashing.hash_identifier(identifier),
+            user_id=user_id,
+            ip=context.ip,
+            user_agent=context.user_agent,
+            outcome=outcome,
+        )
+    )
+
+
+async def _find_by_identifier(session: AsyncSession, identifier: str) -> User | None:
+    """One account, found by phone, email or username.
+
+    A filtered query rather than a key lookup, because all three are unique
+    only through PARTIAL indexes scoped to ``deleted_at IS NULL``.
+    """
+    value = identifier.strip()
+    return await session.scalar(
+        select(User).where(
+            User.deleted_at.is_(None),
+            (User.mobile_e164 == value) | (User.email == value) | (User.username == value),
+        )
+    )
+
+
+async def _apply_failed_attempt(session: AsyncSession, user: User) -> None:
+    count = user.failed_login_count + 1
+    user.failed_login_count = count
+    if count >= MAX_FAILED_ATTEMPTS:
+        user.locked_until = dt.datetime.now(dt.UTC) + LOCKOUT
+        user.failed_login_count = 0
+
+
+async def login(
+    session: AsyncSession, *, identifier: str, password: str, context: RequestContext
+) -> IssuedSession:
+    user = await _find_by_identifier(session, identifier)
+
+    if user is None or user.password_hash is None:
+        await _record_attempt(
+            session,
+            identifier=identifier,
+            user_id=None,
+            context=context,
+            outcome=LoginOutcome.BAD_CREDENTIALS,
+        )
+        # Argon2 is deliberately slow, so returning here without verifying
+        # would make "no such account" measurably faster than "wrong
+        # password" — and that difference alone enumerates who has an account.
+        hashing.verify_password(hashing.DUMMY_HASH, password)
+        await _persist_then_raise(
+            session,
+            ProblemError("BAD_CREDENTIALS", "That phone number or password is not correct."),
+        )
+
+    if user.is_locked:
+        await _record_attempt(
+            session,
+            identifier=identifier,
+            user_id=user.id,
+            context=context,
+            outcome=LoginOutcome.LOCKED,
+        )
+        await _persist_then_raise(
+            session,
+            ProblemError("ACCOUNT_LOCKED", "Too many failed sign-in attempts. Please wait a few minutes and try again."),
+        )
+
+    if not hashing.verify_password(user.password_hash, password):
+        await _record_attempt(
+            session,
+            identifier=identifier,
+            user_id=user.id,
+            context=context,
+            outcome=LoginOutcome.BAD_CREDENTIALS,
+        )
+        await _apply_failed_attempt(session, user)
+        await _persist_then_raise(
+            session,
+            ProblemError("BAD_CREDENTIALS", "That phone number or password is not correct."),
+        )
+
+    if user.status in (UserStatus.SUSPENDED, UserStatus.DEACTIVATED):
+        await _record_attempt(
+            session,
+            identifier=identifier,
+            user_id=user.id,
+            context=context,
+            outcome=LoginOutcome.SUSPENDED,
+        )
+        await _persist_then_raise(
+            session,
+            ProblemError("PERMISSION_DENIED", "This account is not active. Please contact an administrator."),
+        )
+
+    # The password was right, so this is the one moment the plaintext is
+    # available to re-hash with if the parameters have since been raised.
+    if hashing.needs_rehash(user.password_hash):
+        user.password_hash = hashing.hash_password(password)
+
+    user.failed_login_count = 0
+    user.locked_until = None
+    user.last_login_at = dt.datetime.now(dt.UTC)
+
+    await _record_attempt(
+        session,
+        identifier=identifier,
+        user_id=user.id,
+        context=context,
+        outcome=LoginOutcome.SUCCESS,
+    )
+
+    return await create_session(session, user=user, context=context)
+
+
+async def create_session(
+    session: AsyncSession, *, user: User, context: RequestContext
+) -> IssuedSession:
+    now = dt.datetime.now(dt.UTC)
+    refresh_expires = tokens.refresh_token_expires_at()
+
+    assignment = await session.scalar(
+        select(UserRoleAssignment)
+        .where(
+            UserRoleAssignment.user_id == user.id,
+            UserRoleAssignment.revoked_at.is_(None),
+        )
+        .order_by(UserRoleAssignment.created_at.asc())
+    )
+
+    auth_session = AuthSession(
+        user_id=user.id,
+        last_seen_at=now,
+        expires_at=refresh_expires,
+        ip=context.ip,
+        user_agent=context.user_agent,
+        active_role_assignment_id=assignment.id if assignment else None,
+    )
+    session.add(auth_session)
+    await session.flush()
+
+    refresh_value = hashing.generate_token()
+    session.add(
+        RefreshToken(
+            session_id=auth_session.id,
+            token_hash=hashing.hash_long_token(refresh_value),
+            expires_at=refresh_expires,
+        )
+    )
+
+    access = tokens.issue_access_token(
+        user_id=user.id,
+        session_id=auth_session.id,
+        token_version=user.token_version,
+        role_assignment_id=assignment.id if assignment else None,
+        base_role=str(assignment.role.base_role) if assignment else "",
+    )
+
+    return IssuedSession(
+        session_id=auth_session.id,
+        access_token=access,
+        refresh_token=refresh_value,
+        refresh_expires_at=refresh_expires,
+        expires_in=tokens.access_token_expires_in(),
+    )
+
+
+async def rotate_refresh_token(
+    session: AsyncSession, *, presented: str, context: RequestContext
+) -> IssuedSession:
+    """Rotation, with REUSE TREATED AS THEFT.
+
+    A token that has already been used means the chain was copied. At that
+    point the attacker and the real user are indistinguishable, so the whole
+    session is revoked rather than just that token — one of them is going to
+    be signed out, and it must not be a coin toss.
+    """
+    digest = hashing.hash_long_token(presented)
+    now = dt.datetime.now(dt.UTC)
+
+    stored = await session.scalar(select(RefreshToken).where(RefreshToken.token_hash == digest))
+    if stored is None:
+        raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.")
+
+    if stored.used_at is not None or stored.revoked_at is not None:
+        await revoke_session(
+            session,
+            session_id=stored.session_id,
+            reason=SessionRevokeReason.REFRESH_REUSE_DETECTED,
+        )
+        # The revocation MUST outlive this exception. Raising without
+        # committing would mean theft was detected and then undone by the
+        # rollback — the loudest possible signal, acted on by nobody.
+        await _persist_then_raise(
+            session,
+            ProblemError(
+                "NOT_AUTHENTICATED",
+                "Your session has ended for security reasons. Please sign in again.",
+            ),
+        )
+
+    if stored.expires_at <= now:
+        raise ProblemError("NOT_AUTHENTICATED", "Your session has expired. Please sign in again.")
+
+    auth_session = await session.scalar(
+        select(AuthSession).where(AuthSession.id == stored.session_id)
+    )
+    if auth_session is None or auth_session.revoked_at is not None:
+        raise ProblemError("NOT_AUTHENTICATED", "Your session has ended. Please sign in again.")
+
+    user = await session.scalar(
+        select(User).where(User.id == auth_session.user_id, User.deleted_at.is_(None))
+    )
+    if user is None:
+        raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.")
+
+    stored.used_at = now
+
+    replacement = hashing.generate_token()
+    new_token = RefreshToken(
+        session_id=auth_session.id,
+        token_hash=hashing.hash_long_token(replacement),
+        expires_at=auth_session.expires_at,
+    )
+    session.add(new_token)
+    await session.flush()
+    stored.replaced_by_id = new_token.id
+
+    auth_session.last_seen_at = now
+
+    access = tokens.issue_access_token(
+        user_id=user.id,
+        session_id=auth_session.id,
+        token_version=user.token_version,
+        role_assignment_id=auth_session.active_role_assignment_id,
+    )
+
+    return IssuedSession(
+        session_id=auth_session.id,
+        access_token=access,
+        refresh_token=replacement,
+        refresh_expires_at=auth_session.expires_at,
+        expires_in=tokens.access_token_expires_in(),
+    )
+
+
+async def revoke_session(
+    session: AsyncSession, *, session_id: uuid.UUID, reason: SessionRevokeReason
+) -> None:
+    now = dt.datetime.now(dt.UTC)
+    await session.execute(
+        update(AuthSession)
+        .where(AuthSession.id == session_id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now, revoke_reason=reason)
+    )
+    await session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.session_id == session_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+
+
+async def revoke_all_for_user(
+    session: AsyncSession, *, user_id: uuid.UUID, reason: SessionRevokeReason
+) -> int:
+    now = dt.datetime.now(dt.UTC)
+    rows = await session.scalars(
+        select(AuthSession.id).where(
+            AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)
+        )
+    )
+    ids = list(rows.all())
+    for session_id in ids:
+        await revoke_session(session, session_id=session_id, reason=reason)
+
+    # Bumping the version invalidates every outstanding ACCESS token too,
+    # which revoking sessions alone would not do until each one expired.
+    await session.execute(
+        update(User).where(User.id == user_id).values(token_version=User.token_version + 1)
+    )
+    _ = now
+    return len(ids)
+
+
+async def step_up(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    session_id: uuid.UUID,
+    password: str,
+    context: RequestContext,
+) -> dt.datetime:
+    """A fresh challenge before a destructive or retroactive action (§4.1.4).
+
+    PASSWORD ONLY for now. The schema carries ``mfa_factors`` ready for TOTP,
+    but no enrolment flow exists and the SMS provider is undecided (D4). A
+    TOTP branch here would be unreachable code guarding the most sensitive
+    operations in the system — worse than an honest password re-confirmation,
+    because it would LOOK like two factors while being none.
+
+    THIS IS A PASSWORD ORACLE IF IT IS NOT RATE LIMITED. A caller with a
+    stolen access token already holds the session and skips everything that
+    protects the sign-in form, so a failure here counts toward exactly the
+    same lockout and is written to ``login_attempts`` with its own outcome.
+
+    It raises THIS SESSION ONLY. Re-confirming in one browser must not raise
+    every session the account has open, including one an attacker is holding.
+    """
+    user = await session.scalar(
+        select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    )
+    if user is None or user.password_hash is None:
+        raise ProblemError.permission_denied("confirm your identity")
+
+    identifier = user.mobile_e164 or user.username or user.email or str(user.id)
+
+    if user.is_locked:
+        await _record_attempt(
+            session,
+            identifier=identifier,
+            user_id=user.id,
+            context=context,
+            outcome=LoginOutcome.LOCKED,
+        )
+        await _persist_then_raise(
+            session,
+            ProblemError("ACCOUNT_LOCKED", "Too many failed attempts. Please wait a few minutes and try again."),
+        )
+
+    if not hashing.verify_password(user.password_hash, password):
+        await _record_attempt(
+            session,
+            identifier=identifier,
+            user_id=user.id,
+            context=context,
+            outcome=LoginOutcome.BAD_CREDENTIALS,
+        )
+        await _apply_failed_attempt(session, user)
+        await _persist_then_raise(
+            session, ProblemError("BAD_CREDENTIALS", "That password is not correct.")
+        )
+
+    if user.status in (UserStatus.SUSPENDED, UserStatus.DEACTIVATED):
+        await _record_attempt(
+            session,
+            identifier=identifier,
+            user_id=user.id,
+            context=context,
+            outcome=LoginOutcome.SUSPENDED,
+        )
+        await _persist_then_raise(
+            session,
+            ProblemError("PERMISSION_DENIED", "This account is not active. Please contact an administrator."),
+        )
+
+    verified_at = dt.datetime.now(dt.UTC)
+    result = await session.execute(
+        update(AuthSession)
+        .where(
+            AuthSession.id == session_id,
+            AuthSession.user_id == user.id,
+            AuthSession.revoked_at.is_(None),
+        )
+        .values(step_up_verified_at=verified_at)
+    )
+    if result.rowcount == 0:
+        raise ProblemError.permission_denied("confirm your identity")
+
+    user.failed_login_count = 0
+    await _record_attempt(
+        session,
+        identifier=identifier,
+        user_id=user.id,
+        context=context,
+        outcome=LoginOutcome.SUCCESS,
+    )
+    return verified_at

@@ -42,9 +42,11 @@ class SessionRevokeReason(_Str):
     LOGOUT = "LOGOUT"
     LOGOUT_ALL = "LOGOUT_ALL"
     PASSWORD_CHANGED = "PASSWORD_CHANGED"
-    TOKEN_REUSE_DETECTED = "TOKEN_REUSE_DETECTED"
+    #: Presenting an already-used refresh token. Treated as theft: the whole
+    #: chain is revoked, not just the replayed link.
+    REFRESH_REUSE_DETECTED = "REFRESH_REUSE_DETECTED"
     ADMIN_REVOKED = "ADMIN_REVOKED"
-    EXPIRED = "EXPIRED"
+    ACCOUNT_SUSPENDED = "ACCOUNT_SUSPENDED"
 
 
 class LoginOutcome(_Str):
