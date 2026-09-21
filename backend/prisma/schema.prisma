@@ -212,6 +212,12 @@ model User {
   marksUpdated                Mark[]                    @relation("MarkUpdatedBy")
   markRevisions               MarkRevision[]            @relation("MarkRevisionChangedBy")
   resultsSubmitted            CourseResult[]            @relation("ResultSubmittedBy")
+  batchesReviewed             ReportCardBatch[]         @relation("BatchReviewedBy")
+  batchesPublished            ReportCardBatch[]         @relation("BatchPublishedBy")
+  cardsReviewed               ReportCard[]              @relation("CardReviewedBy")
+  cardsPublished              ReportCard[]              @relation("CardPublishedBy")
+  reportSignoffs              ReportCardSignoff[]       @relation("SignoffSigner")
+  reportRevisions             ReportCardRevision[]      @relation("RevisionSupersededBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -1055,6 +1061,7 @@ model Student {
   courseEnrollments CourseEnrollment[]
   attendanceRecords StudentAttendanceRecord[]
   courseResults     CourseResult[]
+  reportCards       ReportCard[]
 
   @@index([currentLevelId, status])
   @@index([currentProgrammeId])
@@ -1257,8 +1264,10 @@ model AcademicPeriod {
   /// existing periods.
   level Level @relation(fields: [levelId, periodType], references: [id, periodType], onDelete: Restrict, onUpdate: Restrict)
 
-  offerings     CourseOffering[]
-  courseResults CourseResult[]
+  offerings         CourseOffering[]
+  courseResults     CourseResult[]
+  reportCards       ReportCard[]
+  reportCardBatches ReportCardBatch[]
 
   @@unique([academicYearId, levelId, sequence])
   /// Composite-FK target for offerings, reports and everything else time-bound.
@@ -1329,6 +1338,8 @@ model Course {
   offerings         CourseOffering[]
   assessmentSchemes AssessmentScheme[]
 
+  reportCardLines ReportCardLine[]
+
   @@unique([levelId, code])
   @@unique([id, levelId])
   @@index([levelId, isActive])
@@ -1370,6 +1381,9 @@ model ClassGroup {
   programme    Programme?             @relation(fields: [programmeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   classTeacher User?                  @relation("ClassTeacher", fields: [classTeacherUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   enrollments  ClassGroupEnrollment[]
+
+  reportCards       ReportCard[]
+  reportCardBatches ReportCardBatch[]
 
   @@unique([academicYearId, code])
   /// Composite-FK targets for enrollments and offerings.
@@ -1463,6 +1477,8 @@ model CourseOffering {
   sessions    ClassSession[]
   marks       Mark[]
   results     CourseResult[]
+
+  reportCardLines ReportCardLine[]
 
   @@unique([academicPeriodId, courseId, sectionCode])
   /// Composite-FK target for enrollments.
@@ -1984,7 +2000,319 @@ model CourseResult {
   band        GradingScaleBand? @relation(fields: [gradingScaleBandId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   submittedBy User?             @relation("ResultSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
+  reportCardLines ReportCardLine[]
+
   @@index([courseOfferingId, totalScore(sort: Desc)])
   @@index([studentId, academicPeriodId])
   @@map("course_results")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// §14 Terminal reports
+//
+// THE REPORT CARD IS A SNAPSHOT, NOT A VIEW.
+//
+// Everything a card says is copied into it at build time: the subject's name,
+// the teacher's name, the score, the grade, the class average. Computing it
+// live from course_results would be less code and would be wrong — a course
+// renamed next year, a teacher who leaves, a grading scale that gains a
+// version would all silently rewrite a report a parent read last term.
+//
+// A report card is a statement about a moment. It has to keep saying what it
+// said, which is why report_card_lines duplicates data that also lives in
+// course_results and why that duplication is the feature.
+//
+// PARENTS AND STUDENTS READ ONLY PUBLISHED CARDS. The draft layer is §13, and
+// it moves while teachers work.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum ReportStatus {
+  DRAFT
+  ADMIN_REVIEWED
+  PUBLISHED
+  WITHDRAWN
+
+  @@map("report_status")
+}
+
+enum BatchStatus {
+  DRAFT
+  ADMIN_REVIEWED
+  PUBLISHED
+  /// Some cards in the class published, some held back — a real state, because
+  /// one disputed result should not keep a whole class waiting.
+  PARTIALLY_PUBLISHED
+
+  @@map("batch_status")
+}
+
+enum SignoffRole {
+  CLASS_TEACHER
+  HEAD_OF_DEPARTMENT
+  HEAD_OF_SCHOOL
+  DEAN
+  REGISTRAR
+
+  @@map("signoff_role")
+}
+
+enum PromotionDecision {
+  PROMOTED
+  REPEATED
+  ON_PROBATION
+  GRADUATED
+  NOT_APPLICABLE
+
+  @@map("promotion_decision")
+}
+
+/// Publishing happens per class, in bulk. One row is the unit an administrator
+/// actually works with: "JHS 2B, Term 1".
+model ReportCardBatch {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  academicPeriodId String @map("academic_period_id") @db.Uuid
+  classGroupId     String @map("class_group_id") @db.Uuid
+
+  status       BatchStatus @default(DRAFT)
+  studentCount Int         @default(0) @map("student_count")
+
+  reviewedById  String?   @map("reviewed_by") @db.Uuid
+  reviewedAt    DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  publishedById String?   @map("published_by") @db.Uuid
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(6)
+
+  period      AcademicPeriod @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  classGroup  ClassGroup     @relation(fields: [classGroupId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy  User?          @relation("BatchReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publishedBy User?          @relation("BatchPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  cards    ReportCard[]
+  signoffs ReportCardSignoff[]
+
+  @@unique([academicPeriodId, classGroupId])
+  @@index([status])
+  @@map("report_card_batches")
+}
+
+/// One per student per term or semester.
+///
+/// BOTH COLUMN SETS LIVE HERE, and CHECK constraints keep them apart: a JHS
+/// card carries a position and a conduct remark and NO GPA; a University card
+/// carries a GPA and a CGPA and no conduct. Forcing one shape on both was the
+/// alternative, and it would mean either printing "GPA: 0.00" on a JHS report
+/// or losing the CGPA a University student's standing depends on.
+model ReportCard {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studentId        String     @map("student_id") @db.Uuid
+  academicPeriodId String     @map("academic_period_id") @db.Uuid
+  levelId          String     @map("level_id") @db.Uuid
+  periodType       PeriodType @map("period_type")
+
+  /// Snapshot: the class the pupil was in when the report was built.
+  classGroupId String? @map("class_group_id") @db.Uuid
+  batchId      String? @map("batch_id") @db.Uuid
+
+  status  ReportStatus @default(DRAFT)
+  /// Increments on reissue, after an amendment. The superseded version is
+  /// archived rather than overwritten.
+  version Int          @default(1)
+
+  subjectsCount  Int      @default(0) @map("subjects_count") @db.SmallInt
+  totalScoreSum  Decimal? @map("total_score_sum") @db.Decimal(7, 2)
+  overallAverage Decimal? @map("overall_average") @db.Decimal(5, 2)
+
+  /// JHS/SHS. Position in the class, with ties shared.
+  overallPosition Int?    @map("overall_position")
+  positionTied    Boolean @default(false) @map("position_tied")
+  classSize       Int?    @map("class_size")
+
+  /// University. Null on a TERM card, by CHECK.
+  semesterCreditsAttempted Decimal? @map("semester_credits_attempted") @db.Decimal(5, 1)
+  semesterCreditsEarned    Decimal? @map("semester_credits_earned") @db.Decimal(5, 1)
+  semesterQualityPoints    Decimal? @map("semester_quality_points") @db.Decimal(7, 2)
+  semesterGpa              Decimal? @map("semester_gpa") @db.Decimal(4, 2)
+  cumulativeCredits        Decimal? @map("cumulative_credits") @db.Decimal(6, 1)
+  cumulativeQualityPoints  Decimal? @map("cumulative_quality_points") @db.Decimal(8, 2)
+  cgpa                     Decimal? @db.Decimal(4, 2)
+
+  attendanceSessionsRecorded Int?     @map("attendance_sessions_recorded")
+  attendanceSessionsPresent  Int?     @map("attendance_sessions_present")
+  attendanceRate             Decimal? @map("attendance_rate") @db.Decimal(5, 2)
+  daysSchoolOpen             Int?     @map("days_school_open") @db.SmallInt
+  daysPresent                Int?     @map("days_present") @db.SmallInt
+
+  /// JHS/SHS narrative fields. A University transcript has no equivalent.
+  conduct            String?
+  attitude           String?
+  interest           String?
+  classTeacherRemark String? @map("class_teacher_remark")
+  headRemark         String? @map("head_remark")
+
+  promotionDecision  PromotionDecision? @map("promotion_decision")
+  nextPeriodBeginsOn DateTime?          @map("next_period_begins_on") @db.Date
+
+  reviewedById    String?   @map("reviewed_by") @db.Uuid
+  reviewedAt      DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  publishedById   String?   @map("published_by") @db.Uuid
+  publishedAt     DateTime? @map("published_at") @db.Timestamptz(6)
+  withdrawnReason String?   @map("withdrawn_reason")
+
+  /// The generated PDF, once §22 storage exists. Nullable until then, and a
+  /// card is publishable without one — the data is the record, the PDF is a
+  /// rendering of it.
+  pdfSha256 Bytes? @map("pdf_sha256")
+
+  student     Student          @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Composite key, so the card cannot claim a period belonging to another
+  /// level, nor a period type its level does not have (§3.1).
+  period      AcademicPeriod   @relation(fields: [academicPeriodId, levelId, periodType], references: [id, levelId, periodType], onDelete: Restrict, onUpdate: Restrict)
+  classGroup  ClassGroup?      @relation(fields: [classGroupId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  batch       ReportCardBatch? @relation(fields: [batchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy  User?            @relation("CardReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publishedBy User?            @relation("CardPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  lines     ReportCardLine[]
+  signoffs  ReportCardSignoff[]
+  revisions ReportCardRevision[]
+
+  @@unique([studentId, academicPeriodId])
+  @@index([academicPeriodId, classGroupId, status])
+  /// The parent and student read path: only published cards, by student.
+  @@index([studentId, academicPeriodId, status])
+  @@map("report_cards")
+}
+
+/// THE FROZEN PER-SUBJECT SNAPSHOT — what the report said, for good.
+model ReportCardLine {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  reportCardId     String @map("report_card_id") @db.Uuid
+  courseResultId   String @map("course_result_id") @db.Uuid
+  courseOfferingId String @map("course_offering_id") @db.Uuid
+  courseId         String @map("course_id") @db.Uuid
+
+  /// Snapshots. The course may be renamed and the teacher may leave; this
+  /// report goes on saying who taught what it was called at the time.
+  courseCode  String  @map("course_code")
+  courseName  String  @map("course_name")
+  teacherName String? @map("teacher_name")
+
+  creditHours   Decimal? @map("credit_hours") @db.Decimal(3, 1)
+  totalScore    Decimal? @map("total_score") @db.Decimal(5, 2)
+  gradeLabel    String?  @map("grade_label")
+  gradePoint    Decimal? @map("grade_point") @db.Decimal(3, 2)
+  qualityPoints Decimal? @map("quality_points") @db.Decimal(6, 2)
+  isPass        Boolean? @map("is_pass")
+
+  position     Int?
+  positionTied Boolean @default(false) @map("position_tied")
+  classSize    Int     @map("class_size")
+
+  classAverage Decimal? @map("class_average") @db.Decimal(5, 2)
+  /// Suppressed in very small classes: in a class of three, the highest score
+  /// identifies a specific child to every other parent who reads it.
+  classHighest Decimal? @map("class_highest") @db.Decimal(5, 2)
+
+  subjectAttendanceRate Decimal? @map("subject_attendance_rate") @db.Decimal(5, 2)
+  teacherRemark         String?  @map("teacher_remark")
+  sortOrder             Int      @map("sort_order") @db.SmallInt
+
+  card     ReportCard     @relation(fields: [reportCardId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  result   CourseResult   @relation(fields: [courseResultId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  offering CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course   Course         @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  components ReportCardLineComponent[]
+
+  @@unique([reportCardId, courseOfferingId])
+  @@index([courseOfferingId])
+  @@index([courseId])
+  @@map("report_card_lines")
+}
+
+/// The "coursework vs exam" breakdown a parent actually looks at, frozen the
+/// same way. Without it the card says 70 and cannot say how.
+model ReportCardLineComponent {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+
+  reportCardLineId String @map("report_card_line_id") @db.Uuid
+
+  componentCode  String         @map("component_code")
+  componentName  String         @map("component_name")
+  componentGroup ComponentGroup @map("component_group")
+
+  weightPercent Decimal @map("weight_percent") @db.Decimal(5, 2)
+  maxRawScore   Decimal @map("max_raw_score") @db.Decimal(6, 2)
+
+  rawScore      Decimal?         @map("raw_score") @db.Decimal(6, 2)
+  specialCode   MarkSpecialCode? @map("special_code")
+  /// The contribution this component made to the total, already weighted.
+  weightedScore Decimal?         @map("weighted_score") @db.Decimal(5, 2)
+
+  line ReportCardLine @relation(fields: [reportCardLineId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([reportCardLineId, componentCode])
+  @@map("report_card_line_components")
+}
+
+/// Who signed, and as what. Append-only: a signature that can be withdrawn
+/// quietly is not a signature.
+model ReportCardSignoff {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  /// Exactly one of these is set, by CHECK: a signature is either on one card
+  /// or on a whole class, never ambiguously both.
+  reportCardBatchId String? @map("report_card_batch_id") @db.Uuid
+  reportCardId      String? @map("report_card_id") @db.Uuid
+
+  signerRole   SignoffRole @map("signer_role")
+  signerUserId String      @map("signer_user_id") @db.Uuid
+  remark       String?
+
+  batch  ReportCardBatch? @relation(fields: [reportCardBatchId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  card   ReportCard?      @relation(fields: [reportCardId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  signer User             @relation("SignoffSigner", fields: [signerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Raw SQL adds two PARTIAL unique indexes, one per target:
+  //   UNIQUE (report_card_batch_id, signer_role) WHERE batch IS NOT NULL
+  //   UNIQUE (report_card_id,       signer_role) WHERE card  IS NOT NULL
+  // One signature per role per thing signed. Partial deliberately: Prisma
+  // cannot represent a WHERE clause, so it leaves these alone instead of
+  // trying to drop them on the next migrate.
+  @@index([signerUserId])
+  @@map("report_card_signoffs")
+}
+
+/// The archive of superseded published versions.
+///
+/// The snapshot is JSONB and deliberately denormalised: it must survive the
+/// deletion of anything it refers to, because its whole purpose is to answer
+/// "what did the card say before it was amended?" years later.
+model ReportCardRevision {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reportCardId String @map("report_card_id") @db.Uuid
+  version      Int
+
+  snapshot Json @db.JsonB
+
+  originallyPublishedAt DateTime @map("originally_published_at") @db.Timestamptz(6)
+  supersededById        String   @map("superseded_by") @db.Uuid
+  reason                String
+
+  card         ReportCard @relation(fields: [reportCardId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supersededBy User       @relation("RevisionSupersededBy", fields: [supersededById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([reportCardId, version])
+  @@map("report_card_revisions")
 }
