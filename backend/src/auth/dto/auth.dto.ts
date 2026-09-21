@@ -100,11 +100,23 @@ export const loginMfaSchema = z
   .strict();
 export type LoginMfaInput = z.infer<typeof loginMfaSchema>;
 
-/** POST /auth/step-up — a fresh challenge for a sensitive action (§4.1.4). */
+/**
+ * POST /auth/step-up — a fresh challenge for a sensitive action (§4.1.4).
+ *
+ * PASSWORD ONLY, for now. The brief calls for a fresh 2FA challenge, and the
+ * schema carries mfa_factors ready for it, but no enrolment flow exists yet
+ * and the SMS provider is still undecided (D4). A TOTP branch here would be
+ * unreachable code guarding the most sensitive operations in the system —
+ * worse than an honest password re-confirmation, because it would look like
+ * two factors while being none.
+ *
+ * `method` is present so that adding TOTP later widens the union without
+ * changing the shape clients already send.
+ */
 export const stepUpSchema = z
   .object({
-    factorType: z.enum(['TOTP', 'SMS']),
-    code: z.string().trim().min(6).max(12),
+    method: z.literal('PASSWORD'),
+    password: z.string().min(1).max(200),
   })
   .strict();
 export type StepUpInput = z.infer<typeof stepUpSchema>;

@@ -12,6 +12,7 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ProblemException } from '../../common/problem';
+import { STEP_UP_WINDOW_MS } from '../step-up';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AccessScope } from '../access-scope';
 import type { AuthenticatedRequest } from '../auth-request';
@@ -30,7 +31,7 @@ import {
  * without re-challenging on each, short enough that an unattended desk is not an
  * open door. Moves to the `settings` table when §7 lands.
  */
-const STEP_UP_WINDOW_MS = 10 * 60 * 1000;
+
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {

@@ -48,7 +48,7 @@ export const TEST_PASSWORD = 'correct horse battery staple';
  */
 export async function createUserWithRole(
   app: INestApplication,
-  roleKey: 'ADMIN' | 'TEACHER' | 'STUDENT' | 'PARENT',
+  roleKey: 'SUPERADMIN' | 'ADMIN' | 'TEACHER' | 'STUDENT' | 'PARENT',
 ): Promise<{ userId: string; phone: string }> {
   const prisma = app.get(PrismaService);
   const phone = randomPhone();

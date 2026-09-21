@@ -23,7 +23,8 @@ import {
   type RegisterInput,
 } from './dto/auth.dto';
 import { PublicWithinApp } from './permissions.decorator';
-import { SessionService, type SessionContext } from './session.service';
+import { contextFrom } from './session-context';
+import { SessionService } from './session.service';
 
 /** Scoped to the refresh path so it is never sent with ordinary API calls. */
 const REFRESH_COOKIE = 'sms_refresh';
@@ -105,15 +106,6 @@ export class AuthController {
     await this.sessions.revokeAllByRefreshToken(presented, 'LOGOUT_ALL');
     clearRefreshCookie(response);
   }
-}
-
-function contextFrom(request: Request): SessionContext {
-  return {
-    // Trusted only as far as Express's configured proxy hops; never a raw
-    // X-Forwarded-For (schema §9).
-    ip: request.ip ?? '0.0.0.0',
-    userAgent: request.get('user-agent') ?? 'unknown',
-  };
 }
 
 function readRefreshCookie(request: Request): string {

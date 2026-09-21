@@ -17,9 +17,10 @@ import { Prisma } from '@prisma/client';
 import { HashingService } from '../common/crypto/hashing.service';
 import { ProblemException } from '../common/problem';
 import { PrismaService } from '../prisma/prisma.service';
-import type { LoginInput, RegisterInput, VerifyConfirmInput } from './dto/auth.dto';
+import type { LoginInput, RegisterInput, StepUpInput, VerifyConfirmInput } from './dto/auth.dto';
 import { SessionService, type IssuedSession, type SessionContext } from './session.service';
 import { maskPhone } from '../common/format/phone';
+import { STEP_UP_WINDOW_SECONDS } from './step-up';
 
 /** OTP lifetime. Short enough to limit a stolen code, long enough to read an SMS. */
 const OTP_TTL_MS = 10 * 60 * 1000;
@@ -314,6 +315,114 @@ export class AuthService {
       'BAD_CREDENTIALS',
       'That email, phone number or password is not correct.',
     );
+  }
+
+  /**
+   * A fresh challenge before a destructive or financial action (§4.1.4).
+   *
+   * Marks THE CURRENT SESSION as recently re-verified. It issues no tokens and
+   * extends nothing: the only thing it changes is `step_up_verified_at`, which
+   * the permissions guard reads and which expires on its own after ten
+   * minutes. A caller cannot hold the privilege open by using it.
+   *
+   * THIS IS A PASSWORD ORACLE IF IT IS NOT RATE LIMITED. An attacker with a
+   * stolen access token would otherwise be able to guess the password at HTTP
+   * speed against an endpoint that, unlike login, they already hold a session
+   * for. So a failure here counts toward exactly the same lockout as a failed
+   * sign-in, and is written to login_attempts with its own outcome so the
+   * pattern is visible to whoever reviews them.
+   */
+  async stepUp(
+    userId: string,
+    sessionId: string,
+    input: StepUpInput,
+    context: SessionContext,
+  ): Promise<{ verifiedAt: Date; expiresInSeconds: number }> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: {
+        id: true,
+        passwordHash: true,
+        status: true,
+        lockedUntil: true,
+        failedLoginCount: true,
+        mobileE164: true,
+        username: true,
+        email: true,
+      },
+    });
+
+    // The guard chain already proved this session belongs to a live user, so a
+    // miss here means something changed underneath the request.
+    if (!user || !user.passwordHash) {
+      throw ProblemException.permissionDenied('confirm your identity');
+    }
+
+    const identifierHash = this.hashing.hashIdentifier(
+      user.mobileE164 ?? user.username ?? user.email ?? user.id,
+    );
+
+    const record = (outcome: LoginOutcome): Promise<unknown> =>
+      this.prisma.loginAttempt.create({
+        data: {
+          identifierHash,
+          userId: user.id,
+          ip: context.ip,
+          userAgent: context.userAgent,
+          outcome,
+        },
+      });
+
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      await record('LOCKED');
+      throw new ProblemException(
+        'ACCOUNT_LOCKED',
+        'Too many failed attempts. Please wait a few minutes and try again.',
+      );
+    }
+
+    const valid = await this.hashing.verifyPassword(user.passwordHash, input.password);
+
+    if (!valid) {
+      await record('BAD_CREDENTIALS');
+      // The same lockout as a failed sign-in. Without it this endpoint is a
+      // faster way to guess a password than the login form is.
+      await this.applyFailedAttempt(user.id, user.failedLoginCount);
+      throw new ProblemException(
+        'BAD_CREDENTIALS',
+        'That password is not correct.',
+      );
+    }
+
+    if (user.status === 'SUSPENDED' || user.status === 'DEACTIVATED') {
+      await record('SUSPENDED');
+      throw new ProblemException(
+        'PERMISSION_DENIED',
+        'This account is not active. Please contact an administrator.',
+      );
+    }
+
+    const verifiedAt = new Date();
+
+    // THIS SESSION ONLY. Re-verifying in one browser must not silently raise
+    // the privilege of every other session the account has open, including one
+    // an attacker is holding.
+    const updated = await this.prisma.authSession.updateMany({
+      where: { id: sessionId, userId: user.id, revokedAt: null },
+      data: { stepUpVerifiedAt: verifiedAt },
+    });
+
+    if (updated.count === 0) {
+      throw ProblemException.permissionDenied('confirm your identity');
+    }
+
+    await record('SUCCESS');
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { failedLoginCount: 0 },
+    });
+
+    return { verifiedAt, expiresInSeconds: STEP_UP_WINDOW_SECONDS };
   }
 }
 

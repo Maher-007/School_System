@@ -113,3 +113,66 @@ export const attachSchemeSchema = z
   .strict();
 
 export type AttachSchemeInput = z.infer<typeof attachSchemeSchema>;
+
+/**
+ * A grading scale and its bands, created together.
+ *
+ * BANDS CARRY A LOWER BOUND ONLY, so gaps and overlaps in the middle are
+ * impossible by construction. The one hole that construction cannot close is
+ * at the bottom, and the database refuses to activate a scale without a band
+ * at 0 — stated here too so the message names the problem.
+ */
+export const createGradingScaleSchema = z
+  .object({
+    name: z.string().trim().min(2).max(160),
+    levelId: uuid.optional(),
+    scaleType: z.enum(['GRADE_BANDS', 'GRADE_POINTS']),
+    passMark: z.coerce.number().min(0).max(100),
+    scoreDecimals: z.coerce.number().int().min(0).max(2).optional(),
+    description: z.string().trim().max(500).optional(),
+    /**
+     * The scale this one replaces. Supplying it RETIRES the old scale and
+     * numbers this one as the next version — the only sanctioned way to change
+     * how scores become grades, because everything already graded keeps
+     * pointing at the scale it was graded on.
+     */
+    supersedesId: uuid.optional(),
+    bands: z
+      .array(
+        z
+          .object({
+            minScore: z.coerce.number().min(0).max(100),
+            gradeLabel: z.string().trim().min(1).max(10),
+            gradePoint: z.coerce.number().min(0).max(5).optional(),
+            interpretation: z.string().trim().max(80).optional(),
+            isPass: z.boolean(),
+          })
+          .strict(),
+      )
+      .min(2)
+      .max(20),
+  })
+  .strict()
+  .refine((v) => v.bands.some((b) => b.minScore === 0), {
+    message:
+      'One band must start at 0, otherwise a pupil scoring below the lowest band gets no grade at all.',
+    path: ['bands'],
+  })
+  .refine((v) => new Set(v.bands.map((b) => b.minScore)).size === v.bands.length, {
+    message: 'Two bands start at the same score.',
+    path: ['bands'],
+  })
+  .refine((v) => new Set(v.bands.map((b) => b.gradeLabel)).size === v.bands.length, {
+    message: 'Two bands share the same grade label.',
+    path: ['bands'],
+  })
+  .refine(
+    (v) => v.scaleType !== 'GRADE_POINTS' || v.bands.every((b) => b.gradePoint !== undefined),
+    {
+      message:
+        'Every band on a grade-point scale needs a grade point, or the GPA it produces will be silently low.',
+      path: ['bands'],
+    },
+  );
+
+export type CreateGradingScaleInput = z.infer<typeof createGradingScaleSchema>;

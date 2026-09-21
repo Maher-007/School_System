@@ -3,6 +3,7 @@ import { APP_GUARD, DiscoveryModule } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { HashingService } from '../common/crypto/hashing.service';
 import { AuthController } from './auth.controller';
+import { StepUpController } from './step-up.controller';
 import { AuthService } from './auth.service';
 import { ActiveRoleGuard } from './guards/active-role.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -34,7 +35,7 @@ import { TokenService } from './token.service';
     // an access-token secret can never accidentally sign a refresh token.
     JwtModule.register({}),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, StepUpController],
   providers: [
     HashingService,
     TokenService,

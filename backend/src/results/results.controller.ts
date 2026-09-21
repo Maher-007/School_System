@@ -26,10 +26,12 @@ import { ZodValidationPipe } from '../common/validation/zod-validation.pipe';
 import { AssessmentRepository } from './assessment.repository';
 import {
   attachSchemeSchema,
+  createGradingScaleSchema,
   createSchemeSchema,
   enterMarksSchema,
   submitResultsSchema,
   type AttachSchemeInput,
+  type CreateGradingScaleInput,
   type CreateSchemeInput,
   type EnterMarksInput,
   type SubmitResultsInput,
@@ -115,6 +117,33 @@ export class ResultsController {
     @Body(new ZodValidationPipe(attachSchemeSchema)) body: AttachSchemeInput,
   ): Promise<{ courseOfferingId: string; assessmentSchemeId: string; gradingScaleId: string }> {
     return this.assessment.attachToOffering(this.scopeOf(request), id, body);
+  }
+
+
+  // ── Grading scales ────────────────────────────────────────────────────────
+  //
+  // SUPERADMIN only, and behind a fresh step-up challenge. Changing how scores
+  // become grades is the most retroactive act available in this system: it
+  // restates every result the scale has ever graded. Holding the role is not
+  // enough — the caller proves within the last ten minutes that they are still
+  // the person who holds it.
+
+  @Get('grading-scales')
+  @RequirePermission('grading_scales.manage', 'ANY_IN_SCOPE')
+  async listGradingScales(
+    @Req() request: AuthenticatedRequest,
+  ): Promise<{ data: unknown[] }> {
+    return { data: await this.assessment.listGradingScales(this.scopeOf(request)) };
+  }
+
+  @Post('grading-scales')
+  @HttpCode(HttpStatus.CREATED)
+  @RequirePermission('grading_scales.manage', 'ANY_IN_SCOPE')
+  async createGradingScale(
+    @Req() request: AuthenticatedRequest,
+    @Body(new ZodValidationPipe(createGradingScaleSchema)) body: CreateGradingScaleInput,
+  ): Promise<unknown> {
+    return this.assessment.createGradingScale(this.scopeOf(request), body, request.auth.userId);
   }
 
   private scopeOf(request: AuthenticatedRequest): NonNullable<AuthenticatedRequest['scope']> {

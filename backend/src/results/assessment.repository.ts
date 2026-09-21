@@ -6,10 +6,12 @@
  * separation is the point: a teacher who could re-weight the scheme could
  * change a pupil's grade without touching a single mark.
  *
- * GRADING SCALES ARE NOT MANAGED HERE. `grading_scales.manage` requires a
- * fresh step-up challenge, and no step-up endpoint exists yet, so a route for
- * it would be unreachable by construction. The scales ship as seeded
- * configuration until that lands.
+ * GRADING SCALES ARE MANAGED HERE TOO, behind `grading_scales.manage`, which
+ * is SUPERADMIN-only and requires a fresh step-up challenge. Changing how
+ * scores become grades is the single most retroactive act in the system: it
+ * restates every result the scale has ever graded. Holding the role is not
+ * enough — the caller has to prove, in the last ten minutes, that they are
+ * still the person who holds it.
  */
 
 import { Injectable } from '@nestjs/common';
@@ -17,7 +19,11 @@ import { Prisma, type AssessmentScheme } from '@prisma/client';
 import type { AccessScope } from '../auth/access-scope';
 import { ProblemException } from '../common/problem';
 import { PrismaService } from '../prisma/prisma.service';
-import type { AttachSchemeInput, CreateSchemeInput } from './dto/results.dto';
+import type {
+  AttachSchemeInput,
+  CreateGradingScaleInput,
+  CreateSchemeInput,
+} from './dto/results.dto';
 
 @Injectable()
 export class AssessmentRepository {
@@ -176,5 +182,106 @@ export class AssessmentRepository {
       assessmentSchemeId: scheme.id,
       gradingScaleId: scale.id,
     };
+  }
+
+  async listGradingScales(_scope: AccessScope): Promise<unknown[]> {
+    return this.prisma.gradingScale.findMany({
+      orderBy: [{ levelId: 'asc' }, { name: 'asc' }],
+      include: { bands: { orderBy: { sortOrder: 'asc' } } },
+    });
+  }
+
+  /**
+   * Creates a grading scale and its bands, then activates it.
+   *
+   * DRAFT while the bands go in, ACTIVE afterwards. The completeness trigger
+   * checks the bands at the moment of activation, so creating it ACTIVE would
+   * ask the database to verify a scale that has none yet.
+   *
+   * There is no update method, and that is the design. A scale in use is
+   * immutable — editing "A1 starts at 80" to 75 would restate report cards
+   * already in parents' hands. Corrections create a NEW VERSION, and old
+   * results keep pointing at the old scale.
+   */
+  async createGradingScale(
+    _scope: AccessScope,
+    input: CreateGradingScaleInput,
+    createdById: string,
+  ): Promise<unknown> {
+    if (input.supersedesId) {
+      const previous = await this.prisma.gradingScale.findUnique({
+        where: { id: input.supersedesId },
+        select: { id: true, scaleType: true },
+      });
+      if (!previous) throw ProblemException.notFound('That grading scale');
+      if (previous.scaleType !== input.scaleType) {
+        throw new ProblemException(
+          'UNPROCESSABLE',
+          'A new version of a scale must be of the same type as the one it replaces.',
+        );
+      }
+    }
+
+    const sorted = [...input.bands].sort((a, b) => b.minScore - a.minScore);
+
+    try {
+      const scale = await this.prisma.gradingScale.create({
+        data: {
+          name: input.name,
+          levelId: input.levelId ?? null,
+          scaleType: input.scaleType,
+          passMark: input.passMark,
+          scoreDecimals: input.scoreDecimals ?? 0,
+          description: input.description ?? null,
+          supersedesId: input.supersedesId ?? null,
+          version: input.supersedesId ? await this.nextVersion(input.supersedesId) : 1,
+          createdById,
+          bands: {
+            // No scaleType: it is half of the composite foreign key, so the
+            // band inherits it from the scale and cannot contradict it.
+            create: sorted.map((band, index) => ({
+              minScore: band.minScore,
+              gradeLabel: band.gradeLabel,
+              gradePoint: band.gradePoint ?? null,
+              interpretation: band.interpretation ?? null,
+              isPass: band.isPass,
+              sortOrder: index,
+            })),
+          },
+        },
+        select: { id: true },
+      });
+
+      // Retire the scale this one replaces, so nothing new is graded on it
+      // while everything already graded keeps pointing at it.
+      if (input.supersedesId) {
+        await this.prisma.gradingScale.update({
+          where: { id: input.supersedesId },
+          data: { status: 'RETIRED' },
+        });
+      }
+
+      return this.prisma.gradingScale.update({
+        where: { id: scale.id },
+        data: { status: 'ACTIVE' },
+        include: { bands: { orderBy: { sortOrder: 'asc' } } },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ProblemException(
+          'STATE_INVALID',
+          'That scale already has a band with the same score or label.',
+        );
+      }
+      throw error;
+    }
+  }
+
+  private async nextVersion(supersedesId: string): Promise<number> {
+    const previous = await this.prisma.gradingScale.findUniqueOrThrow({
+      where: { id: supersedesId },
+      select: { version: true },
+    });
+    return previous.version + 1;
   }
 }
