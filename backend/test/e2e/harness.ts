@@ -14,6 +14,7 @@
 
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '@prisma/client';
 import cookieParser from 'cookie-parser';
 import { AppModule } from '../../src/app.module';
 import { ProblemExceptionFilter } from '../../src/common/filters/problem-exception.filter';
@@ -687,6 +688,17 @@ export async function cleanupMarking(
     ]);
   }
 
+  // Publishing a report card LOCKS the results behind it, by trigger. Unlock
+  // them first or the deletes below are refused.
+  await prisma.$transaction([
+    prisma.$executeRaw`ALTER TABLE course_results DISABLE TRIGGER course_results_locked_guard`,
+    prisma.$executeRaw`
+      UPDATE course_results SET status = 'IN_PROGRESS', locked_at = NULL,
+                                submitted_by = NULL, submitted_at = NULL
+       WHERE course_offering_id = ${fixture.offeringId}::uuid`,
+    prisma.$executeRaw`ALTER TABLE course_results ENABLE TRIGGER course_results_locked_guard`,
+  ]);
+
   await prisma.courseResult.deleteMany({ where: { courseOfferingId: fixture.offeringId } });
   await prisma.mark.deleteMany({ where: { courseOfferingId: fixture.offeringId } });
   await prisma.courseOffering.updateMany({
@@ -722,4 +734,335 @@ export async function cleanupMarking(
     where: { gradingScaleId: marking.gradingScaleId },
   });
   await prisma.gradingScale.deleteMany({ where: { id: marking.gradingScaleId } });
+}
+
+// ── Report card fixtures (§14) ───────────────────────────────────────────────
+
+/**
+ * A pupil who can actually log in.
+ *
+ * `createStudent` makes an INVITED user with no password, which is right for
+ * most fixtures but useless for testing the SELF read path. This registers a
+ * real STUDENT account first and hangs a student record off it.
+ */
+export async function createStudentWithLogin(
+  app: INestApplication,
+  levelId: string,
+  firstName: string,
+): Promise<{ studentId: string; userId: string; phone: string }> {
+  const prisma = app.get(PrismaService);
+  const account = await createUserWithRole(app, 'STUDENT');
+  const suffix = Math.floor(100_000 + Math.random() * 899_999).toString();
+
+  await prisma.user.update({
+    where: { id: account.userId },
+    data: { firstName, lastName: 'Pupil' },
+  });
+
+  const student = await prisma.student.create({
+    data: {
+      userId: account.userId,
+      admissionNumber: 'E2E-' + suffix,
+      currentLevelId: levelId,
+      admissionDate: new Date(),
+      status: 'ACTIVE',
+    },
+    select: { id: true },
+  });
+
+  return { studentId: student.id, userId: account.userId, phone: account.phone };
+}
+
+export interface ClassFixture {
+  classGroupId: string;
+  yearGroupId: string;
+  code: string;
+}
+
+/** A class group in the fixture's academic year, ready to hold pupils. */
+export async function createClassGroup(
+  app: INestApplication,
+  fixture: TeachingFixture,
+  tag: string,
+): Promise<ClassFixture> {
+  const prisma = app.get(PrismaService);
+  const suffix = Math.floor(100_000 + Math.random() * 899_999).toString();
+
+  const yearGroupId = await ensureYearGroup(
+    app,
+    fixture.levelId,
+    1,
+    `${tag}-YG`,
+    `${tag} Year One`,
+  );
+
+  const code = `${tag}-${suffix}`;
+  const classGroup = await prisma.classGroup.create({
+    data: {
+      academicYearId: fixture.academicYearId,
+      levelId: fixture.levelId,
+      yearGroupId,
+      code,
+      name: `${tag} Class`,
+    },
+    select: { id: true },
+  });
+
+  return { classGroupId: classGroup.id, yearGroupId, code };
+}
+
+/** Puts a pupil in a class for the year. */
+export async function addToClass(
+  app: INestApplication,
+  studentId: string,
+  fixture: TeachingFixture,
+  classFixture: ClassFixture,
+  createdById: string,
+): Promise<void> {
+  await app.get(PrismaService).classGroupEnrollment.create({
+    data: {
+      studentId,
+      classGroupId: classFixture.classGroupId,
+      academicYearId: fixture.academicYearId,
+      status: 'ACTIVE',
+      startDate: new Date(),
+      createdById,
+    },
+  });
+}
+
+/**
+ * Marks a pupil and submits the result, straight through the database.
+ *
+ * Deliberately not via the API: these tests are about what happens to results
+ * AFTER a teacher has finished with them, and standing up a teacher, an
+ * assignment and a login for each one would bury that.
+ */
+export async function submitResultFor(
+  app: INestApplication,
+  studentId: string,
+  fixture: TeachingFixture,
+  marking: MarkingFixture,
+  scores: { CA: number; EXAM: number },
+  submittedById: string,
+): Promise<void> {
+  const prisma = app.get(PrismaService);
+
+  const enrollment = await prisma.courseEnrollment.findFirstOrThrow({
+    where: { studentId, courseOfferingId: fixture.offeringId },
+    select: { id: true },
+  });
+
+  for (const [code, rawScore] of Object.entries(scores)) {
+    await prisma.mark.upsert({
+      where: {
+        courseEnrollmentId_assessmentComponentId: {
+          courseEnrollmentId: enrollment.id,
+          assessmentComponentId: marking.componentIdByCode[code] as string,
+        },
+      },
+      create: {
+        courseEnrollmentId: enrollment.id,
+        assessmentComponentId: marking.componentIdByCode[code] as string,
+        courseOfferingId: fixture.offeringId,
+        rawScore,
+        enteredById: submittedById,
+      },
+      update: { rawScore, updatedById: submittedById, version: { increment: 1 } },
+    });
+  }
+}
+
+/**
+ * Computes and submits every result in an offering.
+ *
+ * Mirrors what MarksRepository.submitResults does, without the HTTP layer:
+ * total, band, position, then SUBMITTED.
+ */
+export async function submitOffering(
+  app: INestApplication,
+  fixture: TeachingFixture,
+  marking: MarkingFixture,
+  submittedById: string,
+): Promise<void> {
+  const prisma = app.get(PrismaService);
+
+  const [components, bands, offering] = await Promise.all([
+    prisma.assessmentComponent.findMany({
+      where: { assessmentSchemeId: marking.assessmentSchemeId },
+      select: { id: true, code: true, weightPercent: true, maxRawScore: true, isRequired: true },
+    }),
+    prisma.gradingScaleBand.findMany({
+      where: { gradingScaleId: marking.gradingScaleId },
+      select: { id: true, minScore: true, gradeLabel: true, gradePoint: true, isPass: true },
+    }),
+    prisma.courseOffering.findUniqueOrThrow({
+      where: { id: fixture.offeringId },
+      select: { creditHours: true, academicPeriodId: true },
+    }),
+  ]);
+
+  const enrollments = await prisma.courseEnrollment.findMany({
+    where: { courseOfferingId: fixture.offeringId, status: { in: ['REGISTERED', 'COMPLETED'] } },
+    select: { id: true, studentId: true },
+  });
+
+  const marks = await prisma.mark.findMany({
+    where: { courseEnrollmentId: { in: enrollments.map((e) => e.id) } },
+    select: {
+      courseEnrollmentId: true,
+      assessmentComponentId: true,
+      rawScore: true,
+      specialCode: true,
+    },
+  });
+
+  const { assignPositions, bandFor, computeTotal } = await import('../../src/results/grading');
+
+  const totals = enrollments.map((enrollment) => {
+    const outcome = computeTotal(
+      components.map((c) => ({
+        id: c.id,
+        code: c.code,
+        weightPercent: c.weightPercent.toNumber(),
+        maxRawScore: c.maxRawScore.toNumber(),
+        isRequired: c.isRequired,
+      })),
+      marks
+        .filter((m) => m.courseEnrollmentId === enrollment.id)
+        .map((m) => ({
+          componentId: m.assessmentComponentId,
+          rawScore: m.rawScore === null ? null : m.rawScore.toNumber(),
+          specialCode: m.specialCode as never,
+        })),
+      0,
+    );
+    return {
+      enrollment,
+      courseEnrollmentId: enrollment.id,
+      total: outcome.kind === 'TOTAL' ? outcome.total : null,
+    };
+  });
+
+  const rankings = assignPositions(totals);
+  const submittedAt = new Date();
+
+  for (const row of totals) {
+    const band =
+      row.total === null
+        ? null
+        : bandFor(
+            bands.map((b) => ({
+              id: b.id,
+              minScore: b.minScore.toNumber(),
+              gradeLabel: b.gradeLabel,
+              gradePoint: b.gradePoint === null ? null : b.gradePoint.toNumber(),
+              isPass: b.isPass,
+            })),
+            row.total,
+          );
+
+    const ranking = rankings.get(row.courseEnrollmentId);
+    const gradePoint = band?.gradePoint ?? null;
+    const creditHours = offering.creditHours;
+
+    const values = {
+      totalScore: row.total,
+      gradingScaleId: marking.gradingScaleId,
+      gradingScaleBandId: band?.id ?? null,
+      gradeLabel: band?.gradeLabel ?? null,
+      gradePoint,
+      creditHours: gradePoint !== null ? creditHours : null,
+      qualityPoints:
+        gradePoint !== null && creditHours !== null
+          ? new Prisma.Decimal(gradePoint).mul(creditHours)
+          : null,
+      isPass: band?.isPass ?? null,
+      position: ranking?.position ?? null,
+      positionTied: ranking?.tied ?? false,
+      computedAt: submittedAt,
+      status: 'SUBMITTED' as const,
+      submittedById,
+      submittedAt,
+    };
+
+    await prisma.courseResult.upsert({
+      where: { courseEnrollmentId: row.courseEnrollmentId },
+      create: {
+        courseEnrollmentId: row.courseEnrollmentId,
+        courseOfferingId: fixture.offeringId,
+        academicPeriodId: offering.academicPeriodId,
+        studentId: row.enrollment.studentId,
+        ...values,
+      },
+      update: { ...values, version: { increment: 1 } },
+    });
+  }
+}
+
+/** Removes report cards and their batch, in FK order. */
+export async function cleanupReportCards(
+  app: INestApplication,
+  classFixture: ClassFixture,
+): Promise<void> {
+  const prisma = app.get(PrismaService);
+
+  const cards = await prisma.reportCard.findMany({
+    where: { classGroupId: classFixture.classGroupId },
+    select: { id: true },
+  });
+  const cardIds = cards.map((c) => c.id);
+
+  // Signoffs and revisions are append-only by trigger, so they are removed
+  // with the trigger disabled for these statements only. Teardown, never
+  // something the application does.
+  if (cardIds.length > 0) {
+    await prisma.$transaction([
+      prisma.$executeRaw`ALTER TABLE report_card_signoffs DISABLE TRIGGER report_card_signoffs_append_only`,
+      prisma.$executeRaw`ALTER TABLE report_card_revisions DISABLE TRIGGER report_card_revisions_append_only`,
+      prisma.$executeRaw`DELETE FROM report_card_revisions WHERE report_card_id = ANY(${cardIds}::uuid[])`,
+      prisma.$executeRaw`DELETE FROM report_card_signoffs WHERE report_card_id = ANY(${cardIds}::uuid[])`,
+      prisma.$executeRaw`ALTER TABLE report_card_signoffs ENABLE TRIGGER report_card_signoffs_append_only`,
+      prisma.$executeRaw`ALTER TABLE report_card_revisions ENABLE TRIGGER report_card_revisions_append_only`,
+    ]);
+  }
+
+  // Published cards are FROZEN BY TRIGGER, and the trigger refuses this
+  // teardown too — as it should; that is the rule working. Returning them to
+  // DRAFT therefore needs the trigger disabled for this statement only.
+  await prisma.$transaction([
+    prisma.$executeRaw`ALTER TABLE report_cards DISABLE TRIGGER report_cards_frozen_once_published`,
+    prisma.$executeRaw`
+      UPDATE report_cards SET status = 'DRAFT', published_at = NULL, published_by = NULL,
+                              reviewed_at = NULL, reviewed_by = NULL
+       WHERE class_group_id = ${classFixture.classGroupId}::uuid`,
+    prisma.$executeRaw`ALTER TABLE report_cards ENABLE TRIGGER report_cards_frozen_once_published`,
+  ]);
+
+  await prisma.reportCardLine.deleteMany({ where: { reportCardId: { in: cardIds } } });
+  await prisma.reportCard.deleteMany({ where: { id: { in: cardIds } } });
+
+  const batches = await prisma.reportCardBatch.findMany({
+    where: { classGroupId: classFixture.classGroupId },
+    select: { id: true },
+  });
+  if (batches.length > 0) {
+    await prisma.$transaction([
+      prisma.$executeRaw`ALTER TABLE report_card_signoffs DISABLE TRIGGER report_card_signoffs_append_only`,
+      prisma.$executeRaw`DELETE FROM report_card_signoffs WHERE report_card_batch_id = ANY(${batches.map((b) => b.id)}::uuid[])`,
+      prisma.$executeRaw`ALTER TABLE report_card_signoffs ENABLE TRIGGER report_card_signoffs_append_only`,
+    ]);
+  }
+  await prisma.reportCardBatch.deleteMany({ where: { classGroupId: classFixture.classGroupId } });
+}
+
+export async function cleanupClassFixture(
+  app: INestApplication,
+  classFixture: ClassFixture,
+): Promise<void> {
+  const prisma = app.get(PrismaService);
+  await prisma.classGroupEnrollment.deleteMany({
+    where: { classGroupId: classFixture.classGroupId },
+  });
+  await prisma.classGroup.deleteMany({ where: { id: classFixture.classGroupId } });
 }
