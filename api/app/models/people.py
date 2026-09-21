@@ -13,7 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
-from sqlalchemy import Boolean, DateTime, Enum as SAEnum, ForeignKey, Integer, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, func
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,7 +21,9 @@ from app.db import Base
 from app.models.enums import (
     BoardingStatus,
     EmploymentStatus,
+    GuardianLinkMethod,
     GuardianLinkStatus,
+    GuardianRelationship,
     StaffType,
     StudentStatus,
 )
@@ -113,8 +115,8 @@ class StudentGuardian(Base):
     student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.id"))
     guardian_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
 
-    relationship_type: Mapped[str] = mapped_column(
-        "relationship", SAEnum(name="guardian_relationship", create_type=False)
+    relationship_type: Mapped[GuardianRelationship] = mapped_column(
+        "relationship", pg_enum(GuardianRelationship, "guardian_relationship")
     )
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
     receives_academic_notifications: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -124,8 +126,8 @@ class StudentGuardian(Base):
     status: Mapped[GuardianLinkStatus] = mapped_column(
         pg_enum(GuardianLinkStatus, "guardian_link_status")
     )
-    linked_via: Mapped[str] = mapped_column(
-        SAEnum(name="guardian_link_method", create_type=False)
+    linked_via: Mapped[GuardianLinkMethod] = mapped_column(
+        pg_enum(GuardianLinkMethod, "guardian_link_method")
     )
 
     approved_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))

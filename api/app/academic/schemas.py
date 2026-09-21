@@ -1,0 +1,343 @@
+"""Request and response shapes for the academic surface.
+
+Pydantic does here what Zod did in the Node application: refuse a malformed
+request before it reaches a query, and say which field was wrong.
+
+``extra="forbid"`` throughout. A silently ignored field is how a caller comes
+to believe they set something they did not — and on these endpoints the thing
+they think they set is a pupil's level or a scheme's weighting.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+Strict = ConfigDict(extra="forbid")
+
+Uuid = uuid.UUID
+Code = Annotated[str, Field(min_length=2, max_length=20)]
+
+
+class CamelModel(BaseModel):
+    """Serialises camelCase on the way out, so clients see one convention.
+
+    The Node application returned camelCase and the clients were written
+    against it; changing the wire format mid-port would break them for no
+    benefit.
+    """
+
+    model_config = ConfigDict(populate_by_name=True, from_attributes=True)
+
+
+# ── Levels ──────────────────────────────────────────────────────────────────
+
+
+class CreateLevel(BaseModel):
+    model_config = Strict
+
+    code: Code
+    name: str = Field(min_length=2, max_length=120)
+    #: Required, and IMMUTABLE afterwards — see the note on the update shape.
+    period_type: Literal["TERM", "SEMESTER"] = Field(alias="periodType")
+    periods_per_year: int = Field(alias="periodsPerYear", ge=1, le=6)
+    sort_order: int | None = Field(default=None, alias="sortOrder", ge=0, le=100)
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    @field_validator("code")
+    @classmethod
+    def _upper(cls, value: str) -> str:
+        return value.strip().upper()
+
+    @model_validator(mode="after")
+    def _semester_count_is_plausible(self) -> "CreateLevel":
+        if self.period_type == "SEMESTER" and self.periods_per_year > 3:
+            raise ValueError("A semester level normally runs two or three semesters a year.")
+        return self
+
+
+class UpdateLevel(BaseModel):
+    """``periodType`` is ABSENT on purpose, not merely rejected.
+
+    Composite foreign keys carry it down to courses, offerings, sessions and
+    report cards, so switching a level from terms to semesters would orphan
+    everything beneath it. The right move is a new level.
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    sort_order: int | None = Field(default=None, alias="sortOrder", ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "UpdateLevel":
+        if self.name is None and self.sort_order is None:
+            raise ValueError("Nothing to change.")
+        return self
+
+
+class LevelOut(CamelModel):
+    id: Uuid
+    code: str
+    name: str
+    period_type: str = Field(serialization_alias="periodType")
+    periods_per_year: int = Field(serialization_alias="periodsPerYear")
+    sort_order: int = Field(serialization_alias="sortOrder")
+    is_active: bool = Field(serialization_alias="isActive")
+
+
+# ── Academic years and periods ──────────────────────────────────────────────
+
+
+class CreateAcademicYear(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    #: Ghanaian convention spans two calendar years. Enforced as a shape so the
+    #: list sorts predictably and nobody invents "2026-27".
+    name: str = Field(pattern=r"^\d{4}/\d{4}$")
+    start_date: dt.date = Field(alias="startDate")
+    end_date: dt.date = Field(alias="endDate")
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "CreateAcademicYear":
+        if self.end_date <= self.start_date:
+            raise ValueError("The year must end after it starts.")
+        return self
+
+
+class AcademicYearOut(CamelModel):
+    id: Uuid
+    name: str
+    start_date: dt.date = Field(serialization_alias="startDate")
+    end_date: dt.date = Field(serialization_alias="endDate")
+    status: str
+    is_current: bool = Field(serialization_alias="isCurrent")
+
+
+class CreateAcademicPeriod(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    academic_year_id: Uuid = Field(alias="academicYearId")
+    level_id: Uuid = Field(alias="levelId")
+    sequence: int = Field(ge=1, le=4)
+    name: str = Field(min_length=1, max_length=60)
+    start_date: dt.date = Field(alias="startDate")
+    end_date: dt.date = Field(alias="endDate")
+    #: SUMMER is refused for term-based levels, by CHECK constraint.
+    kind: Literal["REGULAR", "SUMMER"] = "REGULAR"
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "CreateAcademicPeriod":
+        if self.end_date <= self.start_date:
+            raise ValueError("The term must end after it starts.")
+        return self
+
+
+class AcademicPeriodOut(CamelModel):
+    id: Uuid
+    academic_year_id: Uuid = Field(serialization_alias="academicYearId")
+    level_id: Uuid = Field(serialization_alias="levelId")
+    period_type: str = Field(serialization_alias="periodType")
+    sequence: int
+    name: str
+    start_date: dt.date = Field(serialization_alias="startDate")
+    end_date: dt.date = Field(serialization_alias="endDate")
+    status: str
+
+
+# ── Courses ─────────────────────────────────────────────────────────────────
+
+
+class CreateCourse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    level_id: Uuid = Field(alias="levelId")
+    code: str = Field(min_length=2, max_length=20, pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+    name: str = Field(min_length=1, max_length=120)
+    short_name: str | None = Field(default=None, alias="shortName", max_length=20)
+    description: str | None = Field(default=None, max_length=1000)
+    is_core: bool = Field(default=False, alias="isCore")
+    #: Required for semester levels, forbidden for term levels — by CHECK.
+    credit_hours: float | None = Field(default=None, alias="creditHours", gt=0, le=99)
+    periods_per_week: int = Field(alias="periodsPerWeek", ge=1, le=40)
+    session_length: int = Field(default=1, alias="sessionLength", ge=1, le=4)
+
+    @field_validator("code")
+    @classmethod
+    def _upper(cls, value: str) -> str:
+        return value.strip().upper()
+
+
+class CourseOut(CamelModel):
+    id: Uuid
+    level_id: Uuid = Field(serialization_alias="levelId")
+    code: str
+    name: str
+    is_core: bool = Field(serialization_alias="isCore")
+    default_periods_per_week: int = Field(serialization_alias="periodsPerWeek")
+    is_active: bool = Field(serialization_alias="isActive")
+
+
+# ── Course offerings ────────────────────────────────────────────────────────
+
+
+class CreateOffering(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    academic_period_id: Uuid = Field(alias="academicPeriodId")
+    course_id: Uuid = Field(alias="courseId")
+    section_code: str | None = Field(default=None, alias="sectionCode", max_length=8)
+    display_name: str | None = Field(default=None, alias="displayName", max_length=120)
+    periods_per_week: int = Field(alias="periodsPerWeek", ge=1, le=40)
+    session_length: int | None = Field(default=None, alias="sessionLength", ge=1, le=4)
+    credit_hours: float | None = Field(default=None, alias="creditHours", ge=0.5, le=30)
+    max_enrollment: int | None = Field(default=None, alias="maxEnrollment", ge=1, le=1000)
+
+    @field_validator("section_code")
+    @classmethod
+    def _upper(cls, value: str | None) -> str | None:
+        return value.strip().upper() if value else value
+
+
+class OfferingOut(CamelModel):
+    id: Uuid
+    academic_period_id: Uuid = Field(serialization_alias="academicPeriodId")
+    level_id: Uuid = Field(serialization_alias="levelId")
+    period_type: str = Field(serialization_alias="periodType")
+    course_id: Uuid = Field(serialization_alias="courseId")
+    section_code: str = Field(serialization_alias="sectionCode")
+    periods_per_week: int = Field(serialization_alias="periodsPerWeek")
+    credit_hours: float | None = Field(default=None, serialization_alias="creditHours")
+    status: str
+
+
+# ── Teacher assignments ─────────────────────────────────────────────────────
+
+
+class AssignTeacher(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    teacher_user_id: Uuid = Field(alias="teacherUserId")
+    role: Literal["LEAD", "CO_TEACHER", "ASSISTANT"] = "LEAD"
+
+
+# ── Enrolments ──────────────────────────────────────────────────────────────
+
+
+class EnrolStudents(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    #: A whole class at once is the normal case, so this takes a list.
+    student_ids: list[Uuid] = Field(alias="studentIds", min_length=1, max_length=200)
+
+    @field_validator("student_ids")
+    @classmethod
+    def _no_duplicates(cls, value: list[Uuid]) -> list[Uuid]:
+        if len(set(value)) != len(value):
+            raise ValueError("The same pupil appears twice.")
+        return value
+
+
+class DropEnrollment(BaseModel):
+    model_config = Strict
+
+    #: Required. A dropped enrolment stops counting towards attendance,
+    #: results and positions, and "why" is the first thing asked afterwards.
+    reason: str = Field(min_length=3, max_length=300)
+
+
+class AddToClass(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    student_ids: list[Uuid] = Field(alias="studentIds", min_length=1, max_length=200)
+    start_date: dt.date | None = Field(default=None, alias="startDate")
+
+    @field_validator("student_ids")
+    @classmethod
+    def _no_duplicates(cls, value: list[Uuid]) -> list[Uuid]:
+        if len(set(value)) != len(value):
+            raise ValueError("The same pupil appears twice.")
+        return value
+
+
+# ── Students ────────────────────────────────────────────────────────────────
+
+StudentStatusLiteral = Literal[
+    "ACTIVE", "SUSPENDED", "DEFERRED", "WITHDRAWN", "TRANSFERRED_OUT", "GRADUATED"
+]
+
+
+class CreateStudent(BaseModel):
+    """Admitting a pupil creates their USER ACCOUNT too, in one transaction.
+
+    The account starts INVITED with no password: an admission is a record that
+    somebody joined the school, not a decision that they may sign in.
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    first_name: str = Field(alias="firstName", min_length=1, max_length=80)
+    last_name: str = Field(alias="lastName", min_length=1, max_length=80)
+    middle_name: str | None = Field(default=None, alias="middleName", max_length=80)
+    admission_number: str = Field(alias="admissionNumber", min_length=2, max_length=40)
+    current_level_id: Uuid = Field(alias="currentLevelId")
+    admission_date: dt.date = Field(alias="admissionDate")
+    date_of_birth: dt.date | None = Field(default=None, alias="dateOfBirth")
+    gender: Literal["MALE", "FEMALE", "OTHER", "UNDISCLOSED"] | None = None
+    boarding_status: Literal["DAY", "BOARDER"] | None = Field(
+        default=None, alias="boardingStatus"
+    )
+    home_address: str | None = Field(default=None, alias="homeAddress", max_length=300)
+    previous_school: str | None = Field(default=None, alias="previousSchool", max_length=160)
+
+    @field_validator("admission_number")
+    @classmethod
+    def _upper(cls, value: str) -> str:
+        return value.strip().upper()
+
+
+class UpdateStudent(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    current_level_id: Uuid | None = Field(default=None, alias="currentLevelId")
+    boarding_status: Literal["DAY", "BOARDER"] | None = Field(
+        default=None, alias="boardingStatus"
+    )
+    home_address: str | None = Field(default=None, alias="homeAddress", max_length=300)
+    previous_school: str | None = Field(default=None, alias="previousSchool", max_length=160)
+    status: StudentStatusLiteral | None = None
+    exit_date: dt.date | None = Field(default=None, alias="exitDate")
+
+    @model_validator(mode="after")
+    def _checks(self) -> "UpdateStudent":
+        if not any(
+            v is not None
+            for v in (
+                self.current_level_id,
+                self.boarding_status,
+                self.home_address,
+                self.previous_school,
+                self.status,
+                self.exit_date,
+            )
+        ):
+            raise ValueError("Nothing to change.")
+        # A pupil who has left has a date attached. Without it the record says
+        # they are gone but not when, which is what a transcript needs.
+        if self.status and self.status != "ACTIVE" and self.exit_date is None:
+            raise ValueError("Give the date the pupil left.")
+        return self
+
+
+class StudentOut(CamelModel):
+    id: Uuid
+    admission_number: str = Field(serialization_alias="admissionNumber")
+    first_name: str = Field(serialization_alias="firstName")
+    last_name: str = Field(serialization_alias="lastName")
+    status: str
+    current_level_id: Uuid = Field(serialization_alias="currentLevelId")
+    admission_date: dt.date = Field(serialization_alias="admissionDate")

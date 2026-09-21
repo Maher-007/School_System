@@ -1,0 +1,286 @@
+"""Academic and operational routes — 02-api-surface.md §7, §8.
+
+Each route names the permission and the access condition it was written for,
+exactly as the Nest decorators did. ``Depends(require_permission(...))`` is
+the FastAPI spelling of ``@RequirePermission(...)``, and it returns the
+``AccessScope`` the service layer requires — so a route that forgets to
+declare one cannot call the service at all.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Response, status
+
+from app.academic import schemas, service
+from app.auth.dependencies import IdentityDep, SessionDep, require_permission
+from app.auth.scope import AccessScope
+from app.models.enums import AccessCondition
+
+ANY = AccessCondition.ANY_IN_SCOPE
+
+router = APIRouter(tags=["academic"])
+
+ScopeOf = Annotated[AccessScope, Depends]
+
+
+# ── Levels ──────────────────────────────────────────────────────────────────
+
+
+@router.get("/levels")
+async def list_levels(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+) -> dict[str, list[schemas.LevelOut]]:
+    rows = await service.list_levels(session, scope)
+    return {"data": [schemas.LevelOut.model_validate(r) for r in rows]}
+
+
+@router.post("/levels", status_code=status.HTTP_201_CREATED)
+async def create_level(
+    body: schemas.CreateLevel,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.manage", ANY))],
+) -> schemas.LevelOut:
+    return schemas.LevelOut.model_validate(await service.create_level(session, scope, body))
+
+
+@router.patch("/levels/{level_id}")
+async def update_level(
+    level_id: uuid.UUID,
+    body: schemas.UpdateLevel,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.manage", ANY))],
+) -> schemas.LevelOut:
+    return schemas.LevelOut.model_validate(
+        await service.update_level(session, scope, level_id, body)
+    )
+
+
+# ── Academic years and terms ────────────────────────────────────────────────
+
+
+@router.get("/academic-years")
+async def list_years(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+) -> dict[str, list[schemas.AcademicYearOut]]:
+    rows = await service.list_years(session, scope)
+    return {"data": [schemas.AcademicYearOut.model_validate(r) for r in rows]}
+
+
+@router.post("/academic-years", status_code=status.HTTP_201_CREATED)
+async def create_year(
+    body: schemas.CreateAcademicYear,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_years.manage", ANY))],
+) -> schemas.AcademicYearOut:
+    return schemas.AcademicYearOut.model_validate(await service.create_year(session, scope, body))
+
+
+@router.get("/academic-periods")
+async def list_periods(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+    academic_year_id: Annotated[uuid.UUID | None, Query(alias="academicYearId")] = None,
+    level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
+) -> dict[str, list[schemas.AcademicPeriodOut]]:
+    rows = await service.list_periods(
+        session, scope, academic_year_id=academic_year_id, level_id=level_id
+    )
+    return {"data": [schemas.AcademicPeriodOut.model_validate(r) for r in rows]}
+
+
+@router.post("/academic-periods", status_code=status.HTTP_201_CREATED)
+async def create_period(
+    body: schemas.CreateAcademicPeriod,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_years.manage", ANY))],
+) -> schemas.AcademicPeriodOut:
+    return schemas.AcademicPeriodOut.model_validate(
+        await service.create_period(session, scope, body)
+    )
+
+
+# ── Courses ─────────────────────────────────────────────────────────────────
+
+
+@router.get("/courses")
+async def list_courses(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+    level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
+) -> dict[str, list[schemas.CourseOut]]:
+    rows = await service.list_courses(session, scope, level_id=level_id)
+    return {"data": [schemas.CourseOut.model_validate(r) for r in rows]}
+
+
+@router.post("/courses", status_code=status.HTTP_201_CREATED)
+async def create_course(
+    body: schemas.CreateCourse,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("courses.manage", ANY))],
+) -> schemas.CourseOut:
+    return schemas.CourseOut.model_validate(await service.create_course(session, scope, body))
+
+
+# ── Course offerings ────────────────────────────────────────────────────────
+
+
+@router.get("/course-offerings")
+async def list_offerings(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+    academic_period_id: Annotated[uuid.UUID | None, Query(alias="academicPeriodId")] = None,
+    course_id: Annotated[uuid.UUID | None, Query(alias="courseId")] = None,
+) -> dict[str, list[schemas.OfferingOut]]:
+    rows = await service.list_offerings(
+        session, scope, academic_period_id=academic_period_id, course_id=course_id
+    )
+    return {"data": [schemas.OfferingOut.model_validate(r) for r in rows]}
+
+
+@router.post("/course-offerings", status_code=status.HTTP_201_CREATED)
+async def create_offering(
+    body: schemas.CreateOffering,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("offerings.manage", ANY))],
+) -> schemas.OfferingOut:
+    return schemas.OfferingOut.model_validate(await service.create_offering(session, scope, body))
+
+
+# ── Teacher assignments ─────────────────────────────────────────────────────
+
+
+@router.post("/course-offerings/{offering_id}/teachers", status_code=status.HTTP_201_CREATED)
+async def assign_teacher(
+    offering_id: uuid.UUID,
+    body: schemas.AssignTeacher,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[
+        AccessScope, Depends(require_permission("teacher_assignments.manage", ANY))
+    ],
+) -> dict[str, str]:
+    assignment_id = await service.assign_teacher(
+        session, scope, offering_id, body, identity.user_id
+    )
+    return {"assignmentId": str(assignment_id)}
+
+
+@router.delete("/course-offerings/{offering_id}/teachers/{assignment_id}")
+async def unassign_teacher(
+    offering_id: uuid.UUID,
+    assignment_id: uuid.UUID,
+    session: SessionDep,
+    scope: Annotated[
+        AccessScope, Depends(require_permission("teacher_assignments.manage", ANY))
+    ],
+) -> dict[str, bool]:
+    await service.unassign_teacher(session, scope, offering_id, assignment_id)
+    return {"ended": True}
+
+
+# ── Course enrolments ───────────────────────────────────────────────────────
+
+
+@router.post("/course-offerings/{offering_id}/enrollments", status_code=status.HTTP_201_CREATED)
+async def enrol_students(
+    offering_id: uuid.UUID,
+    body: schemas.EnrolStudents,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("enrollments.manage", ANY))],
+) -> dict[str, int]:
+    return await service.enrol_students(session, scope, offering_id, body, identity.user_id)
+
+
+@router.delete("/course-offerings/{offering_id}/enrollments/{student_id}")
+async def drop_enrollment(
+    offering_id: uuid.UUID,
+    student_id: uuid.UUID,
+    body: schemas.DropEnrollment,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("enrollments.manage", ANY))],
+) -> dict[str, bool]:
+    await service.drop_enrollment(session, scope, offering_id, student_id, body)
+    return {"dropped": True}
+
+
+# ── Class membership ────────────────────────────────────────────────────────
+
+
+@router.get("/class-groups/{class_group_id}/enrollments")
+async def list_class_members(
+    class_group_id: uuid.UUID,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+) -> dict[str, list[dict[str, object]]]:
+    return {"data": await service.list_class_members(session, scope, class_group_id)}
+
+
+@router.post("/class-groups/{class_group_id}/enrollments", status_code=status.HTTP_201_CREATED)
+async def add_to_class(
+    class_group_id: uuid.UUID,
+    body: schemas.AddToClass,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("enrollments.manage", ANY))],
+) -> dict[str, int]:
+    return await service.add_to_class(session, scope, class_group_id, body, identity.user_id)
+
+
+# ── Students ────────────────────────────────────────────────────────────────
+
+
+@router.get("/students")
+async def list_students(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("students.read", ANY))],
+    level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
+    class_group_id: Annotated[uuid.UUID | None, Query(alias="classGroupId")] = None,
+    student_status: Annotated[str | None, Query(alias="status")] = None,
+    search: Annotated[str | None, Query(max_length=80)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> dict[str, list[dict[str, object]]]:
+    return {
+        "data": await service.list_students(
+            session,
+            scope,
+            level_id=level_id,
+            class_group_id=class_group_id,
+            status=student_status,
+            search=search,
+            limit=limit,
+        )
+    }
+
+
+@router.get("/students/{student_id}")
+async def get_student(
+    student_id: uuid.UUID,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("students.read", ANY))],
+) -> dict[str, object]:
+    return await service.get_student(session, scope, student_id)
+
+
+@router.post("/students", status_code=status.HTTP_201_CREATED)
+async def create_student(
+    body: schemas.CreateStudent,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("students.manage", ANY))],
+) -> dict[str, object]:
+    return await service.create_student(session, scope, body)
+
+
+@router.patch("/students/{student_id}")
+async def update_student(
+    student_id: uuid.UUID,
+    body: schemas.UpdateStudent,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("students.manage", ANY))],
+) -> dict[str, object]:
+    return await service.update_student(session, scope, student_id, body)

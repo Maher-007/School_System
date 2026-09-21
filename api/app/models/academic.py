@@ -41,8 +41,10 @@ from app.models.enums import (
     CourseEnrollmentStatus,
     OfferingStatus,
     OfferingTeacherRole,
+    PeriodKind,
     PeriodStatus,
     PeriodType,
+    RoomType,
 )
 
 
@@ -102,7 +104,7 @@ class AcademicPeriod(Base):
     academic_year_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("academic_years.id"))
     level_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("levels.id"))
     period_type: Mapped[PeriodType] = mapped_column(pg_enum(PeriodType, "period_type"))
-    kind: Mapped[str] = mapped_column(Text)
+    kind: Mapped[PeriodKind] = mapped_column(pg_enum(PeriodKind, "period_kind"))
 
     sequence: Mapped[int] = mapped_column(Integer)
     name: Mapped[str] = mapped_column(Text)
@@ -142,7 +144,7 @@ class Course(Base):
     default_credit_hours: Mapped[decimal.Decimal | None] = mapped_column(Numeric(3, 1))
     default_periods_per_week: Mapped[int] = mapped_column(Integer)
     default_session_length: Mapped[int] = mapped_column(Integer)
-    required_room_type: Mapped[str | None] = mapped_column(Text)
+    required_room_type: Mapped[RoomType | None] = mapped_column(pg_enum(RoomType, "room_type"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 

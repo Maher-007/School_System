@@ -126,6 +126,22 @@ class BoardingStatus(_Str):
     BOARDER = "BOARDER"
 
 
+class GuardianRelationship(_Str):
+    MOTHER = "MOTHER"
+    FATHER = "FATHER"
+    GUARDIAN = "GUARDIAN"
+    GRANDPARENT = "GRANDPARENT"
+    SIBLING = "SIBLING"
+    SPONSOR = "SPONSOR"
+    OTHER = "OTHER"
+
+
+class GuardianLinkMethod(_Str):
+    LINK_CODE = "LINK_CODE"
+    ADMIN_APPROVAL = "ADMIN_APPROVAL"
+    ADMIN_CREATED = "ADMIN_CREATED"
+
+
 class GuardianLinkStatus(_Str):
     PENDING = "PENDING"
     ACTIVE = "ACTIVE"
@@ -146,6 +162,25 @@ class PeriodType(_Str):
 
     TERM = "TERM"
     SEMESTER = "SEMESTER"
+
+
+class PeriodKind(_Str):
+    REGULAR = "REGULAR"
+    #: Refused for term-based levels, by CHECK constraint.
+    SUMMER = "SUMMER"
+
+
+class RoomType(_Str):
+    CLASSROOM = "CLASSROOM"
+    LECTURE_HALL = "LECTURE_HALL"
+    SCIENCE_LAB = "SCIENCE_LAB"
+    ICT_LAB = "ICT_LAB"
+    LIBRARY = "LIBRARY"
+    AUDITORIUM = "AUDITORIUM"
+    WORKSHOP = "WORKSHOP"
+    SPORTS_FACILITY = "SPORTS_FACILITY"
+    EXAM_HALL = "EXAM_HALL"
+    OTHER = "OTHER"
 
 
 class AcademicYearStatus(_Str):

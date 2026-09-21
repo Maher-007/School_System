@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.academic.router import router as academic_router
 from app.auth.router import router as auth_router
 from app.common.problem import FieldError, ProblemError
 from app.config import get_settings
@@ -163,3 +164,4 @@ async def readyz() -> JSONResponse:
 
 app.include_router(auth_router, prefix=API_PREFIX)
 app.include_router(me_router, prefix=API_PREFIX)
+app.include_router(academic_router, prefix=API_PREFIX)
