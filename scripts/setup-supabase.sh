@@ -52,15 +52,35 @@ HOST="$(printf '%s' "$SUPABASE_URL" | sed -E 's|.*@([^:/]+).*|\1|')"
 echo "Target: $HOST"
 echo
 
+# ── How we run psql ─────────────────────────────────────────────────────────
+#
+# psql is not always on PATH on Windows, but the local Postgres container has
+# it and can reach the internet. Preferring the local binary when present and
+# falling back to the container means this works either way, without asking
+# anyone to install the Postgres client tools.
+
+if command -v psql >/dev/null 2>&1; then
+  run_psql() { psql "$@"; }
+  echo "Using psql from PATH."
+elif docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^sms-postgres$'; then
+  run_psql() { docker exec -i sms-postgres psql "$@"; }
+  echo "psql is not on PATH; using the sms-postgres container instead."
+else
+  echo "Neither psql nor the sms-postgres container is available." >&2
+  echo "Start the container with: docker compose up -d" >&2
+  exit 1
+fi
+echo
+
 # ── 1. Reachable? ───────────────────────────────────────────────────────────
 
 echo "1. Checking the connection…"
-if ! psql "$SUPABASE_URL" -tAc 'SELECT version();' >/dev/null 2>&1; then
+if ! run_psql "$SUPABASE_URL" -tAc 'SELECT version();' >/dev/null 2>&1; then
   echo "   Could not connect." >&2
   echo "   Check the password, and that the project has finished provisioning." >&2
   exit 1
 fi
-psql "$SUPABASE_URL" -tAc "SELECT '   ' || split_part(version(), ' on ', 1);"
+run_psql "$SUPABASE_URL" -tAc "SELECT '   ' || split_part(version(), ' on ', 1);"
 echo
 
 # ── 2. Extensions ───────────────────────────────────────────────────────────
@@ -70,13 +90,13 @@ echo
 # missing one fails with this message rather than midway through a migration.
 
 echo "2. Installing extensions…"
-psql "$SUPABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
+run_psql "$SUPABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
 CREATE EXTENSION IF NOT EXISTS btree_gist;   -- exclusion constraints (§3.4)
 CREATE EXTENSION IF NOT EXISTS citext;       -- case-insensitive email/username
 CREATE EXTENSION IF NOT EXISTS pg_trgm;      -- fuzzy name search
 CREATE EXTENSION IF NOT EXISTS pgcrypto;     -- gen_random_uuid()
 SQL
-psql "$SUPABASE_URL" -tAc \
+run_psql "$SUPABASE_URL" -tAc \
   "SELECT '   ' || string_agg(extname, ', ' ORDER BY extname)
      FROM pg_extension
     WHERE extname IN ('btree_gist','citext','pg_trgm','pgcrypto');"
@@ -113,7 +133,7 @@ echo
 # because the dashboard connects as `postgres`, not as `anon`.
 
 echo "5. Closing the public REST API…"
-psql "$SUPABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
+run_psql "$SUPABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
 REVOKE ALL ON SCHEMA public FROM anon, authenticated;
 REVOKE ALL ON ALL TABLES    IN SCHEMA public FROM anon, authenticated;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
@@ -133,7 +153,7 @@ echo
 # invisible when it silently fails.
 
 echo "6. Verifying the lockdown…"
-LEAKS="$(psql "$SUPABASE_URL" -tAc "
+LEAKS="$(run_psql "$SUPABASE_URL" -tAc "
   SELECT count(*)
     FROM information_schema.role_table_grants
    WHERE table_schema = 'public'
@@ -141,7 +161,7 @@ LEAKS="$(psql "$SUPABASE_URL" -tAc "
 
 if [ "$LEAKS" != "0" ]; then
   echo "   STILL EXPOSED: $LEAKS grants remain to anon/authenticated." >&2
-  psql "$SUPABASE_URL" -c "
+  run_psql "$SUPABASE_URL" -c "
     SELECT grantee, table_name, privilege_type
       FROM information_schema.role_table_grants
      WHERE table_schema='public' AND grantee IN ('anon','authenticated')
@@ -150,10 +170,10 @@ if [ "$LEAKS" != "0" ]; then
 fi
 echo "   0 grants to anon/authenticated — the REST API is closed"
 
-TABLES="$(psql "$SUPABASE_URL" -tAc \
+TABLES="$(run_psql "$SUPABASE_URL" -tAc \
   "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations';")"
-PERMS="$(psql "$SUPABASE_URL" -tAc "SELECT count(*) FROM permissions;")"
-GRANTS="$(psql "$SUPABASE_URL" -tAc "SELECT count(*) FROM role_permissions;")"
+PERMS="$(run_psql "$SUPABASE_URL" -tAc "SELECT count(*) FROM permissions;")"
+GRANTS="$(run_psql "$SUPABASE_URL" -tAc "SELECT count(*) FROM role_permissions;")"
 echo "   $TABLES tables · $PERMS permissions · $GRANTS role grants"
 echo
 
