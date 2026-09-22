@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from typing import Annotated, Callable
 
 from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -74,15 +75,29 @@ class Identity:
         return self.role.base_role
 
 
-def _bearer_token(request: Request) -> str:
-    header = request.headers.get("authorization", "")
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not token:
+#: Declared so the scheme appears in the OpenAPI document.
+#:
+#: Reading the header by hand worked, but left ``securitySchemes`` empty —
+#: so /docs rendered every endpoint WITHOUT an Authorize button and there was
+#: nowhere to paste a token. The interactive docs are the main reason to
+#: prefer FastAPI here, and half of them were unusable.
+#:
+#: ``auto_error=False`` keeps our own problem+json response: FastAPI's default
+#: is a bare 403 that does not match the error envelope every other failure
+#: uses.
+bearer_scheme = HTTPBearer(auto_error=False, description="Paste the accessToken from /auth/login")
+
+
+def _token_from(credentials: HTTPAuthorizationCredentials | None) -> str:
+    if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
         raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.")
-    return token
+    return credentials.credentials
 
 
-async def current_identity(request: Request, session: SessionDep) -> Identity:
+async def current_identity(
+    session: SessionDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
+) -> Identity:
     """Verifies the token, then verifies it is still TRUE.
 
     A valid signature only proves the token was issued by us and has not
@@ -92,7 +107,7 @@ async def current_identity(request: Request, session: SessionDep) -> Identity:
     the token's claims. That is what makes revocation immediate instead of
     "immediate once the token expires".
     """
-    claims = read_access_token(_bearer_token(request))
+    claims = read_access_token(_token_from(credentials))
     now = dt.datetime.now(dt.UTC)
 
     auth_session = await session.scalar(
