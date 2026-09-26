@@ -23,34 +23,50 @@ loadEnv({ path: join(__dirname, '..', '.env') });
 export const TEST_DATABASE_NAME = 'sms_test';
 
 /** The development URL with the database name swapped. */
+/**
+ * The test database, from TEST_DATABASE_URL and NOTHING ELSE.
+ *
+ * This used to be derived from DATABASE_URL by swapping only the database
+ * name. That was safe while DATABASE_URL pointed at this machine, and became a
+ * loaded gun the day the apps moved to a hosted database: the test setup
+ * truncates every table, and it would have followed DATABASE_URL to Supabase
+ * with the guard approving, because the name was still sms_test.
+ *
+ * So it is pinned by value now, and there is no fallback. A missing variable
+ * fails loudly here rather than quietly deriving something plausible.
+ */
 export function testDatabaseUrl(): string {
-  const base = process.env.DATABASE_URL;
-
-  if (!base) {
+  const url = process.env.TEST_DATABASE_URL;
+  if (!url) {
     throw new Error(
-      'DATABASE_URL is not set. Copy .env.example to .env before running the tests.',
+      'TEST_DATABASE_URL is not set. It must point at the LOCAL sms_test database, ' +
+        'e.g. postgresql://sms:PASSWORD@localhost:5433/sms_test — it is deliberately ' +
+        'never derived from DATABASE_URL.',
     );
   }
-
-  const url = new URL(base);
-  url.pathname = `/${TEST_DATABASE_NAME}`;
-  return url.toString();
+  return url;
 }
 
-/**
- * Refuses to proceed unless the URL really points at the test database.
- *
- * This guards a TRUNCATE. Pointed at the development database it would be
- * unrecoverable, so the check is a hard failure rather than a warning, and it
- * lives next to the thing it protects.
- */
+/** Hosts the destructive test setup may touch. Anything else is refused. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+
 export function assertIsTestDatabase(url: string): void {
-  const name = new URL(url).pathname.replace(/^\//, '');
+  const parsed = new URL(url);
+  const name = parsed.pathname.replace(/^\//, '');
 
   if (name !== TEST_DATABASE_NAME) {
     throw new Error(
       `Refusing to run destructive test setup against database "${name}". ` +
         `Only "${TEST_DATABASE_NAME}" may be reset by the test suite.`,
+    );
+  }
+
+  // The name alone is not enough: a database called sms_test on a hosted
+  // server is still somebody's hosted server.
+  if (!LOCAL_HOSTS.has(parsed.hostname)) {
+    throw new Error(
+      `Refusing to run destructive test setup against host "${parsed.hostname}". ` +
+        'The test suite truncates every table and only ever runs against this machine.',
     );
   }
 }

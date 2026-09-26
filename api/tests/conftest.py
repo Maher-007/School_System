@@ -22,21 +22,56 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 TEST_DATABASE_NAME = "sms_test"
 
 
-def _test_database_url() -> str:
-    """The dev URL with the database name swapped, so one .env serves both."""
-    from app.config import get_settings
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
-    url = get_settings().async_database_url
-    base, _, _ = url.rpartition("/")
-    return f"{base}/{TEST_DATABASE_NAME}"
+
+def _test_database_url() -> str:
+    """The test database, from TEST_DATABASE_URL and NOTHING ELSE.
+
+    This used to swap the name on DATABASE_URL, keeping its host. Safe while
+    DATABASE_URL was this machine; a loaded gun once the apps moved to a hosted
+    database, because the suite truncates every table and would have followed
+    DATABASE_URL to Supabase with the name check approving.
+
+    Pinned by value, no fallback. A missing variable fails loudly here rather
+    than quietly deriving something plausible.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    from dotenv import dotenv_values
+
+    from app.config import REPO_ROOT
+
+    raw = os.environ.get("TEST_DATABASE_URL") or dotenv_values(REPO_ROOT / ".env").get(
+        "TEST_DATABASE_URL"
+    )
+    if not raw:
+        raise RuntimeError(
+            "TEST_DATABASE_URL is not set. It must point at the LOCAL sms_test database — "
+            "it is deliberately never derived from DATABASE_URL."
+        )
+
+    parts = urlsplit(raw)
+    scheme = "postgresql+asyncpg"
+    return urlunsplit(parts._replace(scheme=scheme, query=""))
 
 
 def assert_is_test_database(url: str) -> None:
-    name = url.rsplit("/", 1)[-1]
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    name = parts.path.lstrip("/")
     if name != TEST_DATABASE_NAME:
         raise RuntimeError(
             f'Refusing to run tests against database "{name}". '
             f'Tests only ever run against "{TEST_DATABASE_NAME}".'
+        )
+    # The name alone is not enough: a database called sms_test on a hosted
+    # server is still somebody's hosted server.
+    if parts.hostname not in LOCAL_HOSTS:
+        raise RuntimeError(
+            f'Refusing to run tests against host "{parts.hostname}". '
+            "The suite truncates tables and only ever runs against this machine."
         )
 
 

@@ -102,6 +102,22 @@ run_psql "$SUPABASE_URL" -tAc \
     WHERE extname IN ('btree_gist','citext','pg_trgm','pgcrypto');"
 echo
 
+# ── 2b. Close the door BEFORE building the house ────────────────────────────
+#
+# Supabase's default privileges grant every NEW table in `public` to `anon`
+# and `authenticated` automatically. Revoking those defaults first means the
+# tables the migrations are about to create are never exposed, not even for
+# the seconds between creation and the table-level revoke in step 5.
+
+echo "2b. Revoking default grants before any table exists…"
+run_psql "$SUPABASE_URL" -v ON_ERROR_STOP=1 -q <<'SQL'
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES    FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated;
+SQL
+echo "   new tables will not be granted to anon/authenticated"
+echo
+
 # ── 3. Migrations ───────────────────────────────────────────────────────────
 
 echo "3. Applying migrations…"

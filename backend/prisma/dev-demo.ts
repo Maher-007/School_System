@@ -20,10 +20,35 @@ import { PrismaClient } from '@prisma/client';
 const DEV_DATABASE_NAME = 'sms';
 const TAG = 'DEMO';
 
+/**
+ * The ONLY two databases these scripts may write known passwords into:
+ *
+ *   - the local Docker dev database, named `sms`
+ *   - the dev Supabase project, matched by its exact host from
+ *     SUPABASE_DATABASE_URL — not by "anything on supabase.com", which would
+ *     let it run against a production project that merely shares a provider
+ *
+ * Known passwords in a real database are a standing invitation. Widening this
+ * guard is a deliberate act, which is why it names hosts rather than patterns.
+ */
 function assertIsDevDatabase(url: string): void {
-  const name = new URL(url).pathname.replace(/^\//, '');
-  if (name !== DEV_DATABASE_NAME) {
-    throw new Error(`Refusing to write demo data into database "${name}".`);
+  const target = new URL(url);
+  const name = target.pathname.replace(/^\//, '');
+
+  const isLocalDev =
+    name === DEV_DATABASE_NAME &&
+    ['localhost', '127.0.0.1', '::1'].includes(target.hostname);
+
+  const devSupabase = process.env.SUPABASE_DATABASE_URL;
+  const isDevSupabase =
+    devSupabase !== undefined && new URL(devSupabase).hostname === target.hostname;
+
+  if (!isLocalDev && !isDevSupabase) {
+    throw new Error(
+      `Refusing to write dev data to ${target.hostname}/${name}. ` +
+        'These scripts only run against the local "sms" database or the dev ' +
+        'Supabase project named in SUPABASE_DATABASE_URL.',
+    );
   }
 }
 
