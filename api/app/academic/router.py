@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.academic import schemas, service
 from app.auth.dependencies import IdentityDep, SessionDep, require_permission
@@ -23,7 +23,6 @@ ANY = AccessCondition.ANY_IN_SCOPE
 
 router = APIRouter(tags=["academic"])
 
-ScopeOf = Annotated[AccessScope, Depends]
 
 
 # ── Levels ──────────────────────────────────────────────────────────────────

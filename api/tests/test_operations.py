@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.academic import CourseEnrollment, CourseOfferingTeacher
-from app.models.enums import CourseEnrollmentStatus, EmploymentStatus, StaffType
+from app.models.enums import EmploymentStatus, StaffType, UserStatus
 from app.models.people import StaffProfile, Student
 from tests.conftest import _factory
 
@@ -134,8 +134,11 @@ class TestBuildingATerm:
         # decision that somebody may log in.
         async with _factory() as s:
             student = await s.scalar(select(Student).where(Student.id == uuid.UUID(pupils[0])))
-            user = await s.get(type(student.user), student.user_id) if student else None
         assert student is not None
+        # This comment used to be the whole of the "proof" — the user was
+        # fetched and never examined. Now it is actually checked.
+        assert student.user.status == UserStatus.INVITED
+        assert student.user.password_hash is None
 
         # 7 ── Teacher. Must be staff first — a trigger insists, and so does
         #      the service, with a sentence.

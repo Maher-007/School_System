@@ -13,7 +13,6 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 
-import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import NullPool, delete, select, text

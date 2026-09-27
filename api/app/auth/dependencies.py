@@ -29,7 +29,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Annotated, Callable
 
-from fastapi import Depends, Request
+from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +39,7 @@ from app.auth.scope import AccessScope
 from app.auth.tokens import read_access_token
 from app.common.problem import ProblemError
 from app.db import get_session
-from app.models.enums import AccessCondition, BaseRole, ScopeType
+from app.models.enums import AccessCondition, BaseRole
 from app.models.identity import AuthSession, Permission, Role, RolePermission, User, UserRoleAssignment
 from app.models.people import StudentGuardian
 

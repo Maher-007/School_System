@@ -18,12 +18,10 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
     DateTime,
-    Enum as SAEnum,
     ForeignKey,
     Integer,
     LargeBinary,
@@ -45,10 +43,6 @@ from app.models.enums import (
     SessionRevokeReason,
     UserStatus,
 )
-
-if TYPE_CHECKING:  # pragma: no cover
-    pass
-
 
 class User(Base):
     __tablename__ = "users"

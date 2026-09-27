@@ -11,7 +11,6 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -295,11 +294,12 @@ class TestStepUp:
         first = await sign_in(phone)
         second = await sign_in(phone)
 
-        await client.post(
+        confirmed = await client.post(
             "/api/v1/auth/step-up",
             headers=first,
             json={"method": "PASSWORD", "password": TEST_PASSWORD},
         )
+        assert confirmed.status_code == 200, confirmed.text
 
         from app.auth.tokens import read_access_token
 
@@ -309,25 +309,17 @@ class TestStepUp:
         ).session_id
         assert first_session != second_session
 
-        from sqlalchemy import select as sa_select
-
-        from app.models.identity import AuthSession as S
-
-        # Only the session that confirmed carries the stamp.
-        async def stamp(session_id):
-            async with client._transport.app.state.__class__():  # type: ignore[attr-defined]
-                pass
-
-        # Read them directly rather than through the app, which has no
-        # endpoint that exposes another session's step-up state.
+        # Only the session that confirmed carries the stamp. Read directly
+        # rather than through the app, which has no endpoint that exposes
+        # another session's step-up state.
         from tests.conftest import _factory
 
         async with _factory() as s:
             first_stamp = await s.scalar(
-                sa_select(S.step_up_verified_at).where(S.id == first_session)
+                select(AuthSession.step_up_verified_at).where(AuthSession.id == first_session)
             )
             second_stamp = await s.scalar(
-                sa_select(S.step_up_verified_at).where(S.id == second_session)
+                select(AuthSession.step_up_verified_at).where(AuthSession.id == second_session)
             )
 
         assert first_stamp is not None

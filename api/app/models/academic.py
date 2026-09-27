@@ -28,7 +28,6 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Text,
-    func,
 )
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
