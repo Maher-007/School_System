@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from typing import Annotated, Literal
+from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -333,11 +333,95 @@ class UpdateStudent(BaseModel):
         return self
 
 
+# ── Responses built from service dicts ──────────────────────────────────────
+#
+# The services below return camelCase dicts rather than ORM rows, so these
+# models use ``alias=`` (read AND written as camelCase) where the row-backed
+# models above use ``serialization_alias=``. Either way the client sees the
+# same names; the point of declaring them is that the OpenAPI document then
+# says what each endpoint returns, and a generated client gets real types
+# instead of ``any``.
+
+T = TypeVar("T")
+
+
+class DataList(BaseModel, Generic[T]):
+    """Every list endpoint answers ``{"data": [...]}``."""
+
+    data: list[T]
+
+
 class StudentOut(CamelModel):
+    """A row in the pupils list."""
+
     id: Uuid
-    admission_number: str = Field(serialization_alias="admissionNumber")
-    first_name: str = Field(serialization_alias="firstName")
-    last_name: str = Field(serialization_alias="lastName")
+    admission_number: str = Field(alias="admissionNumber")
+    first_name: str = Field(alias="firstName")
+    last_name: str = Field(alias="lastName")
     status: str
-    current_level_id: Uuid = Field(serialization_alias="currentLevelId")
-    admission_date: dt.date = Field(serialization_alias="admissionDate")
+    current_level_id: Uuid = Field(alias="currentLevelId")
+    admission_date: dt.date = Field(alias="admissionDate")
+
+
+class StudentDetailOut(CamelModel):
+    """One pupil. Welfare notes are not here: they need students.welfare.read."""
+
+    id: Uuid
+    admission_number: str = Field(alias="admissionNumber")
+    first_name: str = Field(alias="firstName")
+    middle_name: str | None = Field(alias="middleName")
+    last_name: str = Field(alias="lastName")
+    date_of_birth: dt.date | None = Field(alias="dateOfBirth")
+    gender: str | None
+    status: str
+    boarding_status: str = Field(alias="boardingStatus")
+    current_level_id: Uuid = Field(alias="currentLevelId")
+    admission_date: dt.date = Field(alias="admissionDate")
+    exit_date: dt.date | None = Field(alias="exitDate")
+    home_address: str | None = Field(alias="homeAddress")
+    previous_school: str | None = Field(alias="previousSchool")
+
+
+class StudentCreatedOut(CamelModel):
+    id: Uuid
+    admission_number: str = Field(alias="admissionNumber")
+    status: str
+    first_name: str = Field(alias="firstName")
+    last_name: str = Field(alias="lastName")
+
+
+class StudentUpdatedOut(CamelModel):
+    id: Uuid
+    admission_number: str = Field(alias="admissionNumber")
+    status: str
+    exit_date: dt.date | None = Field(alias="exitDate")
+
+
+class ClassMemberOut(CamelModel):
+    student_id: Uuid = Field(alias="studentId")
+    admission_number: str = Field(alias="admissionNumber")
+    first_name: str = Field(alias="firstName")
+    last_name: str = Field(alias="lastName")
+    start_date: dt.date = Field(alias="startDate")
+
+
+class TeacherAssignedOut(CamelModel):
+    assignment_id: Uuid = Field(alias="assignmentId")
+
+
+class TeacherUnassignedOut(BaseModel):
+    ended: bool
+
+
+class EnrolResultOut(CamelModel):
+    enrolled: int
+    already_enrolled: int = Field(alias="alreadyEnrolled")
+
+
+class EnrollmentDroppedOut(BaseModel):
+    dropped: bool
+
+
+class ClassAddResultOut(BaseModel):
+    added: int
+    transferred: int

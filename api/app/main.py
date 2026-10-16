@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.academic.router import router as academic_router
 from app.auth.router import router as auth_router
@@ -60,6 +61,57 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
+def _problem_response(
+    request: Request, problem: ProblemError, *, status: int | None = None
+) -> JSONResponse:
+    """Every error leaves through here, so every error has the same shape.
+
+    ``requestId`` is in the body as well as the header, matching the Node
+    application, so a screen can show "reference: ..." without reading headers.
+    """
+    content = problem.to_dict(instance=request.url.path)
+    if status is not None:
+        content["status"] = status
+    rid = getattr(request.state, "request_id", None)
+    if rid:
+        content["requestId"] = rid
+    return JSONResponse(
+        status_code=status or problem.status, content=content, media_type=PROBLEM_MEDIA_TYPE
+    )
+
+
+@app.middleware("http")
+async def request_context(request: Request, call_next):  # type: ignore[no-untyped-def]
+    """One id per request, echoed back and attached to any error.
+
+    A support report ("it failed at 10:42") can then be traced to the exact
+    request rather than to a minute's worth of them.
+
+    Unhandled exceptions are caught HERE rather than by an
+    ``exception_handler(Exception)``. Starlette runs that handler in its
+    outermost layer, outside CORS, so a 500 went out with no
+    Access-Control-Allow-Origin and a browser reported it as a CORS failure
+    instead of an error. Caught inside the CORS layer, it gets the headers.
+    """
+    incoming = request.headers.get("x-request-id")
+    rid = incoming if incoming else str(uuid.uuid4())
+    request.state.request_id = rid
+    try:
+        response = await call_next(request)
+    except Exception:  # noqa: BLE001 - logged in full, answered in general
+        # The stack trace goes to the log with the request id; the caller gets
+        # a sentence and that id, so the two can be joined up without the
+        # response carrying a file path or a SQL fragment.
+        logger.exception("Unhandled error on %s [request_id=%s]", request.url.path, rid)
+        response = _problem_response(
+            request, ProblemError("INTERNAL_ERROR", "Something went wrong. Please try again.")
+        )
+    response.headers["x-request-id"] = rid
+    return response
+
+
+# Added AFTER request_context, so it wraps it: Starlette runs the last-added
+# middleware first. Every response, errors included, passes back through it.
 _settings = get_settings()
 app.add_middleware(
     CORSMiddleware,
@@ -67,31 +119,35 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Without this, browser code cannot read the header at all.
+    expose_headers=["x-request-id"],
 )
-
-
-@app.middleware("http")
-async def request_id(request: Request, call_next):  # type: ignore[no-untyped-def]
-    """One id per request, echoed back and attached to any error.
-
-    A support report ("it failed at 10:42") can then be traced to the exact
-    request rather than to a minute's worth of them.
-    """
-    incoming = request.headers.get("x-request-id")
-    rid = incoming if incoming else str(uuid.uuid4())
-    request.state.request_id = rid
-    response = await call_next(request)
-    response.headers["x-request-id"] = rid
-    return response
 
 
 @app.exception_handler(ProblemError)
 async def problem_handler(request: Request, exc: ProblemError) -> JSONResponse:
-    return JSONResponse(
-        status_code=exc.status,
-        content=exc.to_dict(instance=request.url.path),
-        media_type=PROBLEM_MEDIA_TYPE,
-    )
+    return _problem_response(request, exc)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    """The router's own 404 and 405, in the same envelope as everything else.
+
+    Left alone they answer ``{"detail": "Not Found"}`` as application/json,
+    a second error shape a client would have to handle.
+    """
+    if exc.status_code == 404:
+        problem = ProblemError("NOT_FOUND", "There is nothing at this address.")
+    elif exc.status_code == 405:
+        problem = ProblemError("UNPROCESSABLE", "That method is not allowed at this address.")
+    elif exc.status_code >= 500:
+        problem = ProblemError("INTERNAL_ERROR", "Something went wrong. Please try again.")
+    else:
+        problem = ProblemError("UNPROCESSABLE", "That request could not be processed.")
+    response = _problem_response(request, problem, status=exc.status_code)
+    if exc.headers:
+        response.headers.update(exc.headers)
+    return response
 
 
 @app.exception_handler(RequestValidationError)
@@ -108,30 +164,7 @@ async def validation_handler(request: Request, exc: RequestValidationError) -> J
         )
         for err in exc.errors()
     ]
-    problem = ProblemError.validation(errors)
-    return JSONResponse(
-        status_code=problem.status,
-        content=problem.to_dict(instance=request.url.path),
-        media_type=PROBLEM_MEDIA_TYPE,
-    )
-
-
-@app.exception_handler(Exception)
-async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
-    """Nothing internal reaches the client.
-
-    The stack trace goes to the log with the request id; the caller gets a
-    sentence and that id, so the two can be joined up without the response
-    carrying a file path or a SQL fragment.
-    """
-    rid = getattr(request.state, "request_id", "unknown")
-    logger.exception("Unhandled error on %s [request_id=%s]", request.url.path, rid)
-    problem = ProblemError("INTERNAL_ERROR", "Something went wrong. Please try again.")
-    return JSONResponse(
-        status_code=problem.status,
-        content=problem.to_dict(instance=request.url.path),
-        media_type=PROBLEM_MEDIA_TYPE,
-    )
+    return _problem_response(request, ProblemError.validation(errors))
 
 
 # ── Health ──────────────────────────────────────────────────────────────────

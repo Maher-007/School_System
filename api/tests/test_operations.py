@@ -14,9 +14,14 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
-from app.models.academic import CourseEnrollment, CourseOfferingTeacher
+from app.models.academic import (
+    ClassGroup,
+    ClassGroupEnrollment,
+    CourseEnrollment,
+    CourseOfferingTeacher,
+)
 from app.models.enums import EmploymentStatus, StaffType, UserStatus
 from app.models.people import StaffProfile, Student
 from tests.conftest import _factory
@@ -186,6 +191,80 @@ class TestBuildingATerm:
         assert listed.status_code == 200
         assert len(listed.json()["data"]) == 1
 
+        # 10 ── The pupils, as a list and one at a time. Each response passes
+        #       through the model its route declares, so a model that
+        #       disagreed with what the service returns would fail here, not
+        #       in the browser.
+        roster = await client.get(f"{API}/students?levelId={level_id}", headers=headers)
+        assert roster.status_code == 200, roster.text
+        assert sorted(p["id"] for p in roster.json()["data"]) == sorted(pupils)
+        assert {p["admissionDate"] for p in roster.json()["data"]} == {f"{year_start}-09-01"}
+
+        ama = await client.get(f"{API}/students/{pupils[0]}", headers=headers)
+        assert ama.status_code == 200, ama.text
+        assert ama.json()["firstName"] == "Ama"
+        assert ama.json()["boardingStatus"] == "DAY"
+        assert ama.json()["exitDate"] is None
+
+        boarding = await client.patch(
+            f"{API}/students/{pupils[0]}", headers=headers, json={"boardingStatus": "BOARDER"}
+        )
+        assert boarding.status_code == 200, boarding.text
+        assert boarding.json()["id"] == pupils[0]
+        assert boarding.json()["status"] == "ACTIVE"
+
+        # 11 ── A class for them. There is no endpoint for creating classes
+        #       yet, so the year group and class are made directly.
+        async with _factory() as s:
+            year_group_id = await s.scalar(
+                text(
+                    "INSERT INTO year_groups (updated_at, level_id, ordinal, code, name) "
+                    "VALUES (now(), :level, 1, :code, 'Year 1') RETURNING id"
+                ),
+                {"level": level_id, "code": f"PY-Y1-{tag}"},
+            )
+            class_group = ClassGroup(
+                academic_year_id=uuid.UUID(year_id),
+                level_id=uuid.UUID(level_id),
+                year_group_id=year_group_id,
+                code=f"PY-1A-{tag}",
+                name="Year 1A",
+            )
+            s.add(class_group)
+            await s.commit()
+            class_id = str(class_group.id)
+
+        joined = await client.post(
+            f"{API}/class-groups/{class_id}/enrollments",
+            headers=headers,
+            json={"studentIds": pupils, "startDate": f"{year_start}-09-01"},
+        )
+        assert joined.status_code == 201, joined.text
+        assert joined.json() == {"added": 2, "transferred": 0}
+
+        members = await client.get(f"{API}/class-groups/{class_id}/enrollments", headers=headers)
+        assert members.status_code == 200, members.text
+        assert [m["firstName"] for m in members.json()["data"]] == ["Ama", "Kofi"]
+        assert members.json()["data"][0]["startDate"] == f"{year_start}-09-01"
+
+        # 12 ── Kofi leaves the subject, and the teacher stands down. Both are
+        #       ended, not deleted, and both say so.
+        dropped = await client.request(
+            "DELETE",
+            f"{API}/course-offerings/{offering_id}/enrollments/{pupils[1]}",
+            headers=headers,
+            json={"reason": "Changed to another subject"},
+        )
+        assert dropped.status_code == 200, dropped.text
+        assert dropped.json() == {"dropped": True}
+
+        stood_down = await client.delete(
+            f"{API}/course-offerings/{offering_id}/teachers/{assigned.json()['assignmentId']}",
+            headers=headers,
+        )
+        assert stood_down.status_code == 200, stood_down.text
+        assert stood_down.json() == {"ended": True}
+
         async with _factory() as s:
             await _cleanup(s, offering_id, course_id, period_id, year_id, level_id, pupils, teacher.id)
 
@@ -212,6 +291,15 @@ async def _cleanup(session, offering_id, course_id, period_id, year_id, level_id
         )
     )
     await session.execute(delete(CourseOffering).where(CourseOffering.id == uuid.UUID(offering_id)))
+    await session.execute(
+        delete(ClassGroupEnrollment).where(
+            ClassGroupEnrollment.student_id.in_([uuid.UUID(p) for p in pupils])
+        )
+    )
+    await session.execute(delete(ClassGroup).where(ClassGroup.level_id == uuid.UUID(level_id)))
+    await session.execute(
+        text("DELETE FROM year_groups WHERE level_id = :level"), {"level": level_id}
+    )
     await session.execute(delete(Course).where(Course.id == uuid.UUID(course_id)))
     await session.execute(delete(AcademicPeriod).where(AcademicPeriod.id == uuid.UUID(period_id)))
     await session.execute(delete(AcademicYear).where(AcademicYear.id == uuid.UUID(year_id)))

@@ -48,8 +48,26 @@ class TokenResponse(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class LogoutAllResponse(BaseModel):
+    sessions_ended: int = Field(alias="sessionsEnded")
+
+    model_config = {"populate_by_name": True}
+
+
 def _set_refresh_cookie(response: Response, value: str) -> None:
     response.set_cookie(tokens.REFRESH_COOKIE, value, **tokens.refresh_cookie_settings())  # type: ignore[arg-type]
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    """Cleared with the attributes it was set with, not the framework defaults."""
+    settings = tokens.refresh_cookie_settings()
+    response.delete_cookie(
+        tokens.REFRESH_COOKIE,
+        path=settings["path"],  # type: ignore[arg-type]
+        secure=settings["secure"],  # type: ignore[arg-type]
+        httponly=settings["httponly"],  # type: ignore[arg-type]
+        samesite=settings["samesite"],  # type: ignore[arg-type]
+    )
 
 
 @router.post("/login", status_code=status.HTTP_200_OK)
@@ -91,15 +109,18 @@ async def refresh(
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
-    response: Response,
     session: SessionDep,
     identity: IdentityDep,
 ) -> Response:
     await service.revoke_session(
         session, session_id=identity.session_id, reason=SessionRevokeReason.LOGOUT
     )
-    response.delete_cookie(tokens.REFRESH_COOKIE, path="/api/v1/auth")
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    # The cookie is cleared on the response actually returned. Clearing it on
+    # an injected ``Response`` and then returning a new one, as this used to,
+    # drops the header: the session ended but the browser kept the cookie.
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_refresh_cookie(response)
+    return response
 
 
 @router.post("/logout-all", status_code=status.HTTP_200_OK)
@@ -107,7 +128,7 @@ async def logout_all(
     response: Response,
     session: SessionDep,
     identity: IdentityDep,
-) -> dict[str, int]:
+) -> LogoutAllResponse:
     """Signs out everywhere, including sessions this device never saw.
 
     Bumps ``token_version`` as well as revoking the sessions, so outstanding
@@ -116,7 +137,7 @@ async def logout_all(
     count = await service.revoke_all_for_user(
         session, user_id=identity.user_id, reason=SessionRevokeReason.LOGOUT_ALL
     )
-    response.delete_cookie(tokens.REFRESH_COOKIE, path="/api/v1/auth")
+    _clear_refresh_cookie(response)
     return {"sessionsEnded": count}
 
 

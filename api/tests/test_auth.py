@@ -20,6 +20,15 @@ from tests.conftest import TEST_PASSWORD
 pytestmark = pytest.mark.asyncio
 
 
+def assert_clears_refresh_cookie(response) -> None:
+    set_cookie = response.headers.get("set-cookie", "").lower()
+    assert set_cookie.startswith("sms_refresh="), "no Set-Cookie clearing the refresh cookie"
+    assert "max-age=0" in set_cookie
+    assert "path=/api/v1/auth" in set_cookie
+    assert "samesite=strict" in set_cookie
+    assert "httponly" in set_cookie
+
+
 class TestSignIn:
     async def test_signs_in_with_the_right_password(self, client, make_user, db):
         _, phone = await make_user("ADMIN")
@@ -36,6 +45,12 @@ class TestSignIn:
         # script on the page cannot read it.
         assert "refreshToken" not in body
         assert "sms_refresh" in response.cookies
+
+        # Each attribute is the property, not just the cookie's presence.
+        set_cookie = response.headers["set-cookie"].lower()
+        assert "httponly" in set_cookie
+        assert "samesite=strict" in set_cookie
+        assert "path=/api/v1/auth" in set_cookie
 
     async def test_refuses_the_wrong_password(self, client, make_user):
         _, phone = await make_user("ADMIN")
@@ -353,6 +368,16 @@ class TestSignOut:
         assert (await client.post("/api/v1/auth/logout", headers=headers)).status_code == 204
         assert (await client.get("/api/v1/me", headers=headers)).status_code == 401
 
+    async def test_signing_out_clears_the_refresh_cookie(self, client, make_user, sign_in):
+        _, phone = await make_user("ADMIN")
+        headers = await sign_in(phone)
+
+        response = await client.post("/api/v1/auth/logout", headers=headers)
+
+        # The session is already dead server-side; this is the browser's copy.
+        # Left behind, every later page load would try a refresh that fails.
+        assert_clears_refresh_cookie(response)
+
     async def test_logout_all_ends_every_session(self, client, make_user, sign_in):
         _, phone = await make_user("ADMIN")
         first = await sign_in(phone)
@@ -361,6 +386,7 @@ class TestSignOut:
         response = await client.post("/api/v1/auth/logout-all", headers=first)
         assert response.status_code == 200
         assert response.json()["sessionsEnded"] >= 2
+        assert_clears_refresh_cookie(response)
 
         assert (await client.get("/api/v1/me", headers=first)).status_code == 401
         assert (await client.get("/api/v1/me", headers=second)).status_code == 401

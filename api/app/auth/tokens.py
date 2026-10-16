@@ -109,16 +109,18 @@ def refresh_cookie_settings() -> dict[str, object]:
     """How the refresh cookie is set.
 
     HTTP-ONLY so script on the page cannot read it, which is the whole reason
-    the refresh token is a cookie rather than a JSON field. SameSite=lax is
-    enough because the refresh endpoint is a POST the browser will not send
-    cross-site, and ``secure`` follows the environment so local HTTP still
-    works while production never sends it in the clear.
+    the refresh token is a cookie rather than a JSON field. SameSite=strict,
+    as 02-api-surface.md §4.1 specifies and the Node application sets: the
+    cookie is only ever sent by the app's own fetch calls, never by following
+    a link, so strict costs nothing and refuses every cross-site send.
+    ``secure`` follows the environment so local HTTP still works while
+    production never sends it in the clear.
     """
     settings = get_settings()
     return {
         "httponly": True,
         "secure": settings.is_production,
-        "samesite": "lax",
+        "samesite": "strict",
         "path": "/api/v1/auth",
         "max_age": settings.refresh_token_seconds,
     }

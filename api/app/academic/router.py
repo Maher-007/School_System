@@ -32,7 +32,7 @@ router = APIRouter(tags=["academic"])
 async def list_levels(
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
-) -> dict[str, list[schemas.LevelOut]]:
+) -> schemas.DataList[schemas.LevelOut]:
     rows = await service.list_levels(session, scope)
     return {"data": [schemas.LevelOut.model_validate(r) for r in rows]}
 
@@ -65,7 +65,7 @@ async def update_level(
 async def list_years(
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
-) -> dict[str, list[schemas.AcademicYearOut]]:
+) -> schemas.DataList[schemas.AcademicYearOut]:
     rows = await service.list_years(session, scope)
     return {"data": [schemas.AcademicYearOut.model_validate(r) for r in rows]}
 
@@ -85,7 +85,7 @@ async def list_periods(
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
     academic_year_id: Annotated[uuid.UUID | None, Query(alias="academicYearId")] = None,
     level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
-) -> dict[str, list[schemas.AcademicPeriodOut]]:
+) -> schemas.DataList[schemas.AcademicPeriodOut]:
     rows = await service.list_periods(
         session, scope, academic_year_id=academic_year_id, level_id=level_id
     )
@@ -111,7 +111,7 @@ async def list_courses(
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
     level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
-) -> dict[str, list[schemas.CourseOut]]:
+) -> schemas.DataList[schemas.CourseOut]:
     rows = await service.list_courses(session, scope, level_id=level_id)
     return {"data": [schemas.CourseOut.model_validate(r) for r in rows]}
 
@@ -134,7 +134,7 @@ async def list_offerings(
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
     academic_period_id: Annotated[uuid.UUID | None, Query(alias="academicPeriodId")] = None,
     course_id: Annotated[uuid.UUID | None, Query(alias="courseId")] = None,
-) -> dict[str, list[schemas.OfferingOut]]:
+) -> schemas.DataList[schemas.OfferingOut]:
     rows = await service.list_offerings(
         session, scope, academic_period_id=academic_period_id, course_id=course_id
     )
@@ -162,7 +162,7 @@ async def assign_teacher(
     scope: Annotated[
         AccessScope, Depends(require_permission("teacher_assignments.manage", ANY))
     ],
-) -> dict[str, str]:
+) -> schemas.TeacherAssignedOut:
     assignment_id = await service.assign_teacher(
         session, scope, offering_id, body, identity.user_id
     )
@@ -177,7 +177,7 @@ async def unassign_teacher(
     scope: Annotated[
         AccessScope, Depends(require_permission("teacher_assignments.manage", ANY))
     ],
-) -> dict[str, bool]:
+) -> schemas.TeacherUnassignedOut:
     await service.unassign_teacher(session, scope, offering_id, assignment_id)
     return {"ended": True}
 
@@ -192,7 +192,7 @@ async def enrol_students(
     session: SessionDep,
     identity: IdentityDep,
     scope: Annotated[AccessScope, Depends(require_permission("enrollments.manage", ANY))],
-) -> dict[str, int]:
+) -> schemas.EnrolResultOut:
     return await service.enrol_students(session, scope, offering_id, body, identity.user_id)
 
 
@@ -203,7 +203,7 @@ async def drop_enrollment(
     body: schemas.DropEnrollment,
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("enrollments.manage", ANY))],
-) -> dict[str, bool]:
+) -> schemas.EnrollmentDroppedOut:
     await service.drop_enrollment(session, scope, offering_id, student_id, body)
     return {"dropped": True}
 
@@ -216,7 +216,7 @@ async def list_class_members(
     class_group_id: uuid.UUID,
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
-) -> dict[str, list[dict[str, object]]]:
+) -> schemas.DataList[schemas.ClassMemberOut]:
     return {"data": await service.list_class_members(session, scope, class_group_id)}
 
 
@@ -227,7 +227,7 @@ async def add_to_class(
     session: SessionDep,
     identity: IdentityDep,
     scope: Annotated[AccessScope, Depends(require_permission("enrollments.manage", ANY))],
-) -> dict[str, int]:
+) -> schemas.ClassAddResultOut:
     return await service.add_to_class(session, scope, class_group_id, body, identity.user_id)
 
 
@@ -243,7 +243,7 @@ async def list_students(
     student_status: Annotated[str | None, Query(alias="status")] = None,
     search: Annotated[str | None, Query(max_length=80)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-) -> dict[str, list[dict[str, object]]]:
+) -> schemas.DataList[schemas.StudentOut]:
     return {
         "data": await service.list_students(
             session,
@@ -262,7 +262,7 @@ async def get_student(
     student_id: uuid.UUID,
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("students.read", ANY))],
-) -> dict[str, object]:
+) -> schemas.StudentDetailOut:
     return await service.get_student(session, scope, student_id)
 
 
@@ -271,7 +271,7 @@ async def create_student(
     body: schemas.CreateStudent,
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("students.manage", ANY))],
-) -> dict[str, object]:
+) -> schemas.StudentCreatedOut:
     return await service.create_student(session, scope, body)
 
 
@@ -281,5 +281,5 @@ async def update_student(
     body: schemas.UpdateStudent,
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("students.manage", ANY))],
-) -> dict[str, object]:
+) -> schemas.StudentUpdatedOut:
     return await service.update_student(session, scope, student_id, body)
