@@ -340,15 +340,21 @@ class World:
         )
         await self.db.commit()
 
-    async def class_group(self, t: Teaching, *, name: str = "1A") -> uuid.UUID:
+    async def year_group(self, level_id: uuid.UUID) -> uuid.UUID:
+        """No Python model for year groups yet, so this is SQL."""
         year_group_id = await self.db.scalar(
             text(
                 "INSERT INTO year_groups (updated_at, level_id, ordinal, code, name) "
                 "VALUES (now(), :level, 1, :code, 'Year 1') RETURNING id"
             ),
-            {"level": t.level_id, "code": f"PYW-Y-{tag()}"},
+            {"level": level_id, "code": f"PYW-Y-{tag()}"},
         )
+        await self.db.commit()
         self.year_groups.append(year_group_id)
+        return year_group_id
+
+    async def class_group(self, t: Teaching, *, name: str = "1A") -> uuid.UUID:
+        year_group_id = await self.year_group(t.level_id)
         group = ClassGroup(
             academic_year_id=t.academic_year_id,
             level_id=t.level_id,
@@ -581,13 +587,21 @@ class World:
         )
         await db.execute(delete(GradingScale).where(GradingScale.id.in_(self.scales)))
 
+        # By level as well as by id: a test may create classes over the API.
+        groups = select(ClassGroup.id).where(
+            ClassGroup.id.in_(self.class_groups) | ClassGroup.level_id.in_(self.levels)
+        )
         await db.execute(
             delete(ClassGroupEnrollment).where(
-                ClassGroupEnrollment.class_group_id.in_(self.class_groups)
+                ClassGroupEnrollment.class_group_id.in_(groups)
                 | ClassGroupEnrollment.student_id.in_(self.students)
             )
         )
-        await db.execute(delete(ClassGroup).where(ClassGroup.id.in_(self.class_groups)))
+        await db.execute(
+            delete(ClassGroup).where(
+                ClassGroup.id.in_(self.class_groups) | ClassGroup.level_id.in_(self.levels)
+            )
+        )
         if self.year_groups:
             await db.execute(
                 text("DELETE FROM year_groups WHERE id = ANY(:ids)").bindparams(

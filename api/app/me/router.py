@@ -15,7 +15,16 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.auth.dependencies import IdentityDep, SessionDep
+from typing import Annotated
+
+from fastapi import Depends
+
+from app.auth.dependencies import IdentityDep, SessionDep, require_permission
+from app.auth.scope import AccessScope
+from app.common.schemas import DataList
+from app.models.academic import Level
+from app.models.enums import AccessCondition
+from app.models.identity import User
 from app.models.people import Student
 
 router = APIRouter(tags=["me"])
@@ -98,4 +107,63 @@ async def me(session: SessionDep, identity: IdentityDep) -> MeResponse:
             scope_id=identity.assignment.scope_id,
         ),
         student_id=student_id,
+    )
+
+
+class LevelRef(BaseModel):
+    code: str
+    name: str
+
+
+class ChildOut(BaseModel):
+    model_config = {"populate_by_name": True}
+
+    #: The student id, as the per-child routes (report cards) take it.
+    id: uuid.UUID
+    first_name: str = Field(serialization_alias="firstName")
+    last_name: str = Field(serialization_alias="lastName")
+    display_name: str = Field(serialization_alias="displayName")
+    admission_number: str = Field(serialization_alias="admissionNumber")
+    status: str
+    boarding_status: str = Field(serialization_alias="boardingStatus")
+    level: LevelRef
+
+
+@router.get("/me/children")
+async def my_children(
+    session: SessionDep,
+    scope: Annotated[
+        AccessScope, Depends(require_permission("students.read", AccessCondition.LINKED_CHILD))
+    ],
+) -> DataList[ChildOut]:
+    """A parent's linked children, resolved from ACTIVE links on this request.
+
+    Revoking a link removes the child from this list on the next request,
+    with the same token. No linked children is an empty list, never everyone.
+    """
+    scope.require(AccessCondition.LINKED_CHILD, "view linked children")
+    if not scope.linked_student_ids:
+        return DataList(data=[])
+
+    rows = await session.execute(
+        select(Student, User, Level)
+        .join(User, Student.user_id == User.id)
+        .join(Level, Student.current_level_id == Level.id)
+        .where(Student.id.in_(scope.linked_student_ids), Student.deleted_at.is_(None))
+        .order_by(Student.admission_number)
+    )
+    return DataList(
+        data=[
+            ChildOut(
+                id=student.id,
+                first_name=user.first_name,
+                last_name=user.last_name,
+                display_name=user.display_name,
+                admission_number=student.admission_number,
+                status=str(student.status),
+                boarding_status=str(student.boarding_status),
+                level=LevelRef(code=level.code, name=level.name),
+            )
+            for student, user, level in rows.all()
+        ]
     )

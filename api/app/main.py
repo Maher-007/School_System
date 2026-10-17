@@ -28,6 +28,7 @@ from app.db import dispose_engine, get_sessionmaker
 from app.me.router import router as me_router
 from app.reports.router import router as reports_router
 from app.results.router import router as results_router
+from app.users.router import router as users_router
 
 logger = logging.getLogger("sms")
 
@@ -204,3 +205,4 @@ app.include_router(academic_router, prefix=API_PREFIX)
 app.include_router(attendance_router, prefix=API_PREFIX)
 app.include_router(results_router, prefix=API_PREFIX)
 app.include_router(reports_router, prefix=API_PREFIX)
+app.include_router(users_router, prefix=API_PREFIX)

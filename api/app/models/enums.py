@@ -24,16 +24,16 @@ class _Str(str, Enum):
 
 
 class UserStatus(_Str):
-    PENDING_VERIFICATION = "PENDING_VERIFICATION"
     INVITED = "INVITED"
+    PENDING_VERIFICATION = "PENDING_VERIFICATION"
     ACTIVE = "ACTIVE"
     SUSPENDED = "SUSPENDED"
     DEACTIVATED = "DEACTIVATED"
 
 
 class Gender(_Str):
-    MALE = "MALE"
     FEMALE = "FEMALE"
+    MALE = "MALE"
     OTHER = "OTHER"
     UNDISCLOSED = "UNDISCLOSED"
 
@@ -73,10 +73,9 @@ class BaseRole(_Str):
 
 class ScopeType(_Str):
     INSTITUTION = "INSTITUTION"
+    LEVEL = "LEVEL"
     FACULTY = "FACULTY"
     DEPARTMENT = "DEPARTMENT"
-    PROGRAMME = "PROGRAMME"
-    LEVEL = "LEVEL"
     CLASS_GROUP = "CLASS_GROUP"
 
 
@@ -101,12 +100,10 @@ class AccessCondition(_Str):
 class StaffType(_Str):
     TEACHING = "TEACHING"
     NON_TEACHING = "NON_TEACHING"
-    MANAGEMENT = "MANAGEMENT"
 
 
 class EmploymentStatus(_Str):
     ACTIVE = "ACTIVE"
-    PROBATION = "PROBATION"
     ON_LEAVE = "ON_LEAVE"
     SUSPENDED = "SUSPENDED"
     EXITED = "EXITED"
@@ -185,7 +182,7 @@ class RoomType(_Str):
 
 class AcademicYearStatus(_Str):
     PLANNING = "PLANNING"
-    CURRENT = "CURRENT"
+    ACTIVE = "ACTIVE"
     CLOSED = "CLOSED"
 
 

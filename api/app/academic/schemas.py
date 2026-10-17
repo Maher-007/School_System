@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.common.schemas import CamelModel
+from app.common.schemas import CamelModel, Number
 
 Strict = ConfigDict(extra="forbid")
 
@@ -166,11 +167,54 @@ class CreateCourse(BaseModel):
 class CourseOut(CamelModel):
     id: Uuid
     level_id: Uuid = Field(serialization_alias="levelId")
+    period_type: str = Field(serialization_alias="periodType")
     code: str
     name: str
+    short_name: str | None = Field(serialization_alias="shortName")
+    description: str | None
     is_core: bool = Field(serialization_alias="isCore")
+    default_credit_hours: Number | None = Field(serialization_alias="creditHours")
     default_periods_per_week: int = Field(serialization_alias="periodsPerWeek")
+    default_session_length: int = Field(serialization_alias="sessionLength")
+    required_room_type: str | None = Field(serialization_alias="requiredRoomType")
     is_active: bool = Field(serialization_alias="isActive")
+
+
+RoomTypeLiteral = Literal[
+    "CLASSROOM",
+    "LECTURE_HALL",
+    "SCIENCE_LAB",
+    "ICT_LAB",
+    "LIBRARY",
+    "AUDITORIUM",
+    "WORKSHOP",
+    "SPORTS_FACILITY",
+    "EXAM_HALL",
+    "OTHER",
+]
+
+
+class UpdateCourse(BaseModel):
+    """The code and level are absent: history points at them, so they stay."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    short_name: str | None = Field(default=None, alias="shortName", min_length=1, max_length=20)
+    description: str | None = Field(default=None, max_length=1000)
+    is_core: bool | None = Field(default=None, alias="isCore")
+    credit_hours: Decimal | None = Field(default=None, alias="creditHours", gt=0, le=99)
+    periods_per_week: int | None = Field(default=None, alias="periodsPerWeek", ge=1, le=40)
+    session_length: int | None = Field(default=None, alias="sessionLength", ge=1, le=4)
+    required_room_type: RoomTypeLiteral | None = Field(default=None, alias="requiredRoomType")
+    #: Courses are retired, never deleted: history points at them.
+    is_active: bool | None = Field(default=None, alias="isActive")
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "UpdateCourse":
+        if not self.model_fields_set:
+            raise ValueError("Nothing to change.")
+        return self
 
 
 # ── Course offerings ────────────────────────────────────────────────────────
@@ -407,3 +451,80 @@ class EnrollmentDroppedOut(BaseModel):
 class ClassAddResultOut(BaseModel):
     added: int
     transferred: int
+
+
+# ── Years and terms: current, and moving a term on ─────────────────────────
+
+
+class PeriodStatusChange(BaseModel):
+    """Forward only: PLANNED -> OPEN -> MARKS_ENTRY_CLOSED -> CLOSED.
+
+    The one step back is MARKS_ENTRY_CLOSED -> OPEN, to let a late mark in.
+    Reopening a CLOSED term is a deliberate administrative act, not a flip.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["PLANNED", "OPEN", "MARKS_ENTRY_CLOSED", "CLOSED"]
+
+
+# ── Class groups ────────────────────────────────────────────────────────────
+
+
+class CreateClassGroup(BaseModel):
+    """``levelId`` is absent by design: the year group already has a level,
+    and accepting both would invite a mismatch."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    academic_year_id: Uuid = Field(alias="academicYearId")
+    year_group_id: Uuid = Field(alias="yearGroupId")
+    programme_id: Uuid | None = Field(default=None, alias="programmeId")
+    #: e.g. 2SCI-A
+    code: str = Field(min_length=2, max_length=20, pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+    name: str = Field(min_length=1, max_length=120)
+    #: The form master or mistress. Must be a member of staff.
+    class_teacher_user_id: Uuid | None = Field(default=None, alias="classTeacherUserId")
+    capacity: int | None = Field(default=None, ge=1, le=500)
+
+    @field_validator("code")
+    @classmethod
+    def _upper(cls, value: str) -> str:
+        return value.strip().upper()
+
+    @field_validator("name")
+    @classmethod
+    def _trim(cls, value: str) -> str:
+        return value.strip()
+
+
+class UpdateClassGroup(BaseModel):
+    """Null clears a field — a class between form teachers, say."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    class_teacher_user_id: Uuid | None = Field(default=None, alias="classTeacherUserId")
+    capacity: int | None = Field(default=None, ge=1, le=500)
+    programme_id: Uuid | None = Field(default=None, alias="programmeId")
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "UpdateClassGroup":
+        if not self.model_fields_set:
+            raise ValueError("Nothing to change.")
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("A class needs a name.")
+        return self
+
+
+class ClassGroupOut(CamelModel):
+    id: Uuid
+    academic_year_id: Uuid = Field(serialization_alias="academicYearId")
+    level_id: Uuid = Field(serialization_alias="levelId")
+    year_group_id: Uuid = Field(serialization_alias="yearGroupId")
+    programme_id: Uuid | None = Field(serialization_alias="programmeId")
+    code: str
+    name: str
+    class_teacher_user_id: Uuid | None = Field(serialization_alias="classTeacherUserId")
+    capacity: int | None
+
