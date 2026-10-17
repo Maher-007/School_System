@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator
 
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import NullPool, delete, select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 TEST_DATABASE_NAME = "sms_test"
@@ -98,11 +98,16 @@ from app.models.identity import (  # noqa: E402
 
 TEST_PASSWORD = "correct horse battery staple"
 
-# NullPool, deliberately. pytest-asyncio gives each test its own event loop,
-# and a pooled asyncpg connection belongs to the loop that opened it — reusing
-# one across tests raises "Event loop is closed" from inside the teardown of a
-# test that otherwise passed, which is a confusing way to learn this.
-_engine = create_async_engine(_test_database_url(), poolclass=NullPool)
+# A POOLED engine, which needs every test on ONE event loop (pytest.ini sets
+# both loop scopes to "session"). A pooled asyncpg connection belongs to the
+# loop that opened it; with a loop per test, reusing one raised "Event loop is
+# closed" from inside a teardown, which is why this used to be NullPool.
+#
+# NullPool cost more than it looked. Every new connection repeats the SCRAM
+# password handshake — 4,096 rounds of HMAC in pure Python — and with no pool
+# every commit and every request opened a new one: about 56 handshakes per
+# test, and most of the twenty seconds a marks test spent in setup.
+_engine = create_async_engine(_test_database_url(), pool_size=5, max_overflow=5)
 _factory = async_sessionmaker(_engine, expire_on_commit=False, autoflush=False)
 
 
@@ -218,6 +223,21 @@ async def sign_in(client: AsyncClient):
         return {"Authorization": f"Bearer {response.json()['accessToken']}"}
 
     return _sign_in
+
+
+@pytest_asyncio.fixture
+async def world(make_user):
+    """A teaching world that removes itself afterwards.
+
+    Depends on ``make_user`` so it is torn down FIRST: its rows reference the
+    users that fixture creates, and the users cannot go while they do.
+    """
+    from tests.harness import World
+
+    async with _factory() as session:
+        built = World(session)
+        yield built
+        await built.cleanup()
 
 
 _ = Base  # re-exported for tests that need the metadata

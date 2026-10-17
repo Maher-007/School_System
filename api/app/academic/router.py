@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Query, status
 from app.academic import schemas, service
 from app.auth.dependencies import IdentityDep, SessionDep, require_permission
 from app.auth.scope import AccessScope
+from app.common.schemas import DataList
 from app.models.enums import AccessCondition
 
 ANY = AccessCondition.ANY_IN_SCOPE
@@ -32,7 +33,7 @@ router = APIRouter(tags=["academic"])
 async def list_levels(
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
-) -> schemas.DataList[schemas.LevelOut]:
+) -> DataList[schemas.LevelOut]:
     rows = await service.list_levels(session, scope)
     return {"data": [schemas.LevelOut.model_validate(r) for r in rows]}
 
@@ -65,7 +66,7 @@ async def update_level(
 async def list_years(
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
-) -> schemas.DataList[schemas.AcademicYearOut]:
+) -> DataList[schemas.AcademicYearOut]:
     rows = await service.list_years(session, scope)
     return {"data": [schemas.AcademicYearOut.model_validate(r) for r in rows]}
 
@@ -85,7 +86,7 @@ async def list_periods(
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
     academic_year_id: Annotated[uuid.UUID | None, Query(alias="academicYearId")] = None,
     level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
-) -> schemas.DataList[schemas.AcademicPeriodOut]:
+) -> DataList[schemas.AcademicPeriodOut]:
     rows = await service.list_periods(
         session, scope, academic_year_id=academic_year_id, level_id=level_id
     )
@@ -111,7 +112,7 @@ async def list_courses(
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
     level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
-) -> schemas.DataList[schemas.CourseOut]:
+) -> DataList[schemas.CourseOut]:
     rows = await service.list_courses(session, scope, level_id=level_id)
     return {"data": [schemas.CourseOut.model_validate(r) for r in rows]}
 
@@ -134,7 +135,7 @@ async def list_offerings(
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
     academic_period_id: Annotated[uuid.UUID | None, Query(alias="academicPeriodId")] = None,
     course_id: Annotated[uuid.UUID | None, Query(alias="courseId")] = None,
-) -> schemas.DataList[schemas.OfferingOut]:
+) -> DataList[schemas.OfferingOut]:
     rows = await service.list_offerings(
         session, scope, academic_period_id=academic_period_id, course_id=course_id
     )
@@ -216,7 +217,7 @@ async def list_class_members(
     class_group_id: uuid.UUID,
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
-) -> schemas.DataList[schemas.ClassMemberOut]:
+) -> DataList[schemas.ClassMemberOut]:
     return {"data": await service.list_class_members(session, scope, class_group_id)}
 
 
@@ -243,7 +244,7 @@ async def list_students(
     student_status: Annotated[str | None, Query(alias="status")] = None,
     search: Annotated[str | None, Query(max_length=80)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-) -> schemas.DataList[schemas.StudentOut]:
+) -> DataList[schemas.StudentOut]:
     return {
         "data": await service.list_students(
             session,

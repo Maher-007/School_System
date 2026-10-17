@@ -12,25 +12,16 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from typing import Annotated, Generic, Literal, TypeVar
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.common.schemas import CamelModel
 
 Strict = ConfigDict(extra="forbid")
 
 Uuid = uuid.UUID
 Code = Annotated[str, Field(min_length=2, max_length=20)]
-
-
-class CamelModel(BaseModel):
-    """Serialises camelCase on the way out, so clients see one convention.
-
-    The Node application returned camelCase and the clients were written
-    against it; changing the wire format mid-port would break them for no
-    benefit.
-    """
-
-    model_config = ConfigDict(populate_by_name=True, from_attributes=True)
 
 
 # ── Levels ──────────────────────────────────────────────────────────────────
@@ -341,15 +332,6 @@ class UpdateStudent(BaseModel):
 # same names; the point of declaring them is that the OpenAPI document then
 # says what each endpoint returns, and a generated client gets real types
 # instead of ``any``.
-
-T = TypeVar("T")
-
-
-class DataList(BaseModel, Generic[T]):
-    """Every list endpoint answers ``{"data": [...]}``."""
-
-    data: list[T]
-
 
 class StudentOut(CamelModel):
     """A row in the pupils list."""
