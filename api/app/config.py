@@ -15,8 +15,9 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -60,6 +61,12 @@ class Settings(BaseSettings):
     database_url: str
     redis_url: str = "redis://localhost:6379"
 
+    #: The database in this machine's Docker, used INSTEAD of DATABASE_URL when
+    #: SMS_DATABASE=local. That is what the start script's -Local switch sets,
+    #: for when the hosted database is paused or unreachable.
+    local_database_url: str | None = None
+    sms_database: Literal["default", "local"] = "default"
+
     # ── Tokens ───────────────────────────────────────────────────────────────
     # The same secrets the Node application signs with, so a token issued by
     # either stack is accepted by the other while both are running.
@@ -82,6 +89,24 @@ class Settings(BaseSettings):
         if not value.startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
             raise ValueError("DATABASE_URL must be a PostgreSQL connection string.")
         return value
+
+    @model_validator(mode="after")
+    def _choose_database(self) -> "Settings":
+        """Swaps in the local database when asked to, and only a local one.
+
+        The check on the host keeps "local" honest: a LOCAL_DATABASE_URL
+        edited to point at a hosted server would otherwise be used under a
+        name that says it is not.
+        """
+        if self.sms_database != "local":
+            return self
+        if not self.local_database_url:
+            raise ValueError("SMS_DATABASE=local needs LOCAL_DATABASE_URL in .env.")
+        host = urlsplit(self.local_database_url).hostname
+        if host not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError(f"LOCAL_DATABASE_URL must be on this machine, not {host!r}.")
+        self.database_url = self._must_be_postgres(self.local_database_url)
+        return self
 
     @property
     def async_database_url(self) -> str:

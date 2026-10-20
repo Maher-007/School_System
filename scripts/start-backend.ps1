@@ -11,6 +11,12 @@
 
       powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-backend.ps1
       powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-backend.ps1 -Stop
+      powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-backend.ps1 -Local
+
+  -Local runs against the database in this machine's Docker (LOCAL_DATABASE_URL
+  in .env) instead of the hosted one - for when Supabase is paused. Same
+  server, same port, different data. scripts\start-backend-local.cmd does it
+  with a double-click.
 
   Safe to run again at any time. It stops the previous copy of this server
   first - matched by port and command line, so other projects' processes are
@@ -26,7 +32,7 @@
   character can break a string literal in ways that are hard to spot.
 #>
 
-param([switch]$Stop)
+param([switch]$Stop, [switch]$Local)
 
 $ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -162,8 +168,10 @@ $fastapiLog = Join-Path $Logs 'fastapi.log'
 
 # The server reads the repository's .env itself. A process created by WMI
 # does not inherit this window's environment, so a stray DATABASE_URL set
-# here cannot silently override the file.
-Start-Detached "`"$env:ComSpec`" /c `"`"$python`" -m uvicorn app.main:app --host 127.0.0.1 --port 3001 > `"$fastapiLog`" 2>&1`"" (Join-Path $Root 'api')
+# here cannot silently override the file. -Local passes one setting, the
+# NAME of the choice, never a connection string: the password stays in .env.
+$choose = if ($Local) { 'set "SMS_DATABASE=local" && ' } else { '' }
+Start-Detached "`"$env:ComSpec`" /c `"$choose`"$python`" -m uvicorn app.main:app --host 127.0.0.1 --port 3001 > `"$fastapiLog`" 2>&1`"" (Join-Path $Root 'api')
 
 if (-not (Wait-Until 90 { Test-Ready 'http://127.0.0.1:3001/readyz' })) {
     Warn 'FastAPI did not become ready. Last lines of logs\fastapi.log:'
@@ -179,6 +187,11 @@ Write-Host '   Backend is running.' -ForegroundColor Green
 Write-Host ''
 Write-Host '     Interactive docs   http://localhost:3001/docs'
 Write-Host '     API                http://localhost:3001/api/v1'
+if ($Local) {
+    Write-Host '     Database           LOCAL (Docker, sms) - not Supabase' -ForegroundColor Yellow
+} else {
+    Write-Host '     Database           as DATABASE_URL in .env'
+}
 Write-Host ''
 Write-Host '     Sign in as ADMIN:  +233200000002  /  DevAdmin!2026'
 Write-Host ''

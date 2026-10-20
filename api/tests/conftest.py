@@ -77,6 +77,8 @@ def assert_is_test_database(url: str) -> None:
 # Point the application at the test database BEFORE anything imports the
 # engine, since it is created once and cached.
 os.environ["DATABASE_URL"] = _test_database_url().replace("postgresql+asyncpg://", "postgresql://")
+# A shell left in -Local mode must not swap the dev database in underneath.
+os.environ["SMS_DATABASE"] = "default"
 assert_is_test_database(_test_database_url())
 
 from app.config import get_settings  # noqa: E402
