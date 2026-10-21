@@ -24,7 +24,7 @@ from app.attendance.router import router as attendance_router
 from app.auth.router import router as auth_router
 from app.common.problem import FieldError, ProblemError
 from app.config import get_settings
-from app.db import dispose_engine, get_sessionmaker
+from app.db import dispose_engine, get_sessionmaker, wait_for_database
 from app.me.router import router as me_router
 from app.reports.router import router as reports_router
 from app.results.router import router as results_router
@@ -46,9 +46,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     logger.info("Connecting to PostgreSQL (%s)", settings.database_name)
 
     factory = get_sessionmaker()
-    async with factory() as session:
-        await session.execute(text("SELECT 1"))
-    logger.info("Connected to PostgreSQL")
+
+    async def check() -> None:
+        async with factory() as session:
+            await session.execute(text("SELECT 1"))
+
+    attempts = await wait_for_database(check)
+    logger.info(
+        "Connected to PostgreSQL%s", "" if attempts == 1 else f" after {attempts} attempts"
+    )
     logger.info("API listening on http://localhost:%d%s", settings.api_port, API_PREFIX)
 
     yield
