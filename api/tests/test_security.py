@@ -171,8 +171,8 @@ class TestRefreshReuse:
         # A second tab sends the cookie it read before the first tab rotated it.
         client.cookies.set("sms_refresh", first, path="/api/v1/auth")
         again = await client.post(f"{API}/auth/refresh")
-        assert again.status_code == 401
-        assert again.json()["detail"] == "Please try again."
+        assert again.status_code == 409
+        assert again.json()["code"] == "REFRESH_IN_PROGRESS"
 
         # The session survived: the new cookie still works.
         client.cookies.clear()
@@ -199,7 +199,7 @@ class TestRefreshReuse:
                 one.post(f"{API}/auth/refresh"), two.post(f"{API}/auth/refresh")
             )
 
-        assert sorted(r.status_code for r in results) == [200, 401]
+        assert sorted(r.status_code for r in results) == [200, 409]
         async with _factory() as s:
             session_id = (await session_of(user.id)).id
             tokens = (

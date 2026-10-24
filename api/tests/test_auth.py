@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import datetime as dt
 
-import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.identity import AuthSession, LoginAttempt, User
 from tests.conftest import TEST_PASSWORD
 
-pytestmark = pytest.mark.asyncio
+# asyncio_mode = auto (pytest.ini) runs the async tests; no marker needed.
 
 
 def assert_clears_refresh_cookie(response) -> None:
@@ -385,3 +384,44 @@ class TestErrorEnvelope:
     async def test_every_response_carries_a_request_id(self, client):
         response = await client.get("/healthz")
         assert response.headers["x-request-id"]
+
+
+class TestPhoneFormats:
+    """People type a number the way they say it, not in E.164."""
+
+    def test_normalises_the_ways_a_ghanaian_number_is_written(self):
+        from app.auth.service import normalise_phone
+
+        for typed in ("0200000002", "020 000 0002", "020-000-0002", "233200000002",
+                      "00233200000002", "+233200000002", " +233 20 000 0002 "):
+            assert normalise_phone(typed) == "+233200000002", typed
+
+    def test_leaves_emails_and_usernames_alone(self):
+        from app.auth.service import normalise_phone
+
+        for typed in ("ama@example.com", "demo-001", "02000", "+12"):
+            assert normalise_phone(typed) is None, typed
+
+    async def test_signs_in_with_the_local_format(self, client, make_user):
+        _, phone = await make_user("ADMIN")  # stored as +23320XXXXXXX
+        local = "0" + phone[4:]
+
+        response = await client.post(
+            "/api/v1/auth/login", json={"identifier": local, "password": TEST_PASSWORD}
+        )
+        assert response.status_code == 200, response.text
+
+    async def test_switching_formats_does_not_buy_more_guesses(self, client, make_user):
+        _, phone = await make_user("ADMIN")
+        formats = [phone, "0" + phone[4:], phone[1:]]  # +233..., 0..., 233...
+
+        for i in range(5):
+            await client.post(
+                "/api/v1/auth/login",
+                json={"identifier": formats[i % 3], "password": "wrong"},
+            )
+
+        sixth = await client.post(
+            "/api/v1/auth/login", json={"identifier": formats[2], "password": TEST_PASSWORD}
+        )
+        assert sixth.status_code == 423

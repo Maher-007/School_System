@@ -8,6 +8,7 @@ with the reason attached, because the reason is what stops the next person
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from dataclasses import dataclass
 
@@ -88,17 +89,47 @@ async def _record_attempt(
     )
 
 
+_GHANA_LOCAL = re.compile(r"0(\d{9})")
+_GHANA_INTERNATIONAL = re.compile(r"(?:\+|00)?233(\d{9})")
+_E164 = re.compile(r"\+\d{8,15}")
+
+
+def normalise_phone(identifier: str) -> str | None:
+    """A phone number as people type it, in the E.164 form it is stored in.
+
+    "020 000 0002", "0200000002", "233200000002" and "+233200000002" are one
+    number; only the last was accepted before. None when it is not phone-shaped.
+    """
+    compact = re.sub(r"[\s().-]", "", identifier.strip())
+    for pattern in (_GHANA_LOCAL, _GHANA_INTERNATIONAL):
+        if match := pattern.fullmatch(compact):
+            return "+233" + match.group(1)
+    return compact if _E164.fullmatch(compact) else None
+
+
+def canonical_identifier(identifier: str) -> str:
+    """The form lockouts are counted against.
+
+    Normalised for phone numbers, so switching between "0200000002" and
+    "+233200000002" does not buy a second set of five guesses.
+    """
+    return normalise_phone(identifier) or identifier.strip()
+
+
 async def _find_by_identifier(session: AsyncSession, identifier: str) -> User | None:
     """One account, found by phone, email or username.
 
     A filtered query rather than a key lookup, because all three are unique
-    only through PARTIAL indexes scoped to ``deleted_at IS NULL``.
+    only through PARTIAL indexes scoped to ``deleted_at IS NULL``. The phone
+    is compared NORMALISED; email and username exactly as typed, so a
+    username that happens to look like a number still works.
     """
     value = identifier.strip()
+    phone = normalise_phone(value) or value
     return await session.scalar(
         select(User).where(
             User.deleted_at.is_(None),
-            (User.mobile_e164 == value) | (User.email == value) | (User.username == value),
+            (User.mobile_e164 == phone) | (User.email == value) | (User.username == value),
         )
     )
 
@@ -136,6 +167,7 @@ async def login(
     session: AsyncSession, *, identifier: str, password: str, context: RequestContext
 ) -> IssuedSession:
     user = await _find_by_identifier(session, identifier)
+    identifier = canonical_identifier(identifier)
 
     locked = await _recent_failures(session, identifier) >= MAX_FAILED_ATTEMPTS or (
         user is not None and user.is_locked
@@ -374,7 +406,12 @@ async def _refuse_reuse(session: AsyncSession, stored: RefreshToken, now: dt.dat
         and stored.used_at is not None
         and now - stored.used_at <= REFRESH_REUSE_GRACE
     ):
-        raise ProblemError("NOT_AUTHENTICATED", "Please try again.")
+        # Its own code, so a client can tell "retry once" from "signed out"
+        # without matching on the wording of a sentence.
+        raise ProblemError(
+            "REFRESH_IN_PROGRESS",
+            "Another tab refreshed this session a moment ago. Please try again.",
+        )
 
     await revoke_session(
         session,
