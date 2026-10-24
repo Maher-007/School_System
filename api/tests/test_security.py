@@ -248,6 +248,23 @@ class TestNoAccountOracle:
 
         assert outcomes[real] == outcomes[unknown] == (423, "ACCOUNT_LOCKED")
 
+    async def test_failures_before_a_successful_sign_in_stop_counting(self, client, make_user):
+        # Two typos, a sign-in, then three more typos: a person, not an attack.
+        _, phone = await make_user("ADMIN")
+
+        async def attempt(password):
+            return await client.post(
+                f"{API}/auth/login", json={"identifier": phone, "password": password}
+            )
+
+        for _ in range(2):
+            await attempt("typo")
+        assert (await attempt(TEST_PASSWORD)).status_code == 200
+        for _ in range(3):
+            await attempt("typo")
+
+        assert (await attempt(TEST_PASSWORD)).status_code == 200
+
 
 class TestRateLimits:
     @pytest_asyncio.fixture
@@ -513,3 +530,32 @@ def test_every_route_checks_a_permission_unless_listed_as_open():
             if "require_permission.<locals>.dependency" not in calls:
                 unguarded.append(key)
     assert unguarded == []
+
+
+def test_every_route_commits_before_it_responds():
+    """The request's transaction ends BEFORE the response is sent.
+
+    With FastAPI's default dependency scope the commit ran after the client
+    had its answer (measured: half a second after, with a slow commit). A
+    browser's next request then read the old state — a confirmed step-up
+    read as unconfirmed — and a commit that failed did so after the client
+    had been told "done". In-process tests cannot see that race, because the
+    test client waits for the whole app; so the scope itself is pinned here.
+    """
+    from app.db import get_session
+
+    def dependencies(dependant):
+        for dep in dependant.dependencies:
+            yield dep
+            yield from dependencies(dep)
+
+    wrong = sorted(
+        {
+            f"{method} {route.path}"
+            for route in _routes()
+            for dep in dependencies(route.dependant)
+            if dep.call is get_session and dep.scope != "function"
+            for method in route.methods
+        }
+    )
+    assert wrong == []

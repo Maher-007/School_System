@@ -280,7 +280,9 @@ async def validation_handler(request: Request, exc: RequestValidationError) -> J
     errors = [
         FieldError(
             field=".".join(str(p) for p in err.get("loc", ()) if p not in ("body", "query")),
-            message=err.get("msg", "That value is not valid."),
+            # Pydantic prefixes a validator's own sentence with "Value error, ".
+            # The sentence is written for the reader; the prefix is not.
+            message=str(err.get("msg", "That value is not valid.")).removeprefix("Value error, "),
         )
         for err in exc.errors()
     ]

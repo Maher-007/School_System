@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     code_hash_pepper: str = Field(min_length=16)
 
     institution_timezone: str = "Africa/Accra"
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5190"
 
     #: Off only in the test suite, which signs in hundreds of times a minute
     #: from one address. The rate-limit tests switch it back on.

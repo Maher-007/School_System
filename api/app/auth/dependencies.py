@@ -43,7 +43,14 @@ from app.models.enums import AccessCondition, BaseRole, ScopeType
 from app.models.identity import AuthSession, Permission, Role, RolePermission, User, UserRoleAssignment
 from app.models.people import StudentGuardian
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
+#: ``scope="function"`` makes the request's COMMIT happen BEFORE the response
+#: is sent. FastAPI's default ("request") finishes a yield dependency after
+#: the response has gone out, which was measured here: the client had its
+#: answer 0.5 s before the commit ran. Two things broke on that. A browser's
+#: next request could read the state from before the write (a confirmed
+#: step-up still read as unconfirmed), and a commit that failed did so
+#: after the client had been told "done".
+SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
 
 #: How recently a step-up challenge must have been passed (§4.1.4).
 #: Long enough to approve a batch without re-challenging on each, short enough

@@ -149,13 +149,28 @@ async def _recent_failures(session: AsyncSession, identifier: str) -> int:
     the lock itself an oracle: six wrong passwords, and ACCOUNT_LOCKED meant
     the phone number was registered while BAD_CREDENTIALS meant it was not.
     Now an unknown number locks after the same five failures.
+
+    Only failures SINCE the last successful sign-in count, as with the
+    per-account counter: two typos, a sign-in, and three more typos later is
+    a person, not an attack. An unknown number never has a success, so this
+    takes nothing away from the point above.
     """
+    digest = hashing.hash_identifier(identifier)
     since = dt.datetime.now(dt.UTC) - LOCKOUT
+    last_success = await session.scalar(
+        select(func.max(LoginAttempt.created_at)).where(
+            LoginAttempt.identifier_hash == digest,
+            LoginAttempt.outcome == LoginOutcome.SUCCESS,
+            LoginAttempt.created_at > since,
+        )
+    )
+    if last_success is not None:
+        since = last_success
     count = await session.scalar(
         select(func.count())
         .select_from(LoginAttempt)
         .where(
-            LoginAttempt.identifier_hash == hashing.hash_identifier(identifier),
+            LoginAttempt.identifier_hash == digest,
             LoginAttempt.outcome == LoginOutcome.BAD_CREDENTIALS,
             LoginAttempt.created_at > since,
         )

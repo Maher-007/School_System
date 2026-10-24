@@ -19,7 +19,7 @@ export const envSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     CORS_ORIGINS: z
       .string()
-      .default('http://localhost:5173')
+      .default('http://localhost:5190')
       .transform((v) =>
         v
           .split(',')
