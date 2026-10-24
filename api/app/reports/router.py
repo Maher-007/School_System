@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.auth.dependencies import IdentityDep, SessionDep, require_permission
 from app.auth.scope import AccessScope
@@ -42,6 +42,19 @@ async def build_batch(
 ) -> schemas.BuiltOut:
     """Builds, or rebuilds while still DRAFT, every card for a class in one term."""
     return await service.build_batch(session, scope, body)
+
+
+@router.get("/report-card-batches")
+async def list_batches(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("reports.read", ANY))],
+    academic_period_id: Annotated[uuid.UUID | None, Query(alias="academicPeriodId")] = None,
+    class_group_id: Annotated[uuid.UUID | None, Query(alias="classGroupId")] = None,
+) -> DataList[schemas.BatchOut]:
+    rows = await service.list_batches(
+        session, scope, academic_period_id=academic_period_id, class_group_id=class_group_id
+    )
+    return DataList(data=[schemas.BatchOut.model_validate(r) for r in rows])
 
 
 @router.get("/report-card-batches/{batch_id}/report-cards")

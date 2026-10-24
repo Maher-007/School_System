@@ -10,20 +10,17 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-
-from fastapi import APIRouter
-from pydantic import BaseModel, Field
-from sqlalchemy import select
-
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 
 from app.auth.dependencies import IdentityDep, SessionDep, require_permission
 from app.auth.scope import AccessScope
 from app.common.schemas import DataList
-from app.models.academic import Level
-from app.models.enums import AccessCondition
+from app.models.academic import AcademicPeriod, Course, CourseEnrollment, CourseOffering, Level
+from app.models.enums import AccessCondition, CourseEnrollmentStatus
 from app.models.identity import User
 from app.models.people import Student
 
@@ -165,5 +162,79 @@ async def my_children(
                 level=LevelRef(code=level.code, name=level.name),
             )
             for student, user, level in rows.all()
+        ]
+    )
+
+
+class TeachingOut(BaseModel):
+    """One subject the caller teaches this term, with what a dashboard shows."""
+
+    model_config = {"populate_by_name": True}
+
+    offering_id: uuid.UUID = Field(serialization_alias="offeringId")
+    course_id: uuid.UUID = Field(serialization_alias="courseId")
+    course_code: str = Field(serialization_alias="courseCode")
+    course_name: str = Field(serialization_alias="courseName")
+    section_code: str = Field(serialization_alias="sectionCode")
+    academic_period_id: uuid.UUID = Field(serialization_alias="academicPeriodId")
+    period_name: str = Field(serialization_alias="periodName")
+    period_type: str = Field(serialization_alias="periodType")
+    level_name: str = Field(serialization_alias="levelName")
+    enrolled: int
+    #: False until an administrator attaches a marking scheme and scale.
+    can_enter_marks: bool = Field(serialization_alias="canEnterMarks")
+
+
+@router.get("/me/teaching")
+async def my_teaching(
+    session: SessionDep,
+    scope: Annotated[
+        AccessScope, Depends(require_permission("marks.read", AccessCondition.ASSIGNED))
+    ],
+) -> DataList[TeachingOut]:
+    """The subjects a teacher teaches, from LIVE assignments on this request.
+
+    The teacher's dashboard and the marks screen start here. Ending an
+    assignment removes the subject on the next request, as everywhere else.
+    """
+    scope.require(AccessCondition.ASSIGNED, "list your subjects")
+    if not scope.assigned_offering_ids:
+        return DataList(data=[])
+
+    enrolled = (
+        select(func.count())
+        .select_from(CourseEnrollment)
+        .where(
+            CourseEnrollment.course_offering_id == CourseOffering.id,
+            CourseEnrollment.status.in_(
+                (CourseEnrollmentStatus.REGISTERED, CourseEnrollmentStatus.COMPLETED)
+            ),
+        )
+        .scalar_subquery()
+    )
+    rows = await session.execute(
+        select(CourseOffering, Course, AcademicPeriod, Level, enrolled)
+        .join(Course, Course.id == CourseOffering.course_id)
+        .join(AcademicPeriod, AcademicPeriod.id == CourseOffering.academic_period_id)
+        .join(Level, Level.id == CourseOffering.level_id)
+        .where(CourseOffering.id.in_(scope.assigned_offering_ids))
+        .order_by(AcademicPeriod.start_date.desc(), Course.code)
+    )
+    return DataList(
+        data=[
+            TeachingOut(
+                offering_id=offering.id,
+                course_id=course.id,
+                course_code=course.code,
+                course_name=course.name,
+                section_code=offering.section_code,
+                academic_period_id=period.id,
+                period_name=period.name,
+                period_type=str(period.period_type),
+                level_name=level.name,
+                enrolled=count,
+                can_enter_marks=bool(offering.assessment_scheme_id and offering.grading_scale_id),
+            )
+            for offering, course, period, level, count in rows.all()
         ]
     )

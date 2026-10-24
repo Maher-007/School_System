@@ -585,6 +585,24 @@ async def sign_off(
 # ── Reading ─────────────────────────────────────────────────────────────────
 
 
+async def list_batches(
+    session: AsyncSession,
+    scope: AccessScope,
+    *,
+    academic_period_id: uuid.UUID | None = None,
+    class_group_id: uuid.UUID | None = None,
+) -> list[ReportCardBatch]:
+    """Existing batches, so an administrator can return to one without rebuilding it."""
+    _require_institution(scope)
+    stmt = select(ReportCardBatch)
+    if academic_period_id:
+        stmt = stmt.where(ReportCardBatch.academic_period_id == academic_period_id)
+    if class_group_id:
+        stmt = stmt.where(ReportCardBatch.class_group_id == class_group_id)
+    rows = await session.scalars(stmt.order_by(ReportCardBatch.created_at.desc()).limit(200))
+    return list(rows.all())
+
+
 async def list_for_batch(
     session: AsyncSession, scope: AccessScope, batch_id: uuid.UUID
 ) -> list[ReportCard]:
