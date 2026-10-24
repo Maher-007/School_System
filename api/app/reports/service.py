@@ -31,11 +31,13 @@ from app.auth.scope import AccessScope
 from app.common.problem import ProblemError
 from app.models.academic import (
     AcademicPeriod,
+    AcademicYear,
     ClassGroup,
     ClassGroupEnrollment,
     Course,
     CourseOffering,
     CourseOfferingTeacher,
+    Level,
 )
 from app.models.enums import (
     AccessCondition,
@@ -687,6 +689,48 @@ async def read_own_card(
     return card
 
 
+async def describe(
+    session: AsyncSession, cards: list[ReportCard]
+) -> list[schemas.ReportCardSummaryOut]:
+    """Cards with the names of their term, year, level and class.
+
+    Three lookups for the whole list rather than three per card.
+    """
+    period_ids = {c.academic_period_id for c in cards}
+    group_ids = {c.class_group_id for c in cards if c.class_group_id}
+    periods = {
+        p.id: (p, y)
+        for p, y in (
+            await session.execute(
+                select(AcademicPeriod, AcademicYear)
+                .join(AcademicYear, AcademicYear.id == AcademicPeriod.academic_year_id)
+                .where(AcademicPeriod.id.in_(period_ids))
+            )
+        ).all()
+    }
+    levels = {
+        level.id: level.name
+        for level in (
+            await session.scalars(select(Level).where(Level.id.in_({c.level_id for c in cards})))
+        ).all()
+    }
+    groups = {
+        g.id: g.name
+        for g in (await session.scalars(select(ClassGroup).where(ClassGroup.id.in_(group_ids)))).all()
+    }
+
+    described = []
+    for card in cards:
+        period, year = periods.get(card.academic_period_id, (None, None))
+        summary = schemas.ReportCardSummaryOut.model_validate(card)
+        summary.period_name = period.name if period else None
+        summary.academic_year_name = year.name if year else None
+        summary.level_name = levels.get(card.level_id)
+        summary.class_name = groups.get(card.class_group_id) if card.class_group_id else None
+        described.append(summary)
+    return described
+
+
 async def _card_view(
     session: AsyncSession, card_id: uuid.UUID, *, published_only: bool
 ) -> schemas.ReportCardOut:
@@ -723,7 +767,7 @@ async def _card_view(
     for component in components:
         by_line.setdefault(component.report_card_line_id, []).append(component)
 
-    summary = schemas.ReportCardSummaryOut.model_validate(card)
+    (summary,) = await describe(session, [card])
     return schemas.ReportCardOut(
         **summary.model_dump(),
         student=schemas.CardStudentOut(

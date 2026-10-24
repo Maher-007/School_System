@@ -27,8 +27,8 @@ ANY = AccessCondition.ANY_IN_SCOPE
 router = APIRouter(tags=["report cards"])
 
 
-def _cards(rows) -> DataList[schemas.ReportCardSummaryOut]:
-    return DataList(data=[schemas.ReportCardSummaryOut.model_validate(r) for r in rows])
+async def _cards(session: SessionDep, rows) -> DataList[schemas.ReportCardSummaryOut]:
+    return DataList(data=await service.describe(session, rows))
 
 
 # ── Administrators ──────────────────────────────────────────────────────────
@@ -63,7 +63,7 @@ async def list_in_batch(
     session: SessionDep,
     scope: Annotated[AccessScope, Depends(require_permission("reports.read", ANY))],
 ) -> DataList[schemas.ReportCardSummaryOut]:
-    return _cards(await service.list_for_batch(session, scope, batch_id))
+    return await _cards(session, await service.list_for_batch(session, scope, batch_id))
 
 
 @router.post("/report-card-batches/{batch_id}/review")
@@ -124,7 +124,7 @@ async def my_report_cards(
         AccessScope, Depends(require_permission("reports.read", AccessCondition.SELF))
     ],
 ) -> DataList[schemas.ReportCardSummaryOut]:
-    return _cards(await service.list_own(session, scope))
+    return await _cards(session, await service.list_own(session, scope))
 
 
 @router.get("/me/report-cards/{card_id}")
@@ -146,7 +146,7 @@ async def child_report_cards(
         AccessScope, Depends(require_permission("reports.read", AccessCondition.LINKED_CHILD))
     ],
 ) -> DataList[schemas.ReportCardSummaryOut]:
-    return _cards(await service.list_for_child(session, scope, student_id))
+    return await _cards(session, await service.list_for_child(session, scope, student_id))
 
 
 @router.get("/me/children/report-cards/{card_id}")

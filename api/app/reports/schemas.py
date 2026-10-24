@@ -82,6 +82,13 @@ class ReportCardSummaryOut(CamelModel):
     status: str
     version: int
 
+    #: Names, so a card can say "Term 1, 2026/2027, JHS 2A". A parent cannot
+    #: look these up separately: the academic structure is not theirs to read.
+    period_name: str | None = Field(default=None, serialization_alias="periodName")
+    academic_year_name: str | None = Field(default=None, serialization_alias="academicYearName")
+    level_name: str | None = Field(default=None, serialization_alias="levelName")
+    class_name: str | None = Field(default=None, serialization_alias="className")
+
     subjects_count: int = Field(serialization_alias="subjectsCount")
     total_score_sum: Number | None = Field(serialization_alias="totalScoreSum")
     overall_average: Number | None = Field(serialization_alias="overallAverage")

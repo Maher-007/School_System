@@ -382,12 +382,18 @@ class TestWhoMayReadAPublishedCard:
         data = response.json()["data"]
         assert [c["studentId"] for c in data] == [setup.pupils["Ama"]]
         assert data[0]["status"] == "PUBLISHED"
+        # Named, because a parent cannot look the term or class up themselves.
+        assert data[0]["periodName"] == "Term 1"
+        assert data[0]["className"] == "1A"
+        assert data[0]["levelName"] == "Harness level"
+        assert data[0]["academicYearName"]
 
         full = await client.get(
             f"{API}/me/children/report-cards/{data[0]['id']}", headers=setup.ama_mother
         )
         assert full.status_code == 200, full.text
         assert full.json()["lines"][0]["totalScore"] == 70
+        assert full.json()["periodName"] == "Term 1"
 
     async def test_refuses_another_parents_child_with_404_not_403(self, client, setup):
         # The single most important assertion in this file.
