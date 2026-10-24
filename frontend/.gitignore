@@ -1,0 +1,4 @@
+# Playwright output: screenshots and traces of failed runs
+test-results/
+playwright-report/
+blob-report/

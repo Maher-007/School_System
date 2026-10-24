@@ -36,10 +36,12 @@ chatbot retrieval (D6) — both sit behind adapters and block nothing.
 scripts\start-backend.cmd          API on http://localhost:3001, docs at /docs (Supabase)
 scripts\start-backend-local.cmd    the same against the local Docker database
 scripts\stop-backend.cmd           stop it
+scripts\start-frontend.cmd         the app on http://localhost:5190 (start the API first)
 ```
 
-Both are safe to run again: they restart the server. They print the development accounts
-you can sign in with.
+The backend scripts are safe to run again: they restart the server. They print the
+development accounts you can sign in with. The frontend runs in its own window; close the
+window to stop it. See [frontend/README.md](frontend/README.md) for its tests.
 
 ## Layout
 

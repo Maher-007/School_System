@@ -1,0 +1,13 @@
+/**
+ * Where the API lives.
+ *
+ * Empty by default: the app calls `/api/v1/...` on its own origin, which the
+ * Vite dev server forwards to the API. In production the same holds behind one
+ * domain. Set VITE_API_ORIGIN only if the API is served from somewhere else,
+ * and then add that origin's frontend to the API's CORS_ORIGINS.
+ */
+export const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN ?? '').replace(/\/$/, '');
+
+export const API_BASE = `${API_ORIGIN}/api/v1`;
+
+export const APP_NAME = 'School Management System';
