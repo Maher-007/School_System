@@ -39,7 +39,7 @@ from app.auth.scope import AccessScope
 from app.auth.tokens import read_access_token
 from app.common.problem import ProblemError
 from app.db import get_session
-from app.models.enums import AccessCondition, BaseRole
+from app.models.enums import AccessCondition, BaseRole, ScopeType
 from app.models.identity import AuthSession, Permission, Role, RolePermission, User, UserRoleAssignment
 from app.models.people import StudentGuardian
 
@@ -113,7 +113,15 @@ async def current_identity(
     auth_session = await session.scalar(
         select(AuthSession).where(AuthSession.id == claims.session_id)
     )
-    if auth_session is None or auth_session.revoked_at is not None:
+    # The session must belong to the user the token names. The signature
+    # already vouches for that pairing, so this only matters if the signing
+    # secret is ever exposed — and then it is what stops a forged token from
+    # riding somebody else's live session.
+    if (
+        auth_session is None
+        or auth_session.revoked_at is not None
+        or auth_session.user_id != claims.user_id
+    ):
         raise ProblemError("NOT_AUTHENTICATED", "Your session has ended. Please sign in again.")
     if auth_session.expires_at <= now:
         raise ProblemError("NOT_AUTHENTICATED", "Your session has expired. Please sign in again.")
@@ -156,7 +164,13 @@ async def _resolve_assignment(
         .order_by(UserRoleAssignment.created_at.asc())
     )
     assignments = list((await session.scalars(stmt)).all())
-    live = [a for a in assignments if a.expires_at is None or a.expires_at > now]
+    # A role switched off (``roles.is_active = false``) grants nothing, even
+    # to assignments made while it was on.
+    live = [
+        a
+        for a in assignments
+        if (a.expires_at is None or a.expires_at > now) and a.role.is_active
+    ]
 
     if not live:
         # Authenticated but holding nothing. Distinct from "not signed in",
@@ -268,7 +282,7 @@ def _has_fresh_step_up(auth_session: AuthSession) -> bool:
 
 
 def require_permission(
-    code: PermissionCode, condition: AccessCondition
+    code: PermissionCode, condition: AccessCondition, *, narrows_scope: bool = False
 ) -> Callable[..., object]:
     """The dependency a guarded route declares.
 
@@ -276,6 +290,14 @@ def require_permission(
     policies, and hands back the ``AccessScope`` the repository needs. The
     route names the permission and the condition it was written for; both are
     checked, and a mismatch is refused.
+
+    ``narrows_scope``: an ADMIN role may be scoped to one level, faculty or
+    department. ANY_IN_SCOPE then means "anything in THAT part", and only a
+    route whose service actually filters by the scope may serve it. Routes
+    say so with ``narrows_scope=True``; every other ANY_IN_SCOPE route serves
+    institution-wide administrators only. Found in review: most routes ignored
+    the scope, so a level-scoped administrator would have had the whole
+    school. Refusing by default means a new route cannot repeat that.
     """
     if code not in PERMISSIONS_BY_CODE:
         # Raised at import time, so a bad code cannot reach production as a
@@ -300,6 +322,17 @@ def require_permission(
 
         if grant.access_condition is not condition:
             raise ProblemError.permission_denied("use this endpoint in your current role")
+
+        if (
+            condition is AccessCondition.ANY_IN_SCOPE
+            and identity.assignment.scope_type is not ScopeType.INSTITUTION
+            and not narrows_scope
+        ):
+            raise ProblemError(
+                "PERMISSION_DENIED",
+                "This is available to institution-wide administrators only for now. Your role "
+                "covers part of the institution.",
+            )
 
         # Financial permissions require an enrolled second factor whatever the
         # role's own policy says (brief §17A).

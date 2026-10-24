@@ -11,7 +11,7 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import hashing, tokens
@@ -21,6 +21,7 @@ from app.models.identity import (
     AuthSession,
     LoginAttempt,
     RefreshToken,
+    Role,
     User,
     UserRoleAssignment,
 )
@@ -30,6 +31,10 @@ from app.models.identity import (
 #: attempt into a denial of service against the real person.
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT = dt.timedelta(minutes=15)
+
+#: How long after a refresh token is used a second use is taken for the same
+#: browser racing itself rather than for theft. See ``_refuse_reuse``.
+REFRESH_REUSE_GRACE = dt.timedelta(seconds=30)
 
 
 async def _persist_then_raise(session: AsyncSession, problem: ProblemError) -> None:
@@ -106,10 +111,50 @@ async def _apply_failed_attempt(session: AsyncSession, user: User) -> None:
         user.failed_login_count = 0
 
 
+async def _recent_failures(session: AsyncSession, identifier: str) -> int:
+    """Failed sign-ins for this IDENTIFIER in the lockout window.
+
+    Counted whether or not an account exists. Locking only real accounts made
+    the lock itself an oracle: six wrong passwords, and ACCOUNT_LOCKED meant
+    the phone number was registered while BAD_CREDENTIALS meant it was not.
+    Now an unknown number locks after the same five failures.
+    """
+    since = dt.datetime.now(dt.UTC) - LOCKOUT
+    count = await session.scalar(
+        select(func.count())
+        .select_from(LoginAttempt)
+        .where(
+            LoginAttempt.identifier_hash == hashing.hash_identifier(identifier),
+            LoginAttempt.outcome == LoginOutcome.BAD_CREDENTIALS,
+            LoginAttempt.created_at > since,
+        )
+    )
+    return count or 0
+
+
 async def login(
     session: AsyncSession, *, identifier: str, password: str, context: RequestContext
 ) -> IssuedSession:
     user = await _find_by_identifier(session, identifier)
+
+    locked = await _recent_failures(session, identifier) >= MAX_FAILED_ATTEMPTS or (
+        user is not None and user.is_locked
+    )
+    if locked:
+        # The same slow check as a real attempt, so a locked account and a
+        # locked unknown number take the same time to refuse.
+        await hashing.verify_password_async(hashing.DUMMY_HASH, password)
+        await _record_attempt(
+            session,
+            identifier=identifier,
+            user_id=user.id if user else None,
+            context=context,
+            outcome=LoginOutcome.LOCKED,
+        )
+        await _persist_then_raise(
+            session,
+            ProblemError("ACCOUNT_LOCKED", "Too many failed sign-in attempts. Please wait a few minutes and try again."),
+        )
 
     if user is None or user.password_hash is None:
         await _record_attempt(
@@ -122,26 +167,13 @@ async def login(
         # Argon2 is deliberately slow, so returning here without verifying
         # would make "no such account" measurably faster than "wrong
         # password" — and that difference alone enumerates who has an account.
-        hashing.verify_password(hashing.DUMMY_HASH, password)
+        await hashing.verify_password_async(hashing.DUMMY_HASH, password)
         await _persist_then_raise(
             session,
             ProblemError("BAD_CREDENTIALS", "That phone number or password is not correct."),
         )
 
-    if user.is_locked:
-        await _record_attempt(
-            session,
-            identifier=identifier,
-            user_id=user.id,
-            context=context,
-            outcome=LoginOutcome.LOCKED,
-        )
-        await _persist_then_raise(
-            session,
-            ProblemError("ACCOUNT_LOCKED", "Too many failed sign-in attempts. Please wait a few minutes and try again."),
-        )
-
-    if not hashing.verify_password(user.password_hash, password):
+    if not await hashing.verify_password_async(user.password_hash, password):
         await _record_attempt(
             session,
             identifier=identifier,
@@ -171,7 +203,7 @@ async def login(
     # The password was right, so this is the one moment the plaintext is
     # available to re-hash with if the parameters have since been raised.
     if hashing.needs_rehash(user.password_hash):
-        user.password_hash = hashing.hash_password(password)
+        user.password_hash = await hashing.hash_password_async(password)
 
     user.failed_login_count = 0
     user.locked_until = None
@@ -194,11 +226,17 @@ async def create_session(
     now = dt.datetime.now(dt.UTC)
     refresh_expires = tokens.refresh_token_expires_at()
 
+    # A LIVE assignment of an ACTIVE role: the same test the request
+    # dependency applies, so a fresh token never names an assignment that the
+    # very next request would refuse.
     assignment = await session.scalar(
         select(UserRoleAssignment)
+        .join(Role, Role.id == UserRoleAssignment.role_id)
         .where(
             UserRoleAssignment.user_id == user.id,
             UserRoleAssignment.revoked_at.is_(None),
+            UserRoleAssignment.expires_at.is_(None) | (UserRoleAssignment.expires_at > now),
+            Role.is_active.is_(True),
         )
         .order_by(UserRoleAssignment.created_at.asc())
     )
@@ -258,24 +296,28 @@ async def rotate_refresh_token(
         raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.")
 
     if stored.used_at is not None or stored.revoked_at is not None:
-        await revoke_session(
-            session,
-            session_id=stored.session_id,
-            reason=SessionRevokeReason.REFRESH_REUSE_DETECTED,
-        )
-        # The revocation MUST outlive this exception. Raising without
-        # committing would mean theft was detected and then undone by the
-        # rollback — the loudest possible signal, acted on by nobody.
-        await _persist_then_raise(
-            session,
-            ProblemError(
-                "NOT_AUTHENTICATED",
-                "Your session has ended for security reasons. Please sign in again.",
-            ),
-        )
+        await _refuse_reuse(session, stored, now)
 
     if stored.expires_at <= now:
         raise ProblemError("NOT_AUTHENTICATED", "Your session has expired. Please sign in again.")
+
+    # CLAIM THE TOKEN ATOMICALLY. Checking ``used_at`` and setting it later let
+    # two refreshes sent at the same moment both pass the check and both mint
+    # a new token: two live chains from one, and reuse detection never fired.
+    # The conditional UPDATE lets exactly one of them win.
+    claimed = await session.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.id == stored.id,
+            RefreshToken.used_at.is_(None),
+            RefreshToken.revoked_at.is_(None),
+        )
+        .values(used_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if claimed.rowcount == 0:
+        await session.refresh(stored)
+        await _refuse_reuse(session, stored, now)
 
     auth_session = await session.scalar(
         select(AuthSession).where(AuthSession.id == stored.session_id)
@@ -288,8 +330,6 @@ async def rotate_refresh_token(
     )
     if user is None:
         raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.")
-
-    stored.used_at = now
 
     replacement = hashing.generate_token()
     new_token = RefreshToken(
@@ -316,6 +356,40 @@ async def rotate_refresh_token(
         refresh_token=replacement,
         refresh_expires_at=auth_session.expires_at,
         expires_in=tokens.access_token_expires_in(),
+    )
+
+
+async def _refuse_reuse(session: AsyncSession, stored: RefreshToken, now: dt.datetime) -> None:
+    """A token presented twice. Theft, unless it is the same browser twice.
+
+    Two tabs of one browser refreshing at the same moment both send the same
+    cookie; the first rotates it and the browser keeps the new one. The second
+    is refused WITHOUT ending the session, and its next attempt carries the
+    new cookie. Outside that short window a second use means the token was
+    copied, and the whole session ends: the attacker and the real user cannot
+    be told apart, so both are signed out.
+    """
+    if (
+        stored.revoked_at is None
+        and stored.used_at is not None
+        and now - stored.used_at <= REFRESH_REUSE_GRACE
+    ):
+        raise ProblemError("NOT_AUTHENTICATED", "Please try again.")
+
+    await revoke_session(
+        session,
+        session_id=stored.session_id,
+        reason=SessionRevokeReason.REFRESH_REUSE_DETECTED,
+    )
+    # The revocation MUST outlive this exception. Raising without committing
+    # would mean theft was detected and then undone by the rollback — the
+    # loudest possible signal, acted on by nobody.
+    await _persist_then_raise(
+        session,
+        ProblemError(
+            "NOT_AUTHENTICATED",
+            "Your session has ended for security reasons. Please sign in again.",
+        ),
     )
 
 
@@ -402,7 +476,7 @@ async def step_up(
             ProblemError("ACCOUNT_LOCKED", "Too many failed attempts. Please wait a few minutes and try again."),
         )
 
-    if not hashing.verify_password(user.password_hash, password):
+    if not await hashing.verify_password_async(user.password_hash, password):
         await _record_attempt(
             session,
             identifier=identifier,

@@ -52,6 +52,10 @@ def get_engine() -> AsyncEngine:
         _engine = create_async_engine(
             settings.async_database_url,
             echo=False,
+            # A database error carries the statement's VALUES into its message,
+            # and from there into the log: phone numbers, password hashes.
+            # Hidden, the log still shows which statement failed.
+            hide_parameters=True,
             pool_pre_ping=True,
             # A modest pool: this is one API process in front of one Postgres,
             # and an oversized pool turns a slow query into an outage by

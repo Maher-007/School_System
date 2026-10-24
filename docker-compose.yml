@@ -19,8 +19,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-sms}
       # Deterministic collation, so ORDER BY does not drift between machines.
       POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    # 127.0.0.1 only. Published on every interface, anyone on the same
+    # network (a cafe's Wi-Fi) could connect, and the default password is
+    # printed in this file.
     ports:
-      - "${POSTGRES_HOST_PORT:-5433}:5432"
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/prisma/init:/docker-entrypoint-initdb.d:ro
@@ -38,8 +41,9 @@ services:
     container_name: sms-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    # 127.0.0.1 only, for the same reason: this Redis has no password at all.
     ports:
-      - "${REDIS_HOST_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:

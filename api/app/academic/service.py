@@ -693,11 +693,15 @@ async def list_students(
             )
         )
     if search:
-        pattern = f"%{search}%"
+        # The caller's text is matched LITERALLY. Unescaped, "%" and "_" are
+        # wildcards, so a search for "_" matched every pupil and "%a%b%c%"
+        # turned one request into a costly pattern scan.
+        literal = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{literal}%"
         stmt = stmt.where(
-            Student.admission_number.ilike(pattern)
-            | User.first_name.ilike(pattern)
-            | User.last_name.ilike(pattern)
+            Student.admission_number.ilike(pattern, escape="\\")
+            | User.first_name.ilike(pattern, escape="\\")
+            | User.last_name.ilike(pattern, escape="\\")
         )
 
     rows = await session.execute(stmt.order_by(Student.admission_number).limit(limit))

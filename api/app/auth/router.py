@@ -11,13 +11,15 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Cookie, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 from pydantic import BaseModel, Field
 
 from app.auth import service, tokens
 from app.auth.dependencies import IdentityDep, SessionDep
 from app.auth.service import RequestContext
+from app.common import ratelimit
 from app.common.problem import ProblemError
+from app.config import get_settings
 from app.models.enums import SessionRevokeReason
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -70,7 +72,22 @@ def _clear_refresh_cookie(response: Response) -> None:
     )
 
 
-@router.post("/login", status_code=status.HTTP_200_OK)
+def _require_known_origin(request: Request) -> None:
+    """Refresh is the one route authenticated by a cookie alone.
+
+    SameSite=strict already stops another site's page from sending that
+    cookie. Checking ``Origin`` as well covers browsers that do not honour
+    SameSite. A request with no Origin is not from a browser page at all, and
+    has no cookie to borrow, so it is allowed.
+    """
+    origin = request.headers.get("origin")
+    if origin is not None and origin not in get_settings().cors_origin_list:
+        raise ProblemError("PERMISSION_DENIED", "This request did not come from the school's app.")
+
+
+@router.post(
+    "/login", status_code=status.HTTP_200_OK, dependencies=[Depends(ratelimit.limit_login)]
+)
 async def login(
     body: LoginRequest,
     request: Request,
@@ -90,13 +107,16 @@ async def login(
     return TokenResponse(access_token=issued.access_token, expires_in=issued.expires_in)
 
 
-@router.post("/refresh", status_code=status.HTTP_200_OK)
+@router.post(
+    "/refresh", status_code=status.HTTP_200_OK, dependencies=[Depends(ratelimit.limit_refresh)]
+)
 async def refresh(
     request: Request,
     response: Response,
     session: SessionDep,
     sms_refresh: Annotated[str | None, Cookie()] = None,
 ) -> TokenResponse:
+    _require_known_origin(request)
     if not sms_refresh:
         raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.")
 
@@ -160,7 +180,9 @@ class StepUpResponse(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-@router.post("/step-up", status_code=status.HTTP_200_OK)
+@router.post(
+    "/step-up", status_code=status.HTTP_200_OK, dependencies=[Depends(ratelimit.limit_step_up)]
+)
 async def step_up(
     body: StepUpRequest,
     request: Request,

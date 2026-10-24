@@ -18,11 +18,17 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
+from dotenv import dotenv_values
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _DURATION = re.compile(r"^(\d+)([smhd])$")
+_ORIGIN = re.compile(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?")
+#: Words that mark a value as an example rather than a secret.
+_PLACEHOLDER_MARKERS = (
+    "dev_only", "change-me", "change_me", "changeme", "replace-me", "example", "placeholder",
+)
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86_400}
 
 
@@ -83,12 +89,63 @@ class Settings(BaseSettings):
     institution_timezone: str = "Africa/Accra"
     cors_origins: str = "http://localhost:5173"
 
+    #: Off only in the test suite, which signs in hundreds of times a minute
+    #: from one address. The rate-limit tests switch it back on.
+    rate_limit_enabled: bool = True
+
     @field_validator("database_url")
     @classmethod
     def _must_be_postgres(cls, value: str) -> str:
         if not value.startswith(("postgres://", "postgresql://", "postgresql+asyncpg://")):
             raise ValueError("DATABASE_URL must be a PostgreSQL connection string.")
         return value
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _exact_origins_only(cls, value: str) -> str:
+        """Each origin spelled out exactly; never a wildcard.
+
+        Credentials are allowed (the refresh cookie needs them), and with
+        credentials on, Starlette answers ``*`` by echoing whatever origin
+        asked. Any website could then call /auth/refresh from a signed-in
+        user's browser and read the access token it returns.
+        """
+        for origin in (o.strip() for o in value.split(",") if o.strip()):
+            if not _ORIGIN.fullmatch(origin):
+                raise ValueError(
+                    f"CORS_ORIGINS entry {origin!r} must be a scheme and host such as "
+                    "https://school.example.com, with no path and no wildcard."
+                )
+        return value
+
+    def insecure_secrets(self) -> list[str]:
+        """The names of secrets still holding a published value.
+
+        A secret copied from .env.example is known to everyone who can read
+        the repository: they could sign their own access tokens. Compared by
+        value, so no secret is ever written into this file.
+        """
+        example_path = REPO_ROOT / ".env.example"
+        published = dotenv_values(example_path) if example_path.exists() else {}
+        found = []
+        for env_name, value in (
+            ("JWT_ACCESS_SECRET", self.jwt_access_secret),
+            ("JWT_REFRESH_SECRET", self.jwt_refresh_secret),
+            ("CODE_HASH_PEPPER", self.code_hash_pepper),
+        ):
+            lowered = value.lower()
+            if value == published.get(env_name) or any(m in lowered for m in _PLACEHOLDER_MARKERS):
+                found.append(env_name)
+        return found
+
+    @property
+    def docs_enabled(self) -> bool:
+        """Interactive docs everywhere but production.
+
+        The docs list every route and every field; in production that is a
+        map handed to whoever asks.
+        """
+        return not self.is_production
 
     @model_validator(mode="after")
     def _choose_database(self) -> "Settings":

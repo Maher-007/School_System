@@ -79,6 +79,9 @@ def assert_is_test_database(url: str) -> None:
 os.environ["DATABASE_URL"] = _test_database_url().replace("postgresql+asyncpg://", "postgresql://")
 # A shell left in -Local mode must not swap the dev database in underneath.
 os.environ["SMS_DATABASE"] = "default"
+# The suite signs in hundreds of times a minute from one address. The
+# rate-limit tests switch limiting back on for themselves.
+os.environ["RATE_LIMIT_ENABLED"] = "false"
 assert_is_test_database(_test_database_url())
 
 from app.config import get_settings  # noqa: E402
@@ -158,6 +161,8 @@ async def make_user(db: AsyncSession):
         *,
         password: str = TEST_PASSWORD,
         status: UserStatus = UserStatus.ACTIVE,
+        scope_type: ScopeType = ScopeType.INSTITUTION,
+        scope_id: uuid.UUID | None = None,
     ) -> tuple[User, str]:
         suffix = str(uuid.uuid4().int)[:9]
         phone = f"+23320{suffix[:7]}"
@@ -180,8 +185,8 @@ async def make_user(db: AsyncSession):
             UserRoleAssignment(
                 user_id=user.id,
                 role_id=role.id,
-                scope_type=ScopeType.INSTITUTION,
-                scope_id=None,
+                scope_type=scope_type,
+                scope_id=scope_id,
                 granted_by=user.id,
             )
         )

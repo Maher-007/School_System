@@ -186,6 +186,18 @@ if [ "$LEAKS" != "0" ]; then
 fi
 echo "   0 grants to anon/authenticated — the REST API is closed"
 
+# The second lock (migration 20261024090000): RLS on, no policies, so even a
+# grant that comes back later reads nothing.
+NO_RLS="$(run_psql "$SUPABASE_URL" -tAc "
+  SELECT count(*)
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relrowsecurity;")"
+if [ "$NO_RLS" != "0" ]; then
+  echo "   $NO_RLS tables have row level security OFF." >&2
+  exit 1
+fi
+echo "   row level security on for every table"
+
 TABLES="$(run_psql "$SUPABASE_URL" -tAc \
   "SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations';")"
 PERMS="$(run_psql "$SUPABASE_URL" -tAc "SELECT count(*) FROM permissions;")"

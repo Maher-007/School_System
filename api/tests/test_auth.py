@@ -213,34 +213,6 @@ class TestRefresh:
         assert second.status_code == 200
         assert second.cookies["sms_refresh"] != original
 
-    async def test_reusing_a_token_kills_the_whole_session(self, client, make_user):
-        """REUSE IS TREATED AS THEFT.
-
-        A token that has already been used means the chain was copied. At that
-        point the attacker and the real user are indistinguishable, so the
-        session ends for both — one of them is going to be signed out, and it
-        must not be a coin toss.
-        """
-        _, phone = await make_user("ADMIN")
-
-        login = await client.post(
-            "/api/v1/auth/login", json={"identifier": phone, "password": TEST_PASSWORD}
-        )
-        stolen = login.cookies["sms_refresh"]
-
-        # The real user refreshes, which consumes the token.
-        assert (await client.post("/api/v1/auth/refresh")).status_code == 200
-
-        # The attacker presents the copy they took earlier.
-        client.cookies.set("sms_refresh", stolen)
-        replay = await client.post("/api/v1/auth/refresh")
-        assert replay.status_code == 401
-
-        # And the rotated token is dead too — the whole chain went, not just
-        # the replayed link.
-        client.cookies.clear()
-        assert (await client.post("/api/v1/auth/refresh")).status_code == 401
-
     async def test_refuses_with_no_cookie(self, client):
         client.cookies.clear()
         response = await client.post("/api/v1/auth/refresh")

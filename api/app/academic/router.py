@@ -83,7 +83,7 @@ async def create_year(
 @router.get("/academic-years/current")
 async def current_year(
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY, narrows_scope=True))],
 ) -> schemas.AcademicYearOut:
     return schemas.AcademicYearOut.model_validate(await structure.current_year(session, scope))
 
@@ -103,7 +103,7 @@ async def set_current_year(
 @router.get("/academic-periods/current")
 async def current_period(
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY, narrows_scope=True))],
     level_id: Annotated[uuid.UUID, Query(alias="levelId")],
 ) -> schemas.AcademicPeriodOut:
     """The term or semester covering today, in the institution's timezone."""
@@ -117,7 +117,7 @@ async def change_period_status(
     period_id: uuid.UUID,
     body: schemas.PeriodStatusChange,
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("academic_years.manage", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("academic_years.manage", ANY, narrows_scope=True))],
 ) -> schemas.AcademicPeriodOut:
     return schemas.AcademicPeriodOut.model_validate(
         await structure.change_period_status(session, scope, period_id, body)
@@ -174,7 +174,7 @@ async def create_course(
 async def get_course(
     course_id: uuid.UUID,
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY, narrows_scope=True))],
 ) -> schemas.CourseOut:
     return schemas.CourseOut.model_validate(await structure.get_course(session, scope, course_id))
 
@@ -184,7 +184,7 @@ async def update_course(
     course_id: uuid.UUID,
     body: schemas.UpdateCourse,
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("courses.manage", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("courses.manage", ANY, narrows_scope=True))],
 ) -> schemas.CourseOut:
     return schemas.CourseOut.model_validate(
         await structure.update_course(session, scope, course_id, body)
@@ -197,7 +197,7 @@ async def update_course(
 @router.get("/class-groups")
 async def list_class_groups(
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY, narrows_scope=True))],
     academic_year_id: Annotated[uuid.UUID | None, Query(alias="academicYearId")] = None,
     level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
     year_group_id: Annotated[uuid.UUID | None, Query(alias="yearGroupId")] = None,
@@ -220,7 +220,7 @@ async def list_class_groups(
 async def get_class_group(
     class_group_id: uuid.UUID,
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY, narrows_scope=True))],
 ) -> schemas.ClassGroupOut:
     return schemas.ClassGroupOut.model_validate(
         await structure.get_class_group(session, scope, class_group_id)
@@ -231,7 +231,7 @@ async def get_class_group(
 async def create_class_group(
     body: schemas.CreateClassGroup,
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.manage", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.manage", ANY, narrows_scope=True))],
 ) -> schemas.ClassGroupOut:
     return schemas.ClassGroupOut.model_validate(
         await structure.create_class_group(session, scope, body)
@@ -243,7 +243,7 @@ async def update_class_group(
     class_group_id: uuid.UUID,
     body: schemas.UpdateClassGroup,
     session: SessionDep,
-    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.manage", ANY))],
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.manage", ANY, narrows_scope=True))],
 ) -> schemas.ClassGroupOut:
     return schemas.ClassGroupOut.model_validate(
         await structure.update_class_group(session, scope, class_group_id, body)

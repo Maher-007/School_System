@@ -171,7 +171,7 @@ $fastapiLog = Join-Path $Logs 'fastapi.log'
 # here cannot silently override the file. -Local passes one setting, the
 # NAME of the choice, never a connection string: the password stays in .env.
 $choose = if ($Local) { 'set "SMS_DATABASE=local" && ' } else { '' }
-Start-Detached "`"$env:ComSpec`" /c `"$choose`"$python`" -m uvicorn app.main:app --host 127.0.0.1 --port 3001 > `"$fastapiLog`" 2>&1`"" (Join-Path $Root 'api')
+Start-Detached "`"$env:ComSpec`" /c `"$choose`"$python`" -m uvicorn app.main:app --host 127.0.0.1 --port 3001 --no-server-header > `"$fastapiLog`" 2>&1`"" (Join-Path $Root 'api')
 
 if (-not (Wait-Until 90 { Test-Ready 'http://127.0.0.1:3001/readyz' })) {
     Warn 'FastAPI did not become ready. Last lines of logs\fastapi.log:'

@@ -28,6 +28,8 @@ ProblemCode = Literal[
     "VERSION_CONFLICT",
     "UNPROCESSABLE",
     "RATE_LIMITED",
+    "PAYLOAD_TOO_LARGE",
+    "LENGTH_REQUIRED",
     "INTERNAL_ERROR",
 ]
 
@@ -44,6 +46,8 @@ PROBLEM_STATUS: dict[str, int] = {
     "VERSION_CONFLICT": 409,
     "UNPROCESSABLE": 422,
     "RATE_LIMITED": 429,
+    "PAYLOAD_TOO_LARGE": 413,
+    "LENGTH_REQUIRED": 411,
     "INTERNAL_ERROR": 500,
 }
 
@@ -60,6 +64,8 @@ PROBLEM_TITLE: dict[str, str] = {
     "VERSION_CONFLICT": "Someone else changed this first",
     "UNPROCESSABLE": "That cannot be processed",
     "RATE_LIMITED": "Too many requests",
+    "PAYLOAD_TOO_LARGE": "That request is too large",
+    "LENGTH_REQUIRED": "That request must say how large it is",
     "INTERNAL_ERROR": "Something went wrong",
 }
 
@@ -93,11 +99,14 @@ class ProblemError(Exception):
         detail: str,
         *,
         errors: list[FieldError] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(detail)
         self.code = code
         self.detail = detail
         self.errors = errors or []
+        #: Sent with the response — ``Retry-After`` on a 429, for instance.
+        self.headers = headers or {}
 
     @property
     def status(self) -> int:

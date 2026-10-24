@@ -20,6 +20,7 @@ versions.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import secrets
@@ -63,6 +64,21 @@ def verify_password(stored_hash: str, plaintext: str) -> bool:
         return True
     except (VerifyMismatchError, InvalidHashError):
         return False
+
+
+async def verify_password_async(stored_hash: str, plaintext: str) -> bool:
+    """``verify_password`` on a worker thread.
+
+    Argon2 is 50-150 ms of CPU by design. Run on the event loop, every sign-in
+    attempt froze every other request for that long, which made a burst of
+    sign-ins a cheap way to stall the whole API. The C library releases the
+    GIL, so on a thread the hashing runs alongside other requests.
+    """
+    return await asyncio.to_thread(verify_password, stored_hash, plaintext)
+
+
+async def hash_password_async(plaintext: str) -> str:
+    return await asyncio.to_thread(hash_password, plaintext)
 
 
 def needs_rehash(stored_hash: str) -> bool:

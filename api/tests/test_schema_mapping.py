@@ -68,3 +68,25 @@ async def test_every_enum_has_exactly_the_database_values(db):
             mismatched[pg_name] = {"database": database, "python": [m.value for m in python_enum]}
 
     assert mismatched == {}
+
+
+async def test_every_table_has_row_level_security_on(db):
+    """The second lock behind the revoked grants on Supabase.
+
+    With RLS on and no policies, Supabase's public HTTP roles read nothing
+    even if a grant comes back. The API is unaffected: it connects as the
+    tables' owner. A migration that adds a table must enable it too — see
+    20261024090000_enable_row_level_security.
+    """
+    unprotected = (
+        await db.scalars(
+            text(
+                "SELECT c.relname FROM pg_class c "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') "
+                "AND NOT c.relrowsecurity ORDER BY 1"
+            )
+        )
+    ).all()
+
+    assert list(unprotected) == []

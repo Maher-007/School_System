@@ -75,8 +75,21 @@ def read_access_token(token: str) -> AccessTokenClaims:
     """
     settings = get_settings()
     try:
-        payload = jwt.decode(token, settings.jwt_access_secret, algorithms=[_ALGORITHM])
+        payload = jwt.decode(
+            token,
+            settings.jwt_access_secret,
+            algorithms=[_ALGORITHM],
+            # PyJWT checks ``exp`` only when it is PRESENT. Without this, a
+            # token signed with our secret but carrying no expiry would be
+            # accepted for ever.
+            options={"require": ["exp", "iat", "sub"]},
+        )
     except InvalidTokenError as exc:
+        raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.") from exc
+    except (RecursionError, ValueError, TypeError) as exc:
+        # A header nested thousands of levels deep escapes PyJWT as a
+        # RecursionError (PYSEC-2026-4141). Whatever a broken token does, the
+        # answer is a 401, never a 500.
         raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.") from exc
 
     try:
