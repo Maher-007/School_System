@@ -287,6 +287,14 @@ class MarkChangePhase(_Str):
 # ── §14 Terminal reports ────────────────────────────────────────────────────
 
 
+class AmendmentStatus(_Str):
+    REQUESTED = "REQUESTED"
+    #: Momentary: set and applied in one transaction, so it is never seen at rest.
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    APPLIED = "APPLIED"
+
+
 class ReportStatus(_Str):
     DRAFT = "DRAFT"
     ADMIN_REVIEWED = "ADMIN_REVIEWED"

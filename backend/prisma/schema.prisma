@@ -218,6 +218,9 @@ model User {
   cardsPublished              ReportCard[]              @relation("CardPublishedBy")
   reportSignoffs              ReportCardSignoff[]       @relation("SignoffSigner")
   reportRevisions             ReportCardRevision[]      @relation("RevisionSupersededBy")
+  amendmentsRequested         GradeAmendment[]          @relation("AmendmentRequestedBy")
+  amendmentsApproved          GradeAmendment[]          @relation("AmendmentApprovedBy")
+  amendmentsRejected          GradeAmendment[]          @relation("AmendmentRejectedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -1882,8 +1885,9 @@ model AssessmentComponent {
   isRequired Boolean @default(true) @map("is_required")
   sortOrder  Int     @map("sort_order") @db.SmallInt
 
-  scheme AssessmentScheme @relation(fields: [assessmentSchemeId], references: [id], onDelete: Cascade, onUpdate: Restrict)
-  marks  Mark[]
+  scheme     AssessmentScheme @relation(fields: [assessmentSchemeId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  marks      Mark[]
+  amendments GradeAmendment[]
 
   @@unique([assessmentSchemeId, code])
   @@index([assessmentSchemeId, sortOrder])
@@ -1943,8 +1947,12 @@ model MarkRevision {
 
   changedById String @map("changed_by") @db.Uuid
 
-  mark      Mark @relation(fields: [markId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  changedBy User @relation("MarkRevisionChangedBy", fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  /// Set on every AFTER_PUBLICATION change: the amendment that allowed it.
+  gradeAmendmentId String? @map("grade_amendment_id") @db.Uuid
+
+  mark           Mark            @relation(fields: [markId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  changedBy      User            @relation("MarkRevisionChangedBy", fields: [changedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  gradeAmendment GradeAmendment? @relation(fields: [gradeAmendmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([markId, createdAt])
   @@map("mark_revisions")
@@ -2001,6 +2009,7 @@ model CourseResult {
   submittedBy User?             @relation("ResultSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   reportCardLines ReportCardLine[]
+  amendments      GradeAmendment[]
 
   @@index([courseOfferingId, totalScore(sort: Desc)])
   @@index([studentId, academicPeriodId])
@@ -2177,9 +2186,10 @@ model ReportCard {
   reviewedBy  User?            @relation("CardReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   publishedBy User?            @relation("CardPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
-  lines     ReportCardLine[]
-  signoffs  ReportCardSignoff[]
-  revisions ReportCardRevision[]
+  lines      ReportCardLine[]
+  signoffs   ReportCardSignoff[]
+  revisions  ReportCardRevision[]
+  amendments GradeAmendment[]
 
   @@unique([studentId, academicPeriodId])
   @@index([academicPeriodId, classGroupId, status])
@@ -2315,4 +2325,64 @@ model ReportCardRevision {
 
   @@unique([reportCardId, version])
   @@map("report_card_revisions")
+}
+
+// ── Grade amendments (schema §13) ────────────────────────────────────────────
+
+enum AmendmentStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  APPLIED
+
+  @@map("amendment_status")
+}
+
+/// A change to a mark after its report card was published. A reason, two
+/// different people, and a fresh second factor; applying it reissues the card
+/// as a new version and archives the old one. CHECKs and the triggers that
+/// let an APPROVED amendment through the publication locks are in the
+/// migration's SQL.
+model GradeAmendment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  courseResultId        String @map("course_result_id") @db.Uuid
+  reportCardId          String @map("report_card_id") @db.Uuid
+  assessmentComponentId String @map("assessment_component_id") @db.Uuid
+
+  oldRawScore    Decimal?         @map("old_raw_score") @db.Decimal(6, 2)
+  newRawScore    Decimal?         @map("new_raw_score") @db.Decimal(6, 2)
+  oldSpecialCode MarkSpecialCode? @map("old_special_code")
+  newSpecialCode MarkSpecialCode? @map("new_special_code")
+  oldTotal       Decimal?         @map("old_total") @db.Decimal(5, 2)
+  newTotal       Decimal?         @map("new_total") @db.Decimal(5, 2)
+  oldGradeLabel  String?          @map("old_grade_label")
+  newGradeLabel  String?          @map("new_grade_label")
+
+  reason String
+  status AmendmentStatus @default(REQUESTED)
+
+  requestedById     String    @map("requested_by") @db.Uuid
+  approvedById      String?   @map("approved_by") @db.Uuid
+  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(6)
+  rejectedById      String?   @map("rejected_by") @db.Uuid
+  rejectedAt        DateTime? @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason   String?   @map("rejection_reason")
+  appliedAt         DateTime? @map("applied_at") @db.Timestamptz(6)
+  /// The report card version this amendment produced.
+  reportCardVersion Int?      @map("report_card_version")
+
+  courseResult  CourseResult        @relation(fields: [courseResultId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reportCard    ReportCard          @relation(fields: [reportCardId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  component     AssessmentComponent @relation(fields: [assessmentComponentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy   User                @relation("AmendmentRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy    User?               @relation("AmendmentApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  rejectedBy    User?               @relation("AmendmentRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  markRevisions MarkRevision[]
+
+  @@index([status, createdAt])
+  @@index([courseResultId])
+  @@map("grade_amendments")
 }

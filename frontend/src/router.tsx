@@ -7,6 +7,7 @@ import { AppShell } from './layout/AppShell';
 import { AcademicPage } from './pages/admin/AcademicPage';
 import { GradingScalesPage, UsersPage } from './pages/admin/AccountsPages';
 import { ClassDetailPage, ClassesPage } from './pages/admin/ClassesPages';
+import { GradeChangesPage } from './pages/admin/GradeChangesPage';
 import { MarkingSchemesPage } from './pages/admin/MarkingSchemesPage';
 import { SubjectPage, SubjectsPage } from './pages/admin/SubjectsPages';
 import { BatchPage, ReportCardsPage } from './pages/admin/ReportCardsAdminPages';
@@ -59,6 +60,7 @@ export const routes: RouteObject[] = [
       { path: 'subjects', element: only(ADMIN_ROLES, <SubjectsPage />) },
       { path: 'subjects/:offeringId', element: only(ADMIN_ROLES, <SubjectPage />) },
       { path: 'marking-schemes', element: only(ADMIN_ROLES, <MarkingSchemesPage />) },
+      { path: 'grade-changes', element: only(ADMIN_ROLES, <GradeChangesPage />) },
       { path: 'academic', element: only(ADMIN_ROLES, <AcademicPage />) },
       { path: 'report-cards', element: only(ADMIN_ROLES, <ReportCardsPage />) },
       { path: 'report-cards/batches/:batchId', element: only(ADMIN_ROLES, <BatchPage />) },

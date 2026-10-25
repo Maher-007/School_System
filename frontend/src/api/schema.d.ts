@@ -863,6 +863,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/grade-amendments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Amendments */
+        get: operations["list_amendments_api_v1_grade_amendments_get"];
+        put?: never;
+        /** Request Amendment */
+        post: operations["request_amendment_api_v1_grade_amendments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/course-offerings/{offering_id}/grade-amendments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Offering Amendments */
+        get: operations["offering_amendments_api_v1_course_offerings__offering_id__grade_amendments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/grade-amendments/{amendment_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Amendment
+         * @description Approves and applies: the mark, the result, and the card reissued as a new version.
+         */
+        post: operations["approve_amendment_api_v1_grade_amendments__amendment_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/grade-amendments/{amendment_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject Amendment */
+        post: operations["reject_amendment_api_v1_grade_amendments__amendment_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/report-card-batches": {
         parameters: {
             query?: never;
@@ -1165,6 +1237,76 @@ export interface components {
             studentIds: string[];
             /** Startdate */
             startDate?: string | null;
+        };
+        /**
+         * AmendmentOut
+         * @description A requested change, with enough around it to decide on it.
+         */
+        AmendmentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Status */
+            status: string;
+            /**
+             * Courseofferingid
+             * Format: uuid
+             */
+            courseOfferingId: string;
+            /** Coursecode */
+            courseCode: string;
+            /** Coursename */
+            courseName: string;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Componentcode */
+            componentCode: string;
+            /** Componentname */
+            componentName: string;
+            /** Maxrawscore */
+            maxRawScore: number;
+            /** Oldrawscore */
+            oldRawScore: number | null;
+            /** Newrawscore */
+            newRawScore: number | null;
+            /** Oldspecialcode */
+            oldSpecialCode: string | null;
+            /** Newspecialcode */
+            newSpecialCode: string | null;
+            /** Oldtotal */
+            oldTotal: number | null;
+            /** Newtotal */
+            newTotal: number | null;
+            /** Oldgradelabel */
+            oldGradeLabel: string | null;
+            /** Newgradelabel */
+            newGradeLabel: string | null;
+            /** Reason */
+            reason: string;
+            /** Requestedbyname */
+            requestedByName: string;
+            /**
+             * Requestedat
+             * Format: date-time
+             */
+            requestedAt: string;
+            /** Decidedbyname */
+            decidedByName: string | null;
+            /** Decidedat */
+            decidedAt: string | null;
+            /** Rejectionreason */
+            rejectionReason: string | null;
+            /** Reportcardversion */
+            reportCardVersion: number | null;
         };
         /** AssignTeacher */
         AssignTeacher: {
@@ -1860,6 +2002,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["AcademicYearOut"][];
         };
+        /** DataList[AmendmentOut] */
+        DataList_AmendmentOut_: {
+            /** Data */
+            data: components["schemas"]["AmendmentOut"][];
+        };
         /** DataList[BatchOut] */
         DataList_BatchOut_: {
             /** Data */
@@ -2523,6 +2670,11 @@ export interface components {
             /** Recorded */
             recorded: number;
         };
+        /** RejectAmendment */
+        RejectAmendment: {
+            /** Reason */
+            reason: string;
+        };
         /** Remark */
         Remark: {
             /**
@@ -2724,6 +2876,33 @@ export interface components {
             publishedBy: string | null;
             /** Publishedat */
             publishedAt: string | null;
+        };
+        /**
+         * RequestAmendment
+         * @description One mark, after publication: a new score or a code, and why.
+         */
+        RequestAmendment: {
+            /**
+             * Courseofferingid
+             * Format: uuid
+             */
+            courseOfferingId: string;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /**
+             * Assessmentcomponentid
+             * Format: uuid
+             */
+            assessmentComponentId: string;
+            /** Newrawscore */
+            newRawScore?: number | string | null;
+            /** Newspecialcode */
+            newSpecialCode?: ("ABSENT" | "EXEMPT" | "INCOMPLETE") | null;
+            /** Reason */
+            reason: string;
         };
         /** SchemeOut */
         SchemeOut: {
@@ -5111,6 +5290,167 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GradingScaleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_amendments_api_v1_grade_amendments_get: {
+        parameters: {
+            query?: {
+                status?: ("REQUESTED" | "APPLIED" | "REJECTED") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_AmendmentOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_amendment_api_v1_grade_amendments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestAmendment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AmendmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offering_amendments_api_v1_course_offerings__offering_id__grade_amendments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offering_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_AmendmentOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_amendment_api_v1_grade_amendments__amendment_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                amendment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AmendmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_amendment_api_v1_grade_amendments__amendment_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                amendment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectAmendment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AmendmentOut"];
                 };
             };
             /** @description Validation Error */

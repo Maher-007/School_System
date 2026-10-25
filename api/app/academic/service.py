@@ -484,7 +484,10 @@ async def unassign_teacher(
     if assignment.unassigned_at is not None:
         raise ProblemError("STATE_INVALID", "That assignment has already ended.")
 
-    assignment.unassigned_at = dt.datetime.now(dt.UTC)
+    # The DATABASE's clock, not this server's: a CHECK compares it with
+    # created_at, which the database stamped, and the two machines' clocks
+    # need not agree to the millisecond.
+    assignment.unassigned_at = func.now()
     await session.flush()
 
 

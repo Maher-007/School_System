@@ -20,7 +20,7 @@ import random
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.academic import (
@@ -64,12 +64,14 @@ from app.models.reports import (
     ReportCardBatch,
     ReportCardLine,
     ReportCardLineComponent,
+    ReportCardRevision,
     ReportCardSignoff,
 )
 from app.models.results import (
     AssessmentComponent,
     AssessmentScheme,
     CourseResult,
+    GradeAmendment,
     GradingScale,
     GradingScaleBand,
     Mark,
@@ -270,7 +272,8 @@ class World:
         await self.db.execute(
             update(CourseOfferingTeacher)
             .where(CourseOfferingTeacher.id == assignment_id)
-            .values(unassigned_at=dt.datetime.now(dt.UTC))
+            # The database's clock, as the service uses: see unassign_teacher.
+            .values(unassigned_at=func.now())
         )
         await self.db.commit()
 
@@ -491,6 +494,37 @@ class World:
     async def cleanup(self) -> None:
         db = self.db
         await db.rollback()
+
+        # Amendments point at results, cards and mark history, and card
+        # revisions at cards: both go before anything they name. Both are
+        # protected by triggers, switched off here for teardown only.
+        results = select(CourseResult.id).where(CourseResult.course_offering_id.in_(self.offerings))
+        amendments = list(
+            (await db.scalars(select(GradeAmendment.id).where(GradeAmendment.course_result_id.in_(results)))).all()
+        )
+        if amendments:
+            await self._with_trigger_off(
+                "mark_revisions",
+                "mark_revisions_append_only",
+                text("DELETE FROM mark_revisions WHERE grade_amendment_id = ANY(:ids)").bindparams(ids=amendments),
+            )
+            await self._with_trigger_off(
+                "grade_amendments",
+                "grade_amendments_transitions",
+                delete(GradeAmendment).where(GradeAmendment.id.in_(amendments)),
+            )
+        await self._with_trigger_off(
+            "report_card_revisions",
+            "report_card_revisions_append_only",
+            delete(ReportCardRevision).where(
+                ReportCardRevision.report_card_id.in_(
+                    select(ReportCard.id).where(
+                        ReportCard.academic_period_id.in_(self.periods)
+                        | ReportCard.student_id.in_(self.students)
+                    )
+                )
+            ),
+        )
 
         # Report cards hang off everything else, so they go first.
         cards = list(

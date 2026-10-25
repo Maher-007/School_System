@@ -6,6 +6,8 @@ import { ApiError } from '../../api/errors';
 import { Dialog } from '../../components/Dialog';
 import { Badge, Button, Card, EmptyState, ErrorNotice, Loading, PageHeader, SuccessNotice } from '../../components/ui';
 import { fullName, position, score } from '../../lib/format';
+import { parseCell } from '../../lib/marks';
+import { AmendmentsPanel } from './AmendmentsPanel';
 
 // ── The teacher's subjects ──────────────────────────────────────────────────
 
@@ -55,18 +57,6 @@ export function MarksIndexPage() {
 // ── The grid ────────────────────────────────────────────────────────────────
 
 type Grid = Schemas['MarksGridOut'];
-type Code = 'ABSENT' | 'EXEMPT' | 'INCOMPLETE';
-
-/** What a cell holds while being typed: a score, a code, or nothing. */
-export function parseCell(text: string): { rawScore: number } | { specialCode: Code } | null | 'invalid' {
-  const value = text.trim().toUpperCase();
-  if (value === '') return null;
-  if (['A', 'ABS', 'ABSENT'].includes(value)) return { specialCode: 'ABSENT' };
-  if (['E', 'EX', 'EXEMPT'].includes(value)) return { specialCode: 'EXEMPT' };
-  if (['I', 'INC', 'INCOMPLETE'].includes(value)) return { specialCode: 'INCOMPLETE' };
-  const number = Number(value);
-  return Number.isFinite(number) && number >= 0 ? { rawScore: number } : 'invalid';
-}
 
 function cellText(cell: Grid['rows'][number]['marks'][string] | undefined): string {
   if (!cell) return '';
@@ -218,8 +208,8 @@ export function MarksGridPage() {
 
       {locked ? (
         <p className="mb-3 rounded-md bg-sky-50 p-3 text-sm text-sky-900 ring-1 ring-inset ring-sky-200">
-          These results are on published report cards, so their marks can no longer be changed here. Changing a
-          published mark needs a grade amendment, approved by a second member of staff. Ask the school office.
+          These results are on published report cards, so their marks can no longer be changed here. To correct
+          one, request a change below: an administrator approves it, and the pupil’s report card is reissued.
         </p>
       ) : (
         <p className="mb-3 text-sm text-slate-600">
@@ -318,6 +308,8 @@ export function MarksGridPage() {
           </span>
         </div>
       )}
+
+      {locked && <AmendmentsPanel offeringId={offeringId} grid={data} />}
 
       <Dialog open={confirming} title="Submit these results?" onClose={() => setConfirming(false)}>
         <p className="text-sm text-slate-700">

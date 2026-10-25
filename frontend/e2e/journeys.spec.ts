@@ -82,7 +82,7 @@ test('a teacher takes a register', async ({ page }) => {
   await expect(page.getByText('Off', { exact: true })).toBeVisible();
 });
 
-test('a teacher is told a published mark cannot be changed, before trying', async ({ page }) => {
+test('a teacher is told a published mark cannot be changed, and asks for a change instead', async ({ page }) => {
   await signIn(page, 'teacher');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Marks' }).click();
   await page.getByRole('region', { name: 'Mathematics', exact: true }).getByRole('link', { name: 'Open marks →' }).click();
@@ -93,6 +93,22 @@ test('a teacher is told a published mark cannot be changed, before trying', asyn
   await expect(page.getByRole('textbox').first()).not.toBeEditable();
   await expect(page.getByRole('button', { name: /Save/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Submit results' })).toHaveCount(0);
+
+  // Asking for a correction instead. An administrator decides it in the next
+  // journey, and the parent sees the reissued card in the one after.
+  await page.getByRole('button', { name: 'Request a change' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Pupil').selectOption({ label: 'Ama Mensah' });
+  await dialog.getByLabel('Part').selectOption({ index: 1 });
+  const published = Number(await dialog.locator('p', { hasText: 'Published mark' }).locator('strong').textContent());
+  // Alternating between two values, so every run asks for a real change and
+  // the demo marks do not drift.
+  const corrected = published % 2 === 0 ? published + 1 : published - 1;
+  await dialog.getByLabel('Correct mark').fill(String(corrected));
+  await dialog.getByLabel('Why it needs to change').fill('Browser test: script re-marked');
+  await dialog.getByRole('button', { name: 'Send request' }).click();
+  await expect(page.getByText('Browser test: script re-marked', { exact: false }).first()).toBeVisible();
+  await expect(page.getByText('Waiting').first()).toBeVisible();
 });
 
 test('an administrator finds a pupil and sees the school calendar', async ({ page }) => {
@@ -112,6 +128,14 @@ test('an administrator finds a pupil and sees the school calendar', async ({ pag
   await nav.getByRole('link', { name: 'Years and terms' }).click();
   await expect(page.getByText('Demo Junior High').first()).toBeVisible();
   await expect(page.getByText('2025/2026').first()).toBeVisible();
+
+  // The teacher's request from the journey before. Signing in with a code
+  // counts as a fresh check, so approving does not ask again.
+  await nav.getByRole('link', { name: 'Grade changes' }).click();
+  const request = page.locator('section').filter({ hasText: 'Browser test: script re-marked' }).first();
+  await request.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve and reissue' }).click();
+  await expect(page.getByText(/report card is reissued as version \d+/)).toBeVisible();
 });
 
 test('a parent reads their child’s published card, and nothing of the school’s', async ({ page }) => {
@@ -124,6 +148,8 @@ test('a parent reads their child’s published card, and nothing of the school�
   await expect(page.getByRole('heading', { name: 'Ama Mensah' })).toBeVisible();
   await expect(page.getByRole('cell', { name: /Mathematics/ })).toBeVisible();
   await expect(page.getByText('Position in class')).toBeVisible();
+  // Reissued by the correction approved in the journey before.
+  await expect(page.getByText(/Version \d+: reissued/)).toBeVisible();
 
   // An administrator's page, typed into the address bar, leads home instead.
   await page.goto('/students');

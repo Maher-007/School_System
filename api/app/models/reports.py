@@ -17,7 +17,7 @@ import decimal
 import uuid
 
 from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, SmallInteger, Text
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -191,3 +191,23 @@ class ReportCardSignoff(Base):
     signer_role: Mapped[SignoffRole] = mapped_column(pg_enum(SignoffRole, "signoff_role"))
     signer_user_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True))
     remark: Mapped[str | None] = mapped_column(Text)
+
+
+class ReportCardRevision(Base):
+    """A superseded version of a published card, kept whole. Append-only.
+
+    Written BEFORE the card is reissued: the freeze trigger refuses a higher
+    version unless the old one is already here.
+    """
+
+    __tablename__ = "report_card_revisions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+
+    report_card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("report_cards.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict] = mapped_column(JSONB)
+    originally_published_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    superseded_by: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True))
+    reason: Mapped[str] = mapped_column(Text)

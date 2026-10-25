@@ -33,10 +33,13 @@ the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 to match
 - **Administrators** set the school up and run it: levels and their years (JHS 1, JHS 2…),
   academic years and terms, classes and who is in them, the subject catalogue, the subjects
   taught each term (teachers, pupils, marking), marking schemes, pupils, report cards
-  (build, review, publish, sign off) and the list of accounts.
+  (build, review, publish, sign off), grade changes (approving a teacher's request reissues
+  the pupil's report card as a new version) and the list of accounts.
 - **Superadmins** can do the same, plus grading scales (new scales and new versions), behind a
   fresh password check.
-- **Teachers** take registers and enter marks for the subjects they are assigned.
+- **Teachers** take registers and enter marks for the subjects they are assigned. Once a
+  subject's report cards are published its marks lock; a teacher can then request a change,
+  with a reason, for an administrator to approve.
 - **Parents** read their children's published report cards; **students** read their own.
 
 **Everyone** has a Security page: two-factor sign-in with an authenticator app (scan a QR

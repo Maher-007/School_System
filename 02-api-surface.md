@@ -601,8 +601,9 @@ Each row is one endpoint. **Permission** is the code from schema Appendix B; **C
 | `PATCH /course-results/:id` | `marks.enter` ASG | Teacher remark (≤ 500 chars) |
 | `POST /offerings/:id/results/submit` | `results.submit` ASG | Teacher declares the offering finished; refuses while any required component is unscored ⊕ |
 | `POST /grade-amendments` | `grades.amend.request` ASG/ANY | Post-publication change request, reason mandatory ⊕ |
-| `POST /grade-amendments/:id/approve` · `/reject` | `grades.amend.approve` ANY † | **Approver ≠ requester** (database CHECK). Approval reissues the report card as a new version ⊕ |
-| `GET /grade-amendments` (o) | `grades.amend.approve` ANY | The pending queue |
+| `POST /grade-amendments/:id/approve` · `/reject` | `grades.amend.approve` ANY † | **Approver ≠ requester** (database CHECK). Approval reissues the report card as a new version ⊕. *Class positions stay as published: moving one pupil would silently make classmates' published cards wrong* |
+| `GET /grade-amendments` (o) | `grades.amend.approve` ANY | The pending queue. *Built under `reports.review` ANY: `grades.amend.approve` carries a step-up, and looking at the queue is not deciding* |
+| `GET /course-offerings/:id/grade-amendments` | `grades.amend.request` ASG | *Added during the build:* a teacher's requests for a subject they teach, and what became of them |
 
 ---
 

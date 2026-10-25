@@ -318,3 +318,74 @@ class GradingScaleOut(CamelModel):
     status: str
     description: str | None
     bands: list[BandOut]
+
+
+# ── Grade amendments ────────────────────────────────────────────────────────
+
+
+class RequestAmendment(BaseModel):
+    """One mark, after publication: a new score or a code, and why."""
+
+    model_config = Strict
+
+    course_offering_id: Uuid = Field(alias="courseOfferingId")
+    student_id: Uuid = Field(alias="studentId")
+    assessment_component_id: Uuid = Field(alias="assessmentComponentId")
+    new_raw_score: Decimal | None = Field(default=None, alias="newRawScore", ge=0, le=1000)
+    new_special_code: Literal["ABSENT", "EXEMPT", "INCOMPLETE"] | None = Field(
+        default=None, alias="newSpecialCode"
+    )
+    reason: str = Field(min_length=3, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _trim(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 3:
+            raise ValueError("Say why the mark needs to change.")
+        return value
+
+    @model_validator(mode="after")
+    def _one_or_the_other(self) -> "RequestAmendment":
+        if (self.new_raw_score is None) == (self.new_special_code is None):
+            raise ValueError("Give either a new score or a code such as ABSENT, not both and not neither.")
+        return self
+
+
+class RejectAmendment(BaseModel):
+    model_config = Strict
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class AmendmentOut(BaseModel):
+    """A requested change, with enough around it to decide on it."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: Uuid
+    status: str
+    course_offering_id: Uuid = Field(serialization_alias="courseOfferingId")
+    course_code: str = Field(serialization_alias="courseCode")
+    course_name: str = Field(serialization_alias="courseName")
+    student_id: Uuid = Field(serialization_alias="studentId")
+    student_name: str = Field(serialization_alias="studentName")
+    admission_number: str = Field(serialization_alias="admissionNumber")
+    component_code: str = Field(serialization_alias="componentCode")
+    component_name: str = Field(serialization_alias="componentName")
+    max_raw_score: Number = Field(serialization_alias="maxRawScore")
+    old_raw_score: Number | None = Field(serialization_alias="oldRawScore")
+    new_raw_score: Number | None = Field(serialization_alias="newRawScore")
+    old_special_code: str | None = Field(serialization_alias="oldSpecialCode")
+    new_special_code: str | None = Field(serialization_alias="newSpecialCode")
+    old_total: Number | None = Field(serialization_alias="oldTotal")
+    new_total: Number | None = Field(serialization_alias="newTotal")
+    old_grade_label: str | None = Field(serialization_alias="oldGradeLabel")
+    new_grade_label: str | None = Field(serialization_alias="newGradeLabel")
+    reason: str
+    requested_by_name: str = Field(serialization_alias="requestedByName")
+    requested_at: dt.datetime = Field(serialization_alias="requestedAt")
+    decided_by_name: str | None = Field(serialization_alias="decidedByName")
+    decided_at: dt.datetime | None = Field(serialization_alias="decidedAt")
+    rejection_reason: str | None = Field(serialization_alias="rejectionReason")
+    #: The card version the change produced, once applied.
+    report_card_version: int | None = Field(serialization_alias="reportCardVersion")

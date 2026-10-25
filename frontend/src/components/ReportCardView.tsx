@@ -8,7 +8,7 @@
  */
 
 import type { Schemas } from '../api/client';
-import { fullName, periodLabel, position, score } from '../lib/format';
+import { formatDate, fullName, periodLabel, position, score } from '../lib/format';
 import { Badge, Button } from './ui';
 
 type Card = Schemas['ReportCardOut'];
@@ -28,6 +28,11 @@ export function ReportCardView({ card, showStatus = false }: { card: Card; showS
           <p className="mt-1 text-sm text-slate-600">
             {[card.levelName, card.className, card.student.admissionNumber].filter(Boolean).join(' · ')}
           </p>
+          {card.version > 1 && (
+            <p className="mt-2 text-xs font-medium text-sky-800">
+              Version {card.version}: reissued {formatDate(card.publishedAt)} after a mark was corrected.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {showStatus && <Badge status={card.status} />}

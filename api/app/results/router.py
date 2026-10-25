@@ -15,15 +15,15 @@ reading the ACTIVE scales, which whoever sets a subject's marking needs.
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from app.auth.dependencies import IdentityDep, SessionDep, require_permission
 from app.auth.scope import AccessScope
 from app.common.schemas import DataList
-from app.models.enums import AccessCondition
-from app.results import assessment_service, marks_service, schemas
+from app.models.enums import AccessCondition, AmendmentStatus
+from app.results import amendments_service, assessment_service, marks_service, schemas
 
 ANY = AccessCondition.ANY_IN_SCOPE
 ASSIGNED = AccessCondition.ASSIGNED
@@ -138,3 +138,63 @@ async def create_scale(
     scope: ScaleScope,
 ) -> schemas.GradingScaleOut:
     return await assessment_service.create_scale(session, scope, body, identity.user_id)
+
+
+# ── Grade amendments ────────────────────────────────────────────────────────
+#
+# A teacher asks, for a subject they teach (ASSIGNED). An administrator who is
+# somebody else decides, with a fresh step-up. Viewing the queue needs only
+# reports.review: looking is not deciding.
+
+AmendmentStatusFilter = Literal["REQUESTED", "APPLIED", "REJECTED"]
+
+
+@router.post("/grade-amendments", status_code=status.HTTP_201_CREATED)
+async def request_amendment(
+    body: schemas.RequestAmendment,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("grades.amend.request", ASSIGNED))],
+) -> schemas.AmendmentOut:
+    return await amendments_service.request(session, scope, body, identity.user_id)
+
+
+@router.get("/course-offerings/{offering_id}/grade-amendments")
+async def offering_amendments(
+    offering_id: uuid.UUID,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("grades.amend.request", ASSIGNED))],
+) -> DataList[schemas.AmendmentOut]:
+    return DataList(data=await amendments_service.list_for_offering(session, scope, offering_id))
+
+
+@router.get("/grade-amendments")
+async def list_amendments(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("reports.review", ANY))],
+    amendment_status: Annotated[AmendmentStatusFilter | None, Query(alias="status")] = None,
+) -> DataList[schemas.AmendmentOut]:
+    chosen = AmendmentStatus(amendment_status) if amendment_status else None
+    return DataList(data=await amendments_service.list_all(session, scope, chosen))
+
+
+@router.post("/grade-amendments/{amendment_id}/approve")
+async def approve_amendment(
+    amendment_id: uuid.UUID,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("grades.amend.approve", ANY))],
+) -> schemas.AmendmentOut:
+    """Approves and applies: the mark, the result, and the card reissued as a new version."""
+    return await amendments_service.approve(session, scope, amendment_id, identity.user_id)
+
+
+@router.post("/grade-amendments/{amendment_id}/reject")
+async def reject_amendment(
+    amendment_id: uuid.UUID,
+    body: schemas.RejectAmendment,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("grades.amend.approve", ANY))],
+) -> schemas.AmendmentOut:
+    return await amendments_service.reject(session, scope, amendment_id, body.reason, identity.user_id)

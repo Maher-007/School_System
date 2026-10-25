@@ -27,6 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 from app.models.base import created_at_column, pg_enum, updated_at_column, uuid_pk
 from app.models.enums import (
+    AmendmentStatus,
     ComponentGroup,
     ConfigStatus,
     GradingScaleType,
@@ -177,3 +178,50 @@ class CourseResult(Base):
     submitted_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     locked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class GradeAmendment(Base):
+    """A change to a mark after its report card was published.
+
+    Two different people (CHECK), a reason (CHECK), and a fresh step-up for
+    the approver. Applying one reissues the card as a new version; the
+    triggers that lock published marks, results and card lines let an
+    APPROVED amendment through, and only for exactly the change it names.
+    """
+
+    __tablename__ = "grade_amendments"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    course_result_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("course_results.id"))
+    report_card_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("report_cards.id"))
+    assessment_component_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("assessment_components.id")
+    )
+
+    old_raw_score: Mapped[decimal.Decimal | None] = mapped_column(Numeric(6, 2))
+    new_raw_score: Mapped[decimal.Decimal | None] = mapped_column(Numeric(6, 2))
+    old_special_code: Mapped[MarkSpecialCode | None] = mapped_column(
+        pg_enum(MarkSpecialCode, "mark_special_code")
+    )
+    new_special_code: Mapped[MarkSpecialCode | None] = mapped_column(
+        pg_enum(MarkSpecialCode, "mark_special_code")
+    )
+    old_total: Mapped[decimal.Decimal | None] = mapped_column(Numeric(5, 2))
+    new_total: Mapped[decimal.Decimal | None] = mapped_column(Numeric(5, 2))
+    old_grade_label: Mapped[str | None] = mapped_column(Text)
+    new_grade_label: Mapped[str | None] = mapped_column(Text)
+
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[AmendmentStatus] = mapped_column(pg_enum(AmendmentStatus, "amendment_status"))
+
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    rejected_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    rejected_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
+    applied_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    report_card_version: Mapped[int | None] = mapped_column(Integer)

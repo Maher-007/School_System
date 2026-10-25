@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCell } from '../pages/teacher/MarksPages';
+import { parseCell } from './marks';
 import { formatDate, humanise, ordinal, periodLabel, position, score } from './format';
 
 describe('positions', () => {

@@ -336,7 +336,7 @@ async def _build_card(
         "overall_position": ranking.position,
         "position_tied": ranking.tied,
         "class_size": class_size,
-        **await _semester_columns(session, pupil, period, semester),
+        **await semester_columns(session, pupil, period, semester),
     }
 
     card = await session.scalar(
@@ -426,7 +426,7 @@ async def _build_card(
     await session.flush()
 
 
-async def _semester_columns(
+async def semester_columns(
     session: AsyncSession,
     pupil: uuid.UUID,
     period: AcademicPeriod,
