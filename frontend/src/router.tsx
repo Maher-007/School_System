@@ -12,6 +12,7 @@ import { SubjectPage, SubjectsPage } from './pages/admin/SubjectsPages';
 import { BatchPage, ReportCardsPage } from './pages/admin/ReportCardsAdminPages';
 import { StudentDetailPage, StudentsPage } from './pages/admin/StudentsPages';
 import { HomePage } from './pages/HomePage';
+import { SecurityPage } from './pages/SecurityPage';
 import {
   AdminReportCardPage,
   ChildReportCardPage,
@@ -49,6 +50,7 @@ export const routes: RouteObject[] = [
     ),
     children: [
       { index: true, element: <HomePage /> },
+      { path: 'security', element: <SecurityPage /> },
 
       { path: 'students', element: only(ADMIN_ROLES, <StudentsPage />) },
       { path: 'students/:studentId', element: only(ADMIN_ROLES, <StudentDetailPage />) },

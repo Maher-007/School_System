@@ -1,9 +1,9 @@
-import { useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router';
-import { type BaseRole, useAuth, useMe, useRole } from '../auth/AuthProvider';
-import { Button } from '../components/ui';
+import { useState, type ReactNode } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
+import { type BaseRole, type Me, useAuth, useMe, useRole } from '../auth/AuthProvider';
+import { Button, EmptyState } from '../components/ui';
 import { APP_NAME } from '../config';
-import { humanise } from '../lib/format';
+import { formatDate, humanise } from '../lib/format';
 
 interface NavItem {
   to: string;
@@ -102,6 +102,17 @@ export function AppShell() {
             {me.firstName} {me.lastName}
           </p>
           <p className="text-xs text-emerald-100/80">{humanise(role)}</p>
+          <NavLink
+            to="/security"
+            onClick={() => setMenuOpen(false)}
+            className={({ isActive }) =>
+              `mt-3 block rounded-md px-3 py-1.5 text-sm font-medium ${
+                isActive ? 'bg-white/15 text-white' : 'text-emerald-50/90 hover:bg-white/10'
+              }`
+            }
+          >
+            Security
+          </NavLink>
           <Button
             variant="secondary"
             className="mt-3 w-full"
@@ -129,9 +140,46 @@ export function AppShell() {
 
       <main id="main" className="min-w-0 flex-1 px-4 py-6 md:px-8 md:py-8" key={location.pathname}>
         <div className="mx-auto max-w-6xl">
-          <Outlet />
+          <TwoFactorGate me={me} onSecurityPage={location.pathname === '/security'}>
+            <Outlet />
+          </TwoFactorGate>
         </div>
       </main>
     </div>
+  );
+}
+
+/**
+ * A role that needs two-factor sign-in: a reminder while there is time, and
+ * once the time is up, only Security settings. The API refuses the rest
+ * anyway; this says why instead of showing a page of errors.
+ */
+function TwoFactorGate({ me, onSecurityPage, children }: { me: Me; onSecurityPage: boolean; children: ReactNode }) {
+  if (!me.mfaRequired || me.mfaEnabled) return <>{children}</>;
+  const until = me.mfaGraceUntil ? new Date(me.mfaGraceUntil) : null;
+  const overdue = until !== null && until.getTime() <= Date.now();
+
+  if (overdue && !onSecurityPage) {
+    return (
+      <EmptyState title="Set up two-factor sign-in to carry on">
+        <p>Your role needs it, and the time to set it up has passed.</p>
+        <Link to="/security" className="mt-3 inline-block font-semibold text-brand-700 underline">
+          Set it up now
+        </Link>
+      </EmptyState>
+    );
+  }
+  return (
+    <>
+      {!onSecurityPage && (
+        <div role="status" className="no-print mb-6 rounded-md bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200">
+          Your role needs two-factor sign-in{until ? `: set it up by ${formatDate(until.toISOString())}` : ''}.{' '}
+          <Link to="/security" className="font-semibold underline">
+            Set it up
+          </Link>
+        </div>
+      )}
+      {children}
+    </>
   );
 }

@@ -48,6 +48,10 @@ class MeResponse(BaseModel):
     mobile_e164: str | None = Field(default=None, serialization_alias="mobileE164")
     status: str
     mfa_enabled: bool = Field(serialization_alias="mfaEnabled")
+    #: The active role needs two-factor sign-in (admins and superadmins).
+    mfa_required: bool = Field(serialization_alias="mfaRequired")
+    #: Without two-factor, the role works until then. Null once it is set up.
+    mfa_grace_until: dt.datetime | None = Field(default=None, serialization_alias="mfaGraceUntil")
     active_role: ActiveRole = Field(serialization_alias="activeRole")
     student_id: uuid.UUID | None = Field(default=None, serialization_alias="studentId")
 
@@ -95,6 +99,8 @@ async def me(session: SessionDep, identity: IdentityDep) -> MeResponse:
         mobile_e164=user.mobile_e164,
         status=str(user.status),
         mfa_enabled=user.mfa_enabled,
+        mfa_required=identity.role.requires_mfa,
+        mfa_grace_until=None if user.mfa_enabled else user.mfa_grace_until,
         active_role=ActiveRole(
             assignment_id=identity.assignment.id,
             key=identity.role.key,

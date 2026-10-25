@@ -406,6 +406,7 @@ SECURE = {
     "jwt_access_secret": "s" * 48,
     "jwt_refresh_secret": "r" * 48,
     "code_hash_pepper": "p" * 32,
+    "encryption_key": "k" * 48,
 }
 
 
@@ -488,11 +489,16 @@ class TestProductionStartup:
 #: Routes that are public by design, or need only a signed-in caller.
 OPEN = {
     ("GET", "/healthz"), ("GET", "/readyz"),
-    ("POST", "/auth/login"), ("POST", "/auth/refresh"),
+    ("POST", "/auth/login"), ("POST", "/auth/login/mfa"), ("POST", "/auth/refresh"),
 }
 SIGNED_IN_ONLY = {
     ("POST", "/auth/logout"), ("POST", "/auth/logout-all"), ("POST", "/auth/step-up"),
     ("GET", "/me"),
+    # Security settings: every account manages its own (app/me/security.py).
+    ("GET", "/me/security"), ("POST", "/me/mfa/totp/enrol"), ("POST", "/me/mfa/totp/confirm"),
+    ("DELETE", "/me/mfa/factors/{factor_id}"), ("POST", "/me/mfa/recovery-codes"),
+    ("GET", "/me/trusted-devices"), ("DELETE", "/me/trusted-devices/{device_id}"),
+    ("DELETE", "/me/trusted-devices"),
 }
 
 

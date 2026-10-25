@@ -13,8 +13,28 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Login */
+        /**
+         * Login
+         * @description Either signed in, or — with two-factor on — asked for a code next.
+         */
         post: operations["login_api_v1_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/login/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Login Mfa */
+        post: operations["login_mfa_api_v1_auth_login_mfa_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -153,6 +173,126 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Security */
+        get: operations["security_api_v1_me_security_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mfa/totp/enrol": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enrol Totp */
+        post: operations["enrol_totp_api_v1_me_mfa_totp_enrol_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mfa/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Totp */
+        post: operations["confirm_totp_api_v1_me_mfa_totp_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mfa/factors/{factor_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Factor */
+        delete: operations["remove_factor_api_v1_me_mfa_factors__factor_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/mfa/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** New Recovery Codes */
+        post: operations["new_recovery_codes_api_v1_me_mfa_recovery_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/trusted-devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Trusted Devices */
+        get: operations["trusted_devices_api_v1_me_trusted_devices_get"];
+        put?: never;
+        post?: never;
+        /** Forget All Devices */
+        delete: operations["forget_all_devices_api_v1_me_trusted_devices_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/trusted-devices/{device_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget Device */
+        delete: operations["forget_device_api_v1_me_trusted_devices__device_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1352,6 +1492,11 @@ export interface components {
             /** Isrequired */
             isRequired: boolean;
         };
+        /** ConfirmRequest */
+        ConfirmRequest: {
+            /** Code */
+            code: string;
+        };
         /** CourseOut */
         CourseOut: {
             /**
@@ -1795,6 +1940,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["TeachingOut"][];
         };
+        /** DataList[TrustedDeviceOut] */
+        DataList_TrustedDeviceOut_: {
+            /** Data */
+            data: components["schemas"]["TrustedDeviceOut"][];
+        };
         /** DataList[YearGroupOut] */
         DataList_YearGroupOut_: {
             /** Data */
@@ -1822,10 +1972,40 @@ export interface components {
             /** Dropped */
             dropped: boolean;
         };
+        /** EnrolmentOut */
+        EnrolmentOut: {
+            /** Secret */
+            secret: string;
+            /** Otpauthuri */
+            otpauthUri: string;
+            /** Qrimage */
+            qrImage: string;
+        };
         /** EnterMarks */
         EnterMarks: {
             /** Marks */
             marks: components["schemas"]["MarkEntry"][];
+        };
+        /** FactorOut */
+        FactorOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Type */
+            type: string;
+            /** Label */
+            label: string;
+            /** Verifiedat */
+            verifiedAt: string | null;
+            /** Lastusedat */
+            lastUsedAt: string | null;
+        };
+        /** ForgottenOut */
+        ForgottenOut: {
+            /** Forgotten */
+            forgotten: number;
         };
         /** GradingScaleOut */
         GradingScaleOut: {
@@ -2090,9 +2270,48 @@ export interface components {
             status: string;
             /** Mfaenabled */
             mfaEnabled: boolean;
+            /** Mfarequired */
+            mfaRequired: boolean;
+            /** Mfagraceuntil */
+            mfaGraceUntil?: string | null;
             activeRole: components["schemas"]["ActiveRole"];
             /** Studentid */
             studentId?: string | null;
+        };
+        /**
+         * MfaChallengeResponse
+         * @description The password was right; a code is needed to finish signing in.
+         */
+        MfaChallengeResponse: {
+            /**
+             * Mfarequired
+             * @default true
+             * @constant
+             */
+            mfaRequired: true;
+            /** Challengetoken */
+            challengeToken: string;
+            /** Methods */
+            methods: ("TOTP" | "RECOVERY_CODE")[];
+            /** Expiresin */
+            expiresIn: number;
+        };
+        /** MfaLoginRequest */
+        MfaLoginRequest: {
+            /** Challengetoken */
+            challengeToken: string;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "TOTP" | "RECOVERY_CODE";
+            /** Code */
+            code: string;
+            /**
+             * Trustdevice
+             * @default false
+             */
+            trustDevice: boolean;
         };
         /** OfferingOut */
         OfferingOut: {
@@ -2257,6 +2476,11 @@ export interface components {
         PublishedOut: {
             /** Published */
             published: number;
+        };
+        /** RecoveryCodesOut */
+        RecoveryCodesOut: {
+            /** Recoverycodes */
+            recoveryCodes: string[];
         };
         /**
          * RegisterEntryOut
@@ -2523,6 +2747,19 @@ export interface components {
             /** Components */
             components: components["schemas"]["ComponentOut"][];
         };
+        /** SecurityOut */
+        SecurityOut: {
+            /** Mfaenabled */
+            mfaEnabled: boolean;
+            /** Mfarequired */
+            mfaRequired: boolean;
+            /** Mfagraceuntil */
+            mfaGraceUntil: string | null;
+            /** Factors */
+            factors: components["schemas"]["FactorOut"][];
+            /** Recoverycodesleft */
+            recoveryCodesLeft: number;
+        };
         /** SignOff */
         SignOff: {
             /**
@@ -2562,19 +2799,21 @@ export interface components {
         };
         /**
          * StepUpRequest
-         * @description PASSWORD ONLY, for now.
+         * @description The password if no second factor is set up; otherwise a code.
          *
-         *     ``method`` is present so that adding TOTP later widens the union without
-         *     changing the shape clients already send.
+         *     ``{method: "PASSWORD", password}`` is the shape clients sent before
+         *     two-factor existed, and it still works for accounts without it.
          */
         StepUpRequest: {
             /**
              * Method
-             * @constant
+             * @enum {string}
              */
-            method: "PASSWORD";
+            method: "PASSWORD" | "TOTP" | "RECOVERY_CODE";
             /** Password */
-            password: string;
+            password?: string | null;
+            /** Code */
+            code?: string | null;
         };
         /** StepUpResponse */
         StepUpResponse: {
@@ -2757,6 +2996,28 @@ export interface components {
             /** Expiresin */
             expiresIn: number;
         };
+        /** TrustedDeviceOut */
+        TrustedDeviceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Lastusedat */
+            lastUsedAt: string | null;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+        };
         /**
          * UpdateClassGroup
          * @description Null clears a field — a class between form teachers, say.
@@ -2905,11 +3166,46 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
+            cookie?: {
+                sms_trusted?: string | null;
+            };
         };
         requestBody: {
             content: {
                 "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"] | components["schemas"]["MfaChallengeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    login_mfa_api_v1_auth_login_mfa_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaLoginRequest"];
             };
         };
         responses: {
@@ -3091,6 +3387,197 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataList_TeachingOut_"];
+                };
+            };
+        };
+    };
+    security_api_v1_me_security_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecurityOut"];
+                };
+            };
+        };
+    };
+    enrol_totp_api_v1_me_mfa_totp_enrol_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnrolmentOut"];
+                };
+            };
+        };
+    };
+    confirm_totp_api_v1_me_mfa_totp_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_factor_api_v1_me_mfa_factors__factor_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                factor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_recovery_codes_api_v1_me_mfa_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesOut"];
+                };
+            };
+        };
+    };
+    trusted_devices_api_v1_me_trusted_devices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_TrustedDeviceOut_"];
+                };
+            };
+        };
+    };
+    forget_all_devices_api_v1_me_trusted_devices_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForgottenOut"];
+                };
+            };
+        };
+    };
+    forget_device_api_v1_me_trusted_devices__device_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

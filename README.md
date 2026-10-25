@@ -37,10 +37,14 @@ scripts\start-backend.cmd          API on http://localhost:3001, docs at /docs (
 scripts\start-backend-local.cmd    the same against the local Docker database
 scripts\stop-backend.cmd           stop it
 scripts\start-frontend.cmd         the app on http://localhost:5190 (start the API first)
+scripts\dev-code.cmd               the sign-in code for the dev superadmin and admin
 ```
 
 The backend scripts are safe to run again: they restart the server. They print the
-development accounts you can sign in with. The frontend runs in its own window; close the
+development accounts you can sign in with. Superadmins and admins need two-factor sign-in,
+so the dev superadmin and admin also ask for a code: run `scripts\dev-code.cmd`, or add the
+secret in `api/app/common/dev_accounts.py` to an authenticator app. Ticking "Don't ask on
+this browser" skips it for 30 days. The frontend runs in its own window; close the
 window to stop it. See [frontend/README.md](frontend/README.md) for its tests.
 
 ## Layout
@@ -103,7 +107,7 @@ whoever deploys it.
 2. Remove the development accounts, or change their passwords.
 3. Serve it over HTTPS only (HSTS is sent automatically in production).
 4. Set `CORS_ORIGINS` to the real frontend address — exact origins, no wildcard.
-5. Running more than one API process? Move the rate-limit counters to a shared store
-   (Redis): today each process counts on its own.
-6. Superadmin and admin roles are marked as requiring two-factor sign-in, which is not
-   built yet. Build it before handing out those accounts.
+5. Running more than one API process? Move the rate-limit counters (and the record of
+   used sign-in challenges) to a shared store (Redis): today each process keeps its own.
+6. Keep `ENCRYPTION_KEY` safe and backed up: authenticator secrets are encrypted with it,
+   and losing it means everyone with two-factor sign-in has to set it up again.

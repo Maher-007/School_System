@@ -39,6 +39,12 @@ the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 to match
 - **Teachers** take registers and enter marks for the subjects they are assigned.
 - **Parents** read their children's published report cards; **students** read their own.
 
+**Everyone** has a Security page: two-factor sign-in with an authenticator app (scan a QR
+code, confirm a code, save ten recovery codes), the browsers allowed to skip the code for 30
+days, and signing out everywhere. Superadmins and admins must set it up within 14 days of
+first signing in; after that only the Security page works until they do. Once it is on, a
+sensitive action asks for a code, not the password.
+
 A new term, start to finish: add the term (Years and terms) → offer its subjects (Subjects) →
 on each subject, assign a teacher, add pupils (a whole class at once) and set its marking →
 the teacher enters and submits marks → build, review and publish the report cards.
@@ -56,7 +62,10 @@ e2e/            Playwright journeys
 ## End-to-end tests
 
 They write to the database (a lesson, a register, and a new `E2E-…` subject each run), so
-run them against the LOCAL one:
+run them against the LOCAL one. The dev superadmin and admin sign in with a code, which the
+journeys work out from the published dev secret (`e2e/totp.ts`); give those accounts their
+authenticator app once with `python -m app.dev_mfa enrol` (from `api/`, with
+`SMS_DATABASE=local`).
 
 ```
 ..\scripts\start-backend-local.cmd

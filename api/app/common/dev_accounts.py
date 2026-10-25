@@ -26,6 +26,14 @@ DEV_ACCOUNTS: tuple[tuple[str, str], ...] = (
     ("+233200000004", "DevParent!2026"),
 )
 
+#: The superadmin and admin roles need two-factor sign-in, so their dev
+#: accounts have an authenticator app, with this secret: published, like the
+#: passwords, and for the same reason. ``python -m app.dev_mfa code`` (or
+#: scripts\dev-code.cmd) prints the code to type; or add the secret to an
+#: authenticator app. ``python -m app.dev_mfa enrol`` sets it up.
+DEV_TOTP_SECRET = "LRASLZXFGVZIR2SQJYG73JNC3GNK6YUE"
+DEV_MFA_PHONES: tuple[str, ...] = ("+233200000001", "+233200000002")
+
 
 async def still_working(session: AsyncSession) -> list[str]:
     """The phone numbers of dev accounts that would accept their published password."""

@@ -1,12 +1,10 @@
 /** The same app on a phone-sized screen: no sideways scrolling, a working menu. */
 
 import { expect, test } from '@playwright/test';
+import { signIn } from './accounts';
 
 test('works on a phone', async ({ page }) => {
-  await page.goto('/');
-  await page.getByLabel('Phone number, email or username').fill('+233200000002');
-  await page.getByLabel('Password').fill('DevAdmin!2026');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await signIn(page, 'admin');
 
   // The menu starts closed and opens on demand.
   const menu = page.getByRole('button', { name: 'Menu' });

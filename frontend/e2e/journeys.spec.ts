@@ -4,23 +4,9 @@
  * their term's report cards already published.
  */
 
-import { expect, test, type Page } from '@playwright/test';
-
-const ACCOUNTS = {
-  superadmin: { phone: '+233200000001', password: 'DevSuperadmin!2026' },
-  admin: { phone: '+233200000002', password: 'DevAdmin!2026' },
-  // Typed the way people say it, not in E.164: the API normalises it.
-  teacher: { phone: '020 000 0003', password: 'DevTeacher!2026' },
-  parent: { phone: '+233200000004', password: 'DevParent!2026' },
-};
-
-async function signIn(page: Page, who: keyof typeof ACCOUNTS) {
-  await page.goto('/');
-  await page.getByLabel('Phone number, email or username').fill(ACCOUNTS[who].phone);
-  await page.getByLabel('Password').fill(ACCOUNTS[who].password);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
-}
+import { expect, test } from '@playwright/test';
+import { ACCOUNTS, signIn } from './accounts';
+import { totp } from './totp';
 
 // Signing in is rate limited to 10 a minute from one address, and every test
 // here comes through the same dev-server proxy. The journeys are grouped so
@@ -74,6 +60,26 @@ test('a teacher takes a register', async ({ page }) => {
   await page.getByRole('button', { name: 'Save register' }).click();
 
   await expect(page.getByText(/Register saved for 4 pupils/)).toBeVisible();
+
+  // Two-factor sign-in, on and off again: a teacher's role does not need it,
+  // so the account is left as it was.
+  await page.getByRole('link', { name: 'Security' }).click();
+  await page.getByRole('button', { name: 'Set up an authenticator app' }).click();
+  await page.getByLabel('Password').fill(ACCOUNTS.teacher.password);
+  await page.getByRole('button', { name: 'Confirm' }).click();
+  await expect(page.getByAltText('QR code to scan with your authenticator app')).toBeVisible();
+  const key = (await page.getByText(/^[A-Z2-7]{4}( [A-Z2-7]{1,4})+$/).textContent()) ?? '';
+  await page.getByLabel('Code', { exact: true }).fill(totp(key));
+  await page.getByRole('button', { name: 'Turn on two-factor sign-in' }).click();
+  await expect(page.getByRole('list', { name: 'Recovery codes' }).getByRole('listitem')).toHaveCount(10);
+  await page.getByRole('button', { name: 'I have saved them' }).click();
+  await expect(page.getByText('On', { exact: true })).toBeVisible();
+
+  // Confirming the app a moment ago counts as a fresh check, so removing it
+  // does not ask again.
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove it' }).click();
+  await expect(page.getByText('Off', { exact: true })).toBeVisible();
 });
 
 test('a teacher is told a published mark cannot be changed, before trying', async ({ page }) => {
@@ -124,15 +130,14 @@ test('a parent reads their childâ€™s published card, and nothing of the schoolâ€
   await expect(page).toHaveURL(/\/$/);
 });
 
-test('a superadmin confirms their password before seeing grading scales', async ({ page }) => {
+test('a superadmin signs in with a code, which also unlocks grading scales', async ({ page }) => {
+  // signIn enters the code from the authenticator app. That code is a fresh
+  // check, so the grading scales open without asking again.
   await signIn(page, 'superadmin');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Grading scales' }).click();
 
-  await expect(page.getByRole('heading', { name: 'Confirm it is you' })).toBeVisible();
-  await page.getByLabel('Password').fill(ACCOUNTS.superadmin.password);
-  await page.getByRole('button', { name: 'Confirm' }).click();
-
   await expect(page.getByText('version 1').first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
 test('an administrator sets up a subject, and its teacher can mark it at once', async ({ page, browser }) => {

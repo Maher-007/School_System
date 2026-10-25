@@ -14,6 +14,9 @@ import { endSession, onSessionChange, refreshSession, startSession } from '../ap
 
 export type Me = Schemas['MeResponse'];
 export type BaseRole = 'SUPERADMIN' | 'ADMIN' | 'TEACHER' | 'STUDENT' | 'PARENT';
+/** The password was right; a code from the authenticator app comes next. */
+export type MfaChallenge = Schemas['MfaChallengeResponse'];
+export type MfaMethod = 'TOTP' | 'RECOVERY_CODE';
 
 type AuthState =
   | { status: 'loading' }
@@ -23,7 +26,11 @@ type AuthState =
 
 interface AuthContextValue {
   state: AuthState;
-  signIn: (identifier: string, password: string) => Promise<void>;
+  /** Resolves to a challenge when a code is needed next, or null when signed in. */
+  signIn: (identifier: string, password: string) => Promise<MfaChallenge | null>;
+  completeMfa: (challenge: MfaChallenge, method: MfaMethod, code: string, trustDevice: boolean) => Promise<void>;
+  /** Re-reads who is signed in, after something about them changed. */
+  reloadMe: () => Promise<void>;
   /** `everywhere` also ends every other session, on every device. */
   signOut: (options?: { everywhere?: boolean }) => Promise<void>;
   retry: () => void;
@@ -67,16 +74,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
-  const signIn = useCallback(
-    async (identifier: string, password: string) => {
-      const tokens = await call(() =>
-        api.POST('/api/v1/auth/login', { body: { identifier, password } }),
-      );
+  const begin = useCallback(
+    async (tokens: Schemas['TokenResponse']) => {
       startSession(tokens.accessToken, tokens.expiresIn);
       queryClient.clear();
       await loadMe();
     },
     [loadMe, queryClient],
+  );
+
+  const signIn = useCallback(
+    async (identifier: string, password: string) => {
+      const result = await call(() => api.POST('/api/v1/auth/login', { body: { identifier, password } }));
+      if ('mfaRequired' in result) return result;
+      await begin(result);
+      return null;
+    },
+    [begin],
+  );
+
+  const completeMfa = useCallback(
+    async (challenge: MfaChallenge, method: MfaMethod, code: string, trustDevice: boolean) => {
+      const tokens = await call(() =>
+        api.POST('/api/v1/auth/login/mfa', {
+          body: { challengeToken: challenge.challengeToken, method, code, trustDevice },
+        }),
+      );
+      await begin(tokens);
+    },
+    [begin],
   );
 
   const signOut = useCallback(async ({ everywhere = false }: { everywhere?: boolean } = {}) => {
@@ -93,8 +119,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo(
-    () => ({ state, signIn, signOut, retry: () => void restore() }),
-    [state, signIn, signOut, restore],
+    () => ({ state, signIn, completeMfa, reloadMe: loadMe, signOut, retry: () => void restore() }),
+    [state, signIn, completeMfa, loadMe, signOut, restore],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

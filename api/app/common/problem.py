@@ -152,7 +152,7 @@ class ProblemError(Exception):
     def step_up_required() -> "ProblemError":
         return ProblemError(
             "STEP_UP_REQUIRED",
-            "Please confirm your password to continue with this action.",
+            "Please confirm it is you to continue with this action.",
         )
 
     @staticmethod

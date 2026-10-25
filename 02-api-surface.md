@@ -411,8 +411,8 @@ Each row is one endpoint. **Permission** is the code from schema Appendix B; **C
 | `POST /me/contact/change/request` · `/confirm` | — | Email or mobile change with re-verification, per brief §16C ⊕ |
 | `GET /me/sessions` · `DELETE /me/sessions/:id` · `DELETE /me/sessions` | — | Active sessions list and revocation ⊕ |
 | `GET` · `DELETE /me/trusted-devices[/:id]` | — | ⊕ |
-| `GET /me/mfa/factors` | — | |
-| `POST /me/mfa/totp/enrol` → `/confirm` | — | Returns the QR provisioning URI once; confirm activates ⊕ |
+| `GET /me/mfa/factors` | — | *Built as `GET /me/security`:* the factors, recovery codes left, and whether the role requires two-factor and until when it may go without |
+| `POST /me/mfa/totp/enrol` → `/confirm` | — † | Returns the QR provisioning URI once; confirm activates ⊕. *Enrolment needs a fresh step-up, so a stolen session cannot put its own phone on the account* |
 | `POST /me/mfa/sms/enrol` → `/confirm` | — | For users without an authenticator app ⊕ |
 | `DELETE /me/mfa/factors/:id` | — † | Cannot remove the last factor on a role that `requires_mfa` ⊕ |
 | `POST /me/mfa/recovery-codes` | — † | Regenerates a batch, shown once, invalidating the previous ⊕ |
@@ -945,7 +945,7 @@ Both routes: raw body, no session, no CSRF, excluded from the global JSON parser
 
 | # | Decision | Options | My recommendation |
 |---|---|---|---|
-| **E1** | Opaque references for parent/student surfaces | (a) HMAC-signed short refs everywhere those roles see an id · (b) raw UUIDs throughout | **(a).** It costs a resolve step per request and removes a whole class of enumeration and accidental-leak bugs, including in chatbot output. |
+| **E1** ✔ | Opaque references for parent/student surfaces *(decided 2026-10-25: (a))* | (a) HMAC-signed short refs everywhere those roles see an id · (b) raw UUIDs throughout | **(a).** It costs a resolve step per request and removes a whole class of enumeration and accidental-leak bugs, including in chatbot output. |
 | **E2** | Chatbot response delivery | SSE streaming · single JSON response | **SSE.** A 3–8 second wait with no visible progress reads as broken to the exact users we are trying not to lose. |
 | **E3** | Step-up freshness window | 5 · 10 · 15 minutes | **10 minutes.** Long enough to approve a batch of refunds without re-challenging on each; short enough that an unattended desk is not an open door. |
 | **E4** | Who may pay a child's fees | Any ACTIVE guardian · only those with `can_make_payments` | **Only the flagged guardians**, which is already a column. Separated parents are common and one paying party is often the agreed arrangement. |

@@ -20,6 +20,7 @@ import datetime as dt
 import uuid
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -39,6 +40,7 @@ from app.models.enums import (
     BaseRole,
     Gender,
     LoginOutcome,
+    MfaFactorType,
     ScopeType,
     SessionRevokeReason,
     UserStatus,
@@ -163,6 +165,77 @@ class RefreshToken(Base):
     expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    revoked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MfaFactor(Base):
+    """A second factor. TOTP only, for now: SMS waits on a provider (D4).
+
+    The secret is ENCRYPTED, not hashed, because checking a code means
+    computing it from the secret. ``totp_last_used_step`` refuses the same
+    30-second code twice, so a code read over someone's shoulder is spent.
+    A row with ``verified_at`` unset is an enrolment not yet confirmed: it
+    protects nothing and is replaced if enrolment starts again.
+    """
+
+    __tablename__ = "mfa_factors"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    type: Mapped[MfaFactorType] = mapped_column(pg_enum(MfaFactorType, "mfa_factor_type"))
+    label: Mapped[str] = mapped_column(Text)
+
+    totp_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    totp_key_version: Mapped[int | None] = mapped_column(Integer)
+    totp_last_used_step: Mapped[int | None] = mapped_column(BigInteger)
+    phone_e164: Mapped[str | None] = mapped_column(Text)
+
+    verified_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    disabled_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MfaRecoveryCode(Base):
+    """One-time codes for a lost phone. Stored as peppered HMACs, never as text."""
+
+    __tablename__ = "mfa_recovery_codes"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    #: A new batch invalidates the previous one.
+    batch_id: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True))
+    code_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    invalidated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TrustedDevice(Base):
+    """A browser that may skip the sign-in code for a while.
+
+    Never longer than 30 days, by CHECK constraint. It skips the code at sign-in
+    only: a sensitive action still asks for a fresh one.
+    """
+
+    __tablename__ = "trusted_devices"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    label: Mapped[str] = mapped_column(Text)
+    user_agent: Mapped[str] = mapped_column(Text)
+    first_ip: Mapped[str] = mapped_column(INET)
+    last_ip: Mapped[str | None] = mapped_column(INET)
+    last_used_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
 
 

@@ -95,6 +95,9 @@ LOGIN = SlidingWindowLimiter(limit=10, window=60)
 REFRESH = SlidingWindowLimiter(limit=30, window=60)
 #: Step-up is a password check too, made by someone already signed in.
 STEP_UP = SlidingWindowLimiter(limit=5, window=60)
+#: The sign-in code. Wrong codes also count toward the account's lockout;
+#: this caps how fast anyone can try, across every account.
+MFA = SlidingWindowLimiter(limit=10, window=60)
 
 
 def _enforce(limiter: SlidingWindowLimiter, key: str) -> None:
@@ -120,3 +123,7 @@ async def limit_refresh(request: Request) -> None:
 
 async def limit_step_up(request: Request) -> None:
     _enforce(STEP_UP, client_address(request))
+
+
+async def limit_mfa(request: Request) -> None:
+    _enforce(MFA, client_address(request))

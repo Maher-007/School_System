@@ -49,6 +49,12 @@ class SessionRevokeReason(_Str):
     ACCOUNT_SUSPENDED = "ACCOUNT_SUSPENDED"
 
 
+class MfaFactorType(_Str):
+    TOTP = "TOTP"
+    #: In the schema, not yet offered: the SMS provider is undecided (D4).
+    SMS = "SMS"
+
+
 class LoginOutcome(_Str):
     SUCCESS = "SUCCESS"
     BAD_CREDENTIALS = "BAD_CREDENTIALS"

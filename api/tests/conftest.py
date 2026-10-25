@@ -95,8 +95,11 @@ from app.models.enums import ScopeType, UserStatus  # noqa: E402
 from app.models.identity import (  # noqa: E402
     AuthSession,
     LoginAttempt,
+    MfaFactor,
+    MfaRecoveryCode,
     RefreshToken,
     Role,
+    TrustedDevice,
     User,
     UserRoleAssignment,
 )
@@ -203,6 +206,9 @@ async def make_user(db: AsyncSession):
         if sessions:
             await db.execute(delete(RefreshToken).where(RefreshToken.session_id.in_(sessions)))
         await db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
+        # After the sessions, which point at trusted devices.
+        for model in (TrustedDevice, MfaRecoveryCode, MfaFactor):
+            await db.execute(delete(model).where(model.user_id == user_id))
         await db.execute(delete(UserRoleAssignment).where(UserRoleAssignment.user_id == user_id))
         # login_attempts is append-only by trigger, so it is emptied with the
         # trigger disabled for this statement only. Teardown, never something

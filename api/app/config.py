@@ -86,6 +86,14 @@ class Settings(BaseSettings):
     # code by brute force (schema §4).
     code_hash_pepper: str = Field(min_length=16)
 
+    # ── Encryption ───────────────────────────────────────────────────────────
+    #: Key material for secrets the database must be able to READ back, which
+    #: hashing cannot do: TOTP secrets now, payment gateway credentials later.
+    #: Any long random string; the AES-256 key is derived from it per version.
+    encryption_key: str = Field(min_length=32)
+    #: Recorded on each encrypted value, so the key can be rotated later.
+    encryption_key_version: int = Field(default=1, ge=1, le=32767)
+
     institution_timezone: str = "Africa/Accra"
     cors_origins: str = "http://localhost:5190"
 
@@ -132,6 +140,7 @@ class Settings(BaseSettings):
             ("JWT_ACCESS_SECRET", self.jwt_access_secret),
             ("JWT_REFRESH_SECRET", self.jwt_refresh_secret),
             ("CODE_HASH_PEPPER", self.code_hash_pepper),
+            ("ENCRYPTION_KEY", self.encryption_key),
         ):
             lowered = value.lower()
             if value == published.get(env_name) or any(m in lowered for m in _PLACEHOLDER_MARKERS):

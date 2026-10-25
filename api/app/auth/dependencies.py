@@ -34,6 +34,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import mfa
 from app.auth.permissions import PERMISSIONS_BY_CODE, PermissionCode
 from app.auth.scope import AccessScope
 from app.auth.tokens import read_access_token
@@ -281,7 +282,7 @@ async def build_scope(
     )
 
 
-def _has_fresh_step_up(auth_session: AuthSession) -> bool:
+def has_fresh_step_up(auth_session: AuthSession) -> bool:
     verified = auth_session.step_up_verified_at
     if verified is None:
         return False
@@ -341,6 +342,15 @@ def require_permission(
                 "covers part of the institution.",
             )
 
+        # A role that needs two-factor works without it only until its grace
+        # period ends. After that, Security settings (under /me, which asks no
+        # permission) is the one place left to go, which is where it is set up.
+        if mfa.enrolment_overdue(identity.user, identity.role):
+            raise ProblemError(
+                "MFA_ENROLMENT_REQUIRED",
+                "Your role needs two-factor sign-in. Set it up in Security settings to carry on.",
+            )
+
         # Financial permissions require an enrolled second factor whatever the
         # role's own policy says (brief §17A).
         if grant.permission.is_financial and not identity.user.mfa_enabled:
@@ -350,7 +360,7 @@ def require_permission(
                 "You can do this in Security settings.",
             )
 
-        if grant.permission.requires_step_up and not _has_fresh_step_up(identity.session):
+        if grant.permission.requires_step_up and not has_fresh_step_up(identity.session):
             raise ProblemError.step_up_required()
 
         return await build_scope(session, identity, condition)

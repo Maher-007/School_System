@@ -318,7 +318,19 @@ class TestStepUp:
         assert response.status_code == 401
 
     async def test_rejects_an_unknown_method(self, client, make_user, sign_in):
-        """TOTP is not implemented, so it must not be accepted and ignored."""
+        """SMS codes are not offered yet, so one must not be accepted and ignored."""
+        _, phone = await make_user("SUPERADMIN")
+        headers = await sign_in(phone)
+
+        response = await client.post(
+            "/api/v1/auth/step-up",
+            headers=headers,
+            json={"method": "SMS", "code": "123456"},
+        )
+        assert response.status_code == 400
+        assert response.json()["code"] == "VALIDATION_FAILED"
+
+    async def test_a_code_without_two_factor_set_up_is_refused(self, client, make_user, sign_in):
         _, phone = await make_user("SUPERADMIN")
         headers = await sign_in(phone)
 
@@ -327,8 +339,8 @@ class TestStepUp:
             headers=headers,
             json={"method": "TOTP", "code": "123456"},
         )
-        assert response.status_code == 400
-        assert response.json()["code"] == "VALIDATION_FAILED"
+        assert response.status_code == 422
+        assert "enter your password" in response.json()["detail"]
 
 
 class TestSignOut:

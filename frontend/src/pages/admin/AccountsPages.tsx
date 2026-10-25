@@ -99,7 +99,10 @@ export function GradingScalesPage() {
       />
       {scales.isPending && <Loading />}
       {needsStepUp(scales.error) ? (
-        <StepUpPrompt onConfirmed={() => void scales.refetch()} />
+        <StepUpPrompt
+          reason="This page changes how scores become grades, so it checks it is really you."
+          onConfirmed={() => void scales.refetch()}
+        />
       ) : (
         <ErrorNotice error={scales.error} onRetry={() => scales.refetch()} />
       )}

@@ -10,8 +10,10 @@ import { AuthProvider } from '../auth/AuthProvider';
 import { routes } from '../router';
 import { json, problem } from './fakeApi';
 
-export function me(baseRole: string, firstName = 'Kojo') {
+export function me(baseRole: string, firstName = 'Kojo', extra: Record<string, unknown> = {}) {
   return {
+    mfaRequired: false,
+    mfaGraceUntil: null,
     id: `user-${baseRole}`,
     firstName,
     lastName: 'Asante',
@@ -23,6 +25,7 @@ export function me(baseRole: string, firstName = 'Kojo') {
     mfaEnabled: false,
     activeRole: { assignmentId: 'a1', key: baseRole, name: baseRole, baseRole, scopeType: 'INSTITUTION', scopeId: null },
     studentId: null,
+    ...extra,
   };
 }
 

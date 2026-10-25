@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth import hashing, tokens
+from app.auth import hashing, mfa, tokens
 from app.common.problem import ProblemError
 from app.models.enums import LoginOutcome, SessionRevokeReason, UserStatus
 from app.models.identity import (
@@ -67,6 +67,15 @@ class IssuedSession:
     access_token: str
     refresh_token: str
     refresh_expires_at: dt.datetime
+    expires_in: int
+
+
+@dataclass(frozen=True, slots=True)
+class MfaChallenge:
+    """The password was right; now the second factor. No session exists yet."""
+
+    token: str
+    methods: tuple[str, ...]
     expires_in: int
 
 
@@ -179,8 +188,13 @@ async def _recent_failures(session: AsyncSession, identifier: str) -> int:
 
 
 async def login(
-    session: AsyncSession, *, identifier: str, password: str, context: RequestContext
-) -> IssuedSession:
+    session: AsyncSession,
+    *,
+    identifier: str,
+    password: str,
+    context: RequestContext,
+    trusted_device_token: str | None = None,
+) -> IssuedSession | MfaChallenge:
     user = await _find_by_identifier(session, identifier)
     identifier = canonical_identifier(identifier)
 
@@ -252,6 +266,42 @@ async def login(
     if hashing.needs_rehash(user.password_hash):
         user.password_hash = await hashing.hash_password_async(password)
 
+    if await mfa.live_factors(session, user.id):
+        device = await mfa.trusted_device(session, user.id, trusted_device_token, ip=context.ip)
+        if device is None:
+            # The failure counter is NOT reset here. A right password followed
+            # by wrong codes must keep counting toward the lockout, or knowing
+            # the password would buy unlimited guesses at the code.
+            await _record_attempt(
+                session,
+                identifier=identifier,
+                user_id=user.id,
+                context=context,
+                outcome=LoginOutcome.MFA_REQUIRED,
+            )
+            methods = ("TOTP", "RECOVERY_CODE")
+            return MfaChallenge(
+                token=mfa.issue_challenge(user),
+                methods=methods,
+                expires_in=int(mfa.CHALLENGE_TTL.total_seconds()),
+            )
+        return await _signed_in(
+            session, user, identifier, context, mfa_verified=True, trusted_device_id=device.id
+        )
+
+    return await _signed_in(session, user, identifier, context)
+
+
+async def _signed_in(
+    session: AsyncSession,
+    user: User,
+    identifier: str,
+    context: RequestContext,
+    *,
+    mfa_verified: bool = False,
+    fresh_code: bool = False,
+    trusted_device_id: uuid.UUID | None = None,
+) -> IssuedSession:
     user.failed_login_count = 0
     user.locked_until = None
     user.last_login_at = dt.datetime.now(dt.UTC)
@@ -263,13 +313,94 @@ async def login(
         context=context,
         outcome=LoginOutcome.SUCCESS,
     )
+    return await create_session(
+        session,
+        user=user,
+        context=context,
+        mfa_verified=mfa_verified,
+        fresh_code=fresh_code,
+        trusted_device_id=trusted_device_id,
+    )
 
-    return await create_session(session, user=user, context=context)
+
+def _identifier_of(user: User) -> str:
+    return canonical_identifier(user.mobile_e164 or user.username or user.email or str(user.id))
+
+
+async def complete_mfa_login(
+    session: AsyncSession,
+    *,
+    challenge_token: str,
+    method: mfa.Method,
+    code: str,
+    trust_device: bool,
+    context: RequestContext,
+) -> tuple[IssuedSession, str | None]:
+    """The second step of signing in. Returns the session and, if asked for, a
+    trusted-device token for the browser to keep."""
+    challenge = mfa.read_challenge(challenge_token)
+    user = await session.scalar(
+        select(User).where(User.id == challenge.user_id, User.deleted_at.is_(None))
+    )
+    # A sign-out everywhere, or a password change, between the two steps
+    # bumps the version and cancels a challenge already handed out.
+    if user is None or user.token_version != challenge.token_version:
+        raise ProblemError("NOT_AUTHENTICATED", "Please sign in again.")
+
+    identifier = _identifier_of(user)
+    if user.is_locked:
+        await _record_attempt(
+            session, identifier=identifier, user_id=user.id, context=context, outcome=LoginOutcome.LOCKED
+        )
+        await _persist_then_raise(
+            session,
+            ProblemError("ACCOUNT_LOCKED", "Too many failed sign-in attempts. Please wait a few minutes and try again."),
+        )
+    if user.status in (UserStatus.SUSPENDED, UserStatus.DEACTIVATED):
+        await _persist_then_raise(
+            session,
+            ProblemError("PERMISSION_DENIED", "This account is not active. Please contact an administrator."),
+        )
+
+    if not await mfa.verify(session, user.id, method, code):
+        await _record_attempt(
+            session, identifier=identifier, user_id=user.id, context=context, outcome=LoginOutcome.MFA_FAILED
+        )
+        await _apply_failed_attempt(session, user)
+        await _persist_then_raise(
+            session,
+            ProblemError(
+                "BAD_CREDENTIALS",
+                "That code is not right. Codes change every 30 seconds: enter the one showing now."
+                if method == "TOTP"
+                else "That recovery code is not right, or has already been used.",
+            ),
+        )
+
+    mfa.spend_challenge(challenge)
+    device_id, device_token = None, None
+    if trust_device:
+        device, device_token = await mfa.trust_device(
+            session, user.id, ip=context.ip, user_agent=context.user_agent
+        )
+        device_id = device.id
+    issued = await _signed_in(
+        session, user, identifier, context, mfa_verified=True, fresh_code=True, trusted_device_id=device_id
+    )
+    return issued, device_token
 
 
 async def create_session(
-    session: AsyncSession, *, user: User, context: RequestContext
+    session: AsyncSession,
+    *,
+    user: User,
+    context: RequestContext,
+    mfa_verified: bool = False,
+    fresh_code: bool = False,
+    trusted_device_id: uuid.UUID | None = None,
 ) -> IssuedSession:
+    """``fresh_code``: a code was entered just now, which is also a step-up.
+    A trusted device satisfies the sign-in prompt but never a step-up."""
     now = dt.datetime.now(dt.UTC)
     refresh_expires = tokens.refresh_token_expires_at()
 
@@ -288,6 +419,8 @@ async def create_session(
         .order_by(UserRoleAssignment.created_at.asc())
     )
 
+    mfa.start_grace(user, assignment.role if assignment else None)
+
     auth_session = AuthSession(
         user_id=user.id,
         last_seen_at=now,
@@ -295,6 +428,9 @@ async def create_session(
         ip=context.ip,
         user_agent=context.user_agent,
         active_role_assignment_id=assignment.id if assignment else None,
+        trusted_device_id=trusted_device_id,
+        mfa_verified_at=now if mfa_verified else None,
+        step_up_verified_at=now if fresh_code else None,
     )
     session.add(auth_session)
     await session.flush()
@@ -488,16 +624,16 @@ async def step_up(
     *,
     user_id: uuid.UUID,
     session_id: uuid.UUID,
-    password: str,
+    method: str,
+    secret: str,
     context: RequestContext,
 ) -> dt.datetime:
     """A fresh challenge before a destructive or retroactive action (§4.1.4).
 
-    PASSWORD ONLY for now. The schema carries ``mfa_factors`` ready for TOTP,
-    but no enrolment flow exists and the SMS provider is undecided (D4). A
-    TOTP branch here would be unreachable code guarding the most sensitive
-    operations in the system — worse than an honest password re-confirmation,
-    because it would LOOK like two factors while being none.
+    WITH A SECOND FACTOR SET UP, ONLY THE SECOND FACTOR WILL DO. Accepting the
+    password as well would make the step-up exactly as strong as the thing
+    an attacker with a stolen session most likely already has. Without one,
+    the password is the only check there is, and it is asked for.
 
     THIS IS A PASSWORD ORACLE IF IT IS NOT RATE LIMITED. A caller with a
     stolen access token already holds the session and skips everything that
@@ -528,18 +664,32 @@ async def step_up(
             ProblemError("ACCOUNT_LOCKED", "Too many failed attempts. Please wait a few minutes and try again."),
         )
 
-    if not await hashing.verify_password_async(user.password_hash, password):
+    has_factor = bool(await mfa.live_factors(session, user.id))
+    if has_factor and method == "PASSWORD":
+        raise ProblemError(
+            "UNPROCESSABLE",
+            "Two-factor sign-in is on for this account, so enter the code from your "
+            "authenticator app instead.",
+        )
+    if not has_factor and method != "PASSWORD":
+        raise ProblemError("UNPROCESSABLE", "Two-factor sign-in is not set up: enter your password.")
+
+    if method == "PASSWORD":
+        passed = await hashing.verify_password_async(user.password_hash, secret)
+        wrong = "That password is not correct."
+    else:
+        passed = await mfa.verify(session, user.id, method, secret)  # type: ignore[arg-type]
+        wrong = "That code is not right, or has already been used."
+    if not passed:
         await _record_attempt(
             session,
             identifier=identifier,
             user_id=user.id,
             context=context,
-            outcome=LoginOutcome.BAD_CREDENTIALS,
+            outcome=LoginOutcome.BAD_CREDENTIALS if method == "PASSWORD" else LoginOutcome.MFA_FAILED,
         )
         await _apply_failed_attempt(session, user)
-        await _persist_then_raise(
-            session, ProblemError("BAD_CREDENTIALS", "That password is not correct.")
-        )
+        await _persist_then_raise(session, ProblemError("BAD_CREDENTIALS", wrong))
 
     if user.status in (UserStatus.SUSPENDED, UserStatus.DEACTIVATED):
         await _record_attempt(

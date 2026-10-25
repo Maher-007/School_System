@@ -151,7 +151,10 @@ class TestOpenApiDescribesEveryResponse:
                 if code == "204":
                     continue
                 schema = response.get("content", {}).get("application/json", {}).get("schema", {})
-                if "$ref" not in schema:
+                # Sign-in answers with one of two shapes; a union of named
+                # schemas names them just as well.
+                union = schema.get("anyOf", [])
+                if "$ref" not in schema and not (union and all("$ref" in s for s in union)):
                     untyped.append(f"{method.upper()} {path}")
 
         assert untyped == []

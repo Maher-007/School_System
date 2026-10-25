@@ -194,6 +194,7 @@ if ($Local) {
 }
 Write-Host ''
 Write-Host '     Sign in as ADMIN:  +233200000002  /  DevAdmin!2026'
+Write-Host '     ...then the code:  scripts\dev-code.cmd'
 Write-Host ''
 Write-Host '     Log:   logs\fastapi.log'
 Write-Host '     Stop:  scripts\start-backend.ps1 -Stop'

@@ -12,11 +12,11 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from app.auth import service, tokens
+from app.auth import mfa, service, tokens
 from app.auth.dependencies import IdentityDep, SessionDep
-from app.auth.service import RequestContext
+from app.auth.service import MfaChallenge, RequestContext
 from app.common import ratelimit
 from app.common.problem import ProblemError
 from app.config import get_settings
@@ -50,6 +50,27 @@ class TokenResponse(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class MfaChallengeResponse(BaseModel):
+    """The password was right; a code is needed to finish signing in."""
+
+    mfa_required: Literal[True] = Field(default=True, serialization_alias="mfaRequired")
+    #: Single use, five minutes, and NOT an access token.
+    challenge_token: str = Field(serialization_alias="challengeToken")
+    methods: list[Literal["TOTP", "RECOVERY_CODE"]]
+    expires_in: int = Field(serialization_alias="expiresIn")
+
+    model_config = {"populate_by_name": True}
+
+
+class MfaLoginRequest(BaseModel):
+    model_config = {"extra": "forbid", "populate_by_name": True}
+    challenge_token: str = Field(alias="challengeToken", min_length=1, max_length=2000)
+    method: Literal["TOTP", "RECOVERY_CODE"]
+    code: str = Field(min_length=6, max_length=20)
+    #: Skip the code on this browser for 30 days. Never skips a step-up.
+    trust_device: bool = Field(default=False, alias="trustDevice")
+
+
 class LogoutAllResponse(BaseModel):
     sessions_ended: int = Field(alias="sessionsEnded")
 
@@ -58,6 +79,13 @@ class LogoutAllResponse(BaseModel):
 
 def _set_refresh_cookie(response: Response, value: str) -> None:
     response.set_cookie(tokens.REFRESH_COOKIE, value, **tokens.refresh_cookie_settings())  # type: ignore[arg-type]
+
+
+def _set_trusted_device_cookie(response: Response, value: str) -> None:
+    """HttpOnly and sent only to /auth, like the refresh cookie: script on the
+    page cannot read it, and no other route ever receives it."""
+    settings = {**tokens.refresh_cookie_settings(), "max_age": int(mfa.TRUST_FOR.total_seconds())}
+    response.set_cookie(mfa.TRUSTED_DEVICE_COOKIE, value, **settings)  # type: ignore[arg-type]
 
 
 def _clear_refresh_cookie(response: Response) -> None:
@@ -93,17 +121,49 @@ async def login(
     request: Request,
     response: Response,
     session: SessionDep,
-) -> TokenResponse:
-    issued = await service.login(
+    sms_trusted: Annotated[str | None, Cookie()] = None,
+) -> TokenResponse | MfaChallengeResponse:
+    """Either signed in, or — with two-factor on — asked for a code next."""
+    result = await service.login(
         session,
         identifier=body.identifier,
         password=body.password,
         context=context_from(request),
+        trusted_device_token=sms_trusted,
     )
+    if isinstance(result, MfaChallenge):
+        return MfaChallengeResponse(
+            challenge_token=result.token,
+            methods=list(result.methods),  # type: ignore[arg-type]
+            expires_in=result.expires_in,
+        )
     # The refresh token goes in an HTTP-ONLY cookie so script on the page
     # cannot read it; the access token is returned in the body because the
     # client must attach it to every call.
+    _set_refresh_cookie(response, result.refresh_token)
+    return TokenResponse(access_token=result.access_token, expires_in=result.expires_in)
+
+
+@router.post(
+    "/login/mfa", status_code=status.HTTP_200_OK, dependencies=[Depends(ratelimit.limit_mfa)]
+)
+async def login_mfa(
+    body: MfaLoginRequest,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+) -> TokenResponse:
+    issued, device_token = await service.complete_mfa_login(
+        session,
+        challenge_token=body.challenge_token,
+        method=body.method,
+        code=body.code,
+        trust_device=body.trust_device,
+        context=context_from(request),
+    )
     _set_refresh_cookie(response, issued.refresh_token)
+    if device_token:
+        _set_trusted_device_cookie(response, device_token)
     return TokenResponse(access_token=issued.access_token, expires_in=issued.expires_in)
 
 
@@ -162,15 +222,24 @@ async def logout_all(
 
 
 class StepUpRequest(BaseModel):
-    """PASSWORD ONLY, for now.
+    """The password if no second factor is set up; otherwise a code.
 
-    ``method`` is present so that adding TOTP later widens the union without
-    changing the shape clients already send.
+    ``{method: "PASSWORD", password}`` is the shape clients sent before
+    two-factor existed, and it still works for accounts without it.
     """
 
     model_config = {"extra": "forbid"}
-    method: Literal["PASSWORD"]
-    password: str = Field(min_length=1, max_length=200)
+    method: Literal["PASSWORD", "TOTP", "RECOVERY_CODE"]
+    password: str | None = Field(default=None, min_length=1, max_length=200)
+    code: str | None = Field(default=None, min_length=6, max_length=20)
+
+    @model_validator(mode="after")
+    def _right_secret_for_method(self) -> "StepUpRequest":
+        if self.method == "PASSWORD" and not self.password:
+            raise ValueError("Enter your password.")
+        if self.method != "PASSWORD" and not self.code:
+            raise ValueError("Enter the code.")
+        return self
 
 
 class StepUpResponse(BaseModel):
@@ -195,7 +264,8 @@ async def step_up(
         session,
         user_id=identity.user_id,
         session_id=identity.session_id,
-        password=body.password,
+        method=body.method,
+        secret=(body.password if body.method == "PASSWORD" else body.code) or "",
         context=context_from(request),
     )
     return StepUpResponse(
