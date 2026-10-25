@@ -1,5 +1,5 @@
 """The rest of the academic structure: what is current, moving a term on,
-one course in detail, and class groups.
+one course in detail, year groups and class groups.
 
 Ported from the NestJS academic-years, academic-periods, courses and
 class-groups repositories.
@@ -17,7 +17,7 @@ import datetime as dt
 import uuid
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select, text, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +25,14 @@ from app.academic import schemas
 from app.auth.scope import AccessScope
 from app.common.problem import ProblemError
 from app.config import get_settings
-from app.models.academic import AcademicPeriod, AcademicYear, ClassGroup, Course
+from app.models.academic import (
+    AcademicPeriod,
+    AcademicYear,
+    ClassGroup,
+    Course,
+    Level,
+    YearGroup,
+)
 from app.models.enums import (
     AcademicYearStatus,
     PeriodStatus,
@@ -202,6 +209,47 @@ async def update_course(
     return course
 
 
+# ── Year groups ─────────────────────────────────────────────────────────────
+
+
+async def list_year_groups(
+    session: AsyncSession, scope: AccessScope, *, level_id: uuid.UUID | None = None
+) -> list[YearGroup]:
+    stmt = select(YearGroup)
+    # A level-scoped administrator sees their level whatever they ask for.
+    if scope.scope_type is ScopeType.LEVEL:
+        stmt = stmt.where(YearGroup.level_id == scope.scope_id)
+    elif scope.scope_type is not ScopeType.INSTITUTION:
+        return []
+    elif level_id:
+        stmt = stmt.where(YearGroup.level_id == level_id)
+    rows = await session.scalars(stmt.order_by(YearGroup.level_id, YearGroup.ordinal))
+    return list(rows.all())
+
+
+async def create_year_group(
+    session: AsyncSession, scope: AccessScope, body: schemas.CreateYearGroup
+) -> YearGroup:
+    if await session.get(Level, body.level_id) is None:
+        raise ProblemError.not_found("That level")
+    _require_level(scope, body.level_id)
+
+    group = YearGroup(
+        level_id=body.level_id, ordinal=body.ordinal, code=body.code, name=body.name
+    )
+    session.add(group)
+    try:
+        await session.flush()
+    except IntegrityError as error:
+        await session.rollback()
+        if "duplicate key" in str(getattr(error, "orig", error)):
+            raise ProblemError(
+                "STATE_INVALID", f"That level already has a year {body.ordinal}."
+            ) from error
+        raise
+    return group
+
+
 # ── Class groups ────────────────────────────────────────────────────────────
 
 
@@ -272,7 +320,7 @@ async def create_class_group(
     session: AsyncSession, scope: AccessScope, body: schemas.CreateClassGroup
 ) -> ClassGroup:
     year_group_level = await session.scalar(
-        text("SELECT level_id FROM year_groups WHERE id = :id"), {"id": body.year_group_id}
+        select(YearGroup.level_id).where(YearGroup.id == body.year_group_id)
     )
     if year_group_level is None:
         raise ProblemError.not_found("That year group")

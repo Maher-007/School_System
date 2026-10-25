@@ -590,6 +590,7 @@ Each row is one endpoint. **Permission** is the code from schema Appendix B; **C
 |---|---|---|
 | `GET` · `POST` · `PATCH /grading-scales[/:id]` (o) | `grading_scales.manage` † | With bands. **Editing a scale in use creates a new version**; it never rewrites history ⊕ |
 | `POST /grading-scales/:id/activate` | `grading_scales.manage` † | Checks exactly one band starts at 0 ⊕ |
+| `GET /grading-scales/active` | `assessment_schemes.manage` ANY | *Added during the build.* The ACTIVE scales, so whoever sets a subject's marking can choose one. Read-only, so no step-up: the † guards changes, which restate grades |
 | `GET` · `POST` · `PATCH /assessment-schemes[/:id]` (o) | `assessment_schemes.manage` ANY | Components and weights. **No 70/30 is hardcoded** ⊕ |
 | `POST /assessment-schemes/:id/activate` | `assessment_schemes.manage` ANY | Weights must total exactly 100.00 ⊕ |
 | `GET /offerings/:id/marks-grid` | `marks.read` ASG | **The marks-entry screen**: students × components, each cell with its current value, `maxRawScore`, and `version`. Includes the deadline and whether entry is still open |

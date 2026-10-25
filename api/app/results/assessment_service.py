@@ -233,6 +233,18 @@ async def list_scales(session: AsyncSession, scope: AccessScope) -> list[schemas
     return [await scale_view(session, s) for s in rows.all()]
 
 
+async def list_active_scales(
+    session: AsyncSession, scope: AccessScope
+) -> list[schemas.GradingScaleOut]:
+    scope.require(AccessCondition.ANY_IN_SCOPE, "list grading scales")
+    rows = await session.scalars(
+        select(GradingScale)
+        .where(GradingScale.status == ConfigStatus.ACTIVE)
+        .order_by(GradingScale.level_id.nulls_first(), GradingScale.name)
+    )
+    return [await scale_view(session, s) for s in rows.all()]
+
+
 async def create_scale(
     session: AsyncSession,
     scope: AccessScope,

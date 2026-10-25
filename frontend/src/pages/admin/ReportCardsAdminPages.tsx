@@ -28,7 +28,7 @@ import {
   th,
 } from '../../components/ui';
 import { formatDateTime, fullName, periodLabel, position, score } from '../../lib/format';
-import { useYears } from './ClassesPages';
+import { useYears } from './lookups';
 
 const SIGNERS = ['CLASS_TEACHER', 'HEAD_OF_DEPARTMENT', 'HEAD_OF_SCHOOL', 'DEAN', 'REGISTRAR'] as const;
 

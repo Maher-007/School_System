@@ -25,7 +25,11 @@ export function MarksIndexPage() {
       )}
       <div className="grid gap-4 sm:grid-cols-2">
         {teaching.data?.data.map((s) => (
-          <div key={s.offeringId} className="rounded-lg bg-white p-4 shadow-sm ring-1 ring-slate-200">
+          <section
+            key={s.offeringId}
+            aria-label={s.courseName}
+            className="rounded-lg bg-white p-4 shadow-sm ring-1 ring-slate-200"
+          >
             <p className="font-semibold text-slate-900">
               {s.courseName} <span className="font-normal text-slate-500">({s.courseCode})</span>
             </p>
@@ -41,7 +45,7 @@ export function MarksIndexPage() {
                 An administrator has to attach a marking scheme before marks can be entered.
               </p>
             )}
-          </div>
+          </section>
         ))}
       </div>
     </>

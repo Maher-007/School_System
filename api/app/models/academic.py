@@ -147,6 +147,25 @@ class Course(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class YearGroup(Base):
+    """JHS 1, SHS 2, Level 100: a year within a level.
+
+    A class group belongs to one, and takes its level from it. UNIQUE
+    (level_id, ordinal), so a level cannot have two "first years".
+    """
+
+    __tablename__ = "year_groups"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    level_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("levels.id"))
+    ordinal: Mapped[int] = mapped_column(Integer)
+    code: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+
+
 class ClassGroup(Base):
     """JHS 2B. The unit a report card batch is built for."""
 

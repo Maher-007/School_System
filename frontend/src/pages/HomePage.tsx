@@ -41,8 +41,10 @@ function AdminHome() {
   const shortcuts = [
     { to: '/students', title: 'Pupils', text: 'Find a pupil, admit a new one, update a record.' },
     { to: '/classes', title: 'Classes', text: 'Who is in each class this year.' },
-    { to: '/academic', title: 'Years and terms', text: 'Set the current year, open and close terms.' },
+    { to: '/subjects', title: 'Subjects', text: 'What is taught each term, by whom, to whom.' },
+    { to: '/academic', title: 'Years and terms', text: 'Levels, the current year, opening and closing terms.' },
     { to: '/report-cards', title: 'Report cards', text: 'Build, review and publish a class’s cards.' },
+    { to: '/marking-schemes', title: 'Marking schemes', text: 'The parts a subject is marked in, and their weights.' },
   ];
 
   return (

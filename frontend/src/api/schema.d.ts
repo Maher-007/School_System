@@ -339,6 +339,24 @@ export interface paths {
         patch: operations["update_course_api_v1_courses__course_id__patch"];
         trace?: never;
     };
+    "/api/v1/year-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Year Groups */
+        get: operations["list_year_groups_api_v1_year_groups_get"];
+        put?: never;
+        /** Create Year Group */
+        post: operations["create_year_group_api_v1_year_groups_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/class-groups": {
         parameters: {
             query?: never;
@@ -393,6 +411,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/course-offerings/{offering_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Offering */
+        get: operations["get_offering_api_v1_course_offerings__offering_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/course-offerings/{offering_id}/teachers": {
         parameters: {
             query?: never;
@@ -434,7 +469,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List Offering Pupils */
+        get: operations["list_offering_pupils_api_v1_course_offerings__offering_id__enrollments_get"];
         put?: never;
         /** Enrol Students */
         post: operations["enrol_students_api_v1_course_offerings__offering_id__enrollments_post"];
@@ -637,6 +673,31 @@ export interface paths {
         get?: never;
         /** Attach Scheme */
         put: operations["attach_scheme_api_v1_course_offerings__offering_id__assessment_scheme_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/grading-scales/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Active Scales
+         * @description The scales a subject can be graded on, for whoever sets up its marking.
+         *
+         *     Choosing a subject's scale is part of setting its marking scheme, which
+         *     administrators do. Creating or replacing a scale is not: that stays with
+         *     the superadmin behind a fresh step-up, because it changes grades. Reading
+         *     one changes nothing, and its bands are printed on report cards anyway.
+         */
+        get: operations["list_active_scales_api_v1_grading_scales_active_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -851,6 +912,23 @@ export interface paths {
         };
         /** List Users */
         get: operations["list_users_api_v1_users_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Staff */
+        get: operations["list_staff_api_v1_staff_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1613,6 +1691,20 @@ export interface components {
             /** Previousschool */
             previousSchool?: string | null;
         };
+        /** CreateYearGroup */
+        CreateYearGroup: {
+            /**
+             * Levelid
+             * Format: uuid
+             */
+            levelId: string;
+            /** Ordinal */
+            ordinal: number;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+        };
         /** DataList[AcademicPeriodOut] */
         DataList_AcademicPeriodOut_: {
             /** Data */
@@ -1668,10 +1760,15 @@ export interface components {
             /** Data */
             data: components["schemas"]["LevelOut"][];
         };
-        /** DataList[OfferingOut] */
-        DataList_OfferingOut_: {
+        /** DataList[OfferingPupilOut] */
+        DataList_OfferingPupilOut_: {
             /** Data */
-            data: components["schemas"]["OfferingOut"][];
+            data: components["schemas"]["OfferingPupilOut"][];
+        };
+        /** DataList[OfferingSummaryOut] */
+        DataList_OfferingSummaryOut_: {
+            /** Data */
+            data: components["schemas"]["OfferingSummaryOut"][];
         };
         /** DataList[ReportCardSummaryOut] */
         DataList_ReportCardSummaryOut_: {
@@ -1683,6 +1780,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["SchemeOut"][];
         };
+        /** DataList[StaffMemberOut] */
+        DataList_StaffMemberOut_: {
+            /** Data */
+            data: components["schemas"]["StaffMemberOut"][];
+        };
         /** DataList[StudentOut] */
         DataList_StudentOut_: {
             /** Data */
@@ -1692,6 +1794,11 @@ export interface components {
         DataList_TeachingOut_: {
             /** Data */
             data: components["schemas"]["TeachingOut"][];
+        };
+        /** DataList[YearGroupOut] */
+        DataList_YearGroupOut_: {
+            /** Data */
+            data: components["schemas"]["YearGroupOut"][];
         };
         /** DropEnrollment */
         DropEnrollment: {
@@ -2020,6 +2127,109 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** OfferingPupilOut */
+        OfferingPupilOut: {
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Firstname */
+            firstName: string;
+            /** Lastname */
+            lastName: string;
+            /** Status */
+            status: string;
+            /**
+             * Registeredat
+             * Format: date-time
+             */
+            registeredAt: string;
+        };
+        /**
+         * OfferingSummaryOut
+         * @description A subject in a term, with what an administrator checks first: who
+         *     teaches it, how many pupils take it, and whether its marking is set.
+         */
+        OfferingSummaryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Academicperiodid
+             * Format: uuid
+             */
+            academicPeriodId: string;
+            /**
+             * Levelid
+             * Format: uuid
+             */
+            levelId: string;
+            /** Periodtype */
+            periodType: string;
+            /**
+             * Courseid
+             * Format: uuid
+             */
+            courseId: string;
+            /** Coursecode */
+            courseCode: string;
+            /** Coursename */
+            courseName: string;
+            /** Sectioncode */
+            sectionCode: string;
+            /** Displayname */
+            displayName: string | null;
+            /** Periodsperweek */
+            periodsPerWeek: number;
+            /** Sessionlength */
+            sessionLength: number;
+            /** Credithours */
+            creditHours: number | null;
+            /** Maxenrollment */
+            maxEnrollment: number | null;
+            /** Status */
+            status: string;
+            /** Assessmentschemeid */
+            assessmentSchemeId: string | null;
+            /** Gradingscaleid */
+            gradingScaleId: string | null;
+            /** Enrolled */
+            enrolled: number;
+            /** Teachers */
+            teachers: components["schemas"]["OfferingTeacherOut"][];
+        };
+        /**
+         * OfferingTeacherOut
+         * @description A live assignment. Ended ones are history and are not listed.
+         */
+        OfferingTeacherOut: {
+            /**
+             * Assignmentid
+             * Format: uuid
+             */
+            assignmentId: string;
+            /**
+             * Teacheruserid
+             * Format: uuid
+             */
+            teacherUserId: string;
+            /** Firstname */
+            firstName: string;
+            /** Lastname */
+            lastName: string;
+            /** Role */
+            role: string;
+            /**
+             * Assignedat
+             * Format: date-time
+             */
+            assignedAt: string;
+        };
         /** PageInfo */
         PageInfo: {
             /** Nextcursor */
@@ -2327,6 +2537,28 @@ export interface components {
         SignedOut: {
             /** Signed */
             signed: boolean;
+        };
+        /** StaffMemberOut */
+        StaffMemberOut: {
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+            /** Firstname */
+            firstName: string;
+            /** Lastname */
+            lastName: string;
+            /** Staffnumber */
+            staffNumber: string;
+            /** Stafftype */
+            staffType: string;
+            /** Jobtitle */
+            jobTitle: string;
+            /** Employmentstatus */
+            employmentStatus: string;
+            /** Primarylevelid */
+            primaryLevelId: string | null;
         };
         /**
          * StepUpRequest
@@ -2639,6 +2871,25 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** YearGroupOut */
+        YearGroupOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Levelid
+             * Format: uuid
+             */
+            levelId: string;
+            /** Ordinal */
+            ordinal: number;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
         };
     };
     responses: never;
@@ -3297,6 +3548,70 @@ export interface operations {
             };
         };
     };
+    list_year_groups_api_v1_year_groups_get: {
+        parameters: {
+            query?: {
+                levelId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_YearGroupOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_year_group_api_v1_year_groups_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateYearGroup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YearGroupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_class_groups_api_v1_class_groups_get: {
         parameters: {
             query?: {
@@ -3449,7 +3764,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataList_OfferingOut_"];
+                    "application/json": components["schemas"]["DataList_OfferingSummaryOut_"];
                 };
             };
             /** @description Validation Error */
@@ -3483,6 +3798,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OfferingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_offering_api_v1_course_offerings__offering_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offering_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferingSummaryOut"];
                 };
             };
             /** @description Validation Error */
@@ -3550,6 +3896,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TeacherUnassignedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_offering_pupils_api_v1_course_offerings__offering_id__enrollments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offering_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_OfferingPupilOut_"];
                 };
             };
             /** @description Validation Error */
@@ -4187,6 +4564,26 @@ export interface operations {
             };
         };
     };
+    list_active_scales_api_v1_grading_scales_active_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_GradingScaleOut_"];
+                };
+            };
+        };
+    };
     list_scales_api_v1_grading_scales_get: {
         parameters: {
             query?: never;
@@ -4596,6 +4993,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_staff_api_v1_staff_get: {
+        parameters: {
+            query?: {
+                employmentStatus?: ("ACTIVE" | "ON_LEAVE" | "SUSPENDED" | "EXITED") | null;
+                staffType?: ("TEACHING" | "NON_TEACHING") | null;
+                levelId?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_StaffMemberOut_"];
                 };
             };
             /** @description Validation Error */

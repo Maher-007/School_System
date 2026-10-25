@@ -24,7 +24,7 @@ async function signIn(page: Page, who: keyof typeof ACCOUNTS) {
 
 // Signing in is rate limited to 10 a minute from one address, and every test
 // here comes through the same dev-server proxy. The journeys are grouped so
-// the whole file signs in 7 times.
+// the whole file signs in 8 times, and phone.spec.ts once more.
 test.beforeAll(async ({ request }) => {
   const ready = await request.get('http://127.0.0.1:3001/readyz').catch(() => null);
   expect(ready?.ok(), 'Start the API first: scripts\\start-backend-local.cmd').toBeTruthy();
@@ -79,7 +79,7 @@ test('a teacher takes a register', async ({ page }) => {
 test('a teacher is told a published mark cannot be changed, before trying', async ({ page }) => {
   await signIn(page, 'teacher');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Marks' }).click();
-  await page.getByRole('link', { name: 'Open marks →' }).first().click();
+  await page.getByRole('region', { name: 'Mathematics', exact: true }).getByRole('link', { name: 'Open marks →' }).click();
 
   await expect(page.getByRole('heading', { name: 'Mathematics marks' })).toBeVisible();
   await expect(page.getByText('Published', { exact: true })).toBeVisible();
@@ -135,12 +135,92 @@ test('a superadmin confirms their password before seeing grading scales', async 
   await expect(page.getByText('version 1').first()).toBeVisible();
 });
 
-test('a reload keeps you signed in, and signing out ends it', async ({ page }) => {
-  await signIn(page, 'admin');
-  await page.reload();
-  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+test('an administrator sets up a subject, and its teacher can mark it at once', async ({ page, browser }) => {
+  // A new subject each run, so the journey can be repeated. The end undoes
+  // what it can: the teacher removed, the pupil dropped, the subject retired.
+  // Offerings are never deleted, so an empty one stays in the demo term.
+  const code = `E2E-${Date.now().toString(36).toUpperCase()}`;
+  const name = `Science ${code}`;
 
-  await page.getByRole('button', { name: 'Sign out' }).click();
+  await signIn(page, 'admin');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Subjects' }).click();
+  await expect(page.getByRole('heading', { name: 'Subjects', level: 1 })).toBeVisible();
+
+  // Into the catalogue, then offered in the demo term.
+  await page.getByRole('button', { name: 'Add a subject' }).click();
+  let dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Code').fill(code);
+  await dialog.getByLabel('Name', { exact: true }).fill(name);
+  await dialog.getByLabel('Periods a week').fill('4');
+  await dialog.getByRole('button', { name: 'Add subject' }).click();
+  await expect(page.getByRole('cell', { name, exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Offer a subject' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Subject').selectOption({ label: `${name} (${code})` });
+  await dialog.getByRole('button', { name: 'Offer it' }).click();
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+
+  // Taught by the demo teacher, taken by the whole of JHS 2B.
+  await page.getByRole('button', { name: 'Assign a teacher' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Teacher').selectOption({ label: 'Dev Teacher · Mathematics Teacher' });
+  await dialog.getByRole('button', { name: 'Assign', exact: true }).click();
+  await expect(page.getByRole('cell', { name: 'Dev Teacher' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add pupils' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('From').selectOption({ label: 'Class JHS 2B' });
+  // The whole class is ticked to start with. Only Ama here, so a run leaves
+  // the class's results and report cards as they were.
+  const everyone = dialog.getByRole('checkbox', { name: /^Everyone \(\d+\)$/ });
+  await expect(everyone).toBeChecked();
+  await everyone.uncheck();
+  await dialog.getByRole('checkbox', { name: /^Ama Mensah/ }).check();
+  await dialog.getByRole('button', { name: 'Add 1 pupil', exact: true }).click();
+  await expect(page.getByText(`1 pupil now takes ${name}.`)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Pupils (1)' })).toBeVisible();
+
+  // Marked like Mathematics: the demo's 30/70 scheme and its scale.
+  await page.getByRole('button', { name: 'Set marking' }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Marking scheme').selectOption({ label: 'DEMO 30/70' });
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText(/Marked on DEMO 30\/70/)).toBeVisible();
+
+  // A reload keeps the administrator signed in, on the same page.
+  await page.reload();
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+
+  // The teacher has it straight away, with its pupils, ready for marks.
+  const teacherContext = await browser.newContext();
+  const teacher = await teacherContext.newPage();
+  await signIn(teacher, 'teacher');
+  await teacher.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Marks' }).click();
+  await teacher.getByRole('region', { name, exact: true }).getByRole('link', { name: 'Open marks →' }).click();
+  await expect(teacher.getByRole('heading', { name: `${name} marks` })).toBeVisible();
+  await expect(teacher.getByText('Ama Mensah', { exact: true })).toBeVisible();
+  await teacherContext.close();
+
+  // Removing the teacher takes it away from them again.
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove teacher' }).click();
+  await expect(page.getByText('No teacher yet')).toBeVisible();
+
+  // Dropping asks why; then the subject leaves the catalogue.
+  await page.getByRole('button', { name: 'Drop', exact: true }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Why').fill('Browser test, tidying up');
+  await dialog.getByRole('button', { name: 'Drop pupil' }).click();
+  await expect(page.getByRole('heading', { name: 'Pupils (0)' })).toBeVisible();
+
+  await page.getByRole('link', { name: '← Subjects' }).click();
+  await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Retire this subject' }).click();
+  await expect(page.getByRole('cell', { name, exact: true })).toHaveCount(0);
+
+  // Signing out ends the session; a reload does not bring it back.
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();

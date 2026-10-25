@@ -21,7 +21,7 @@ function cx(...classes: Array<string | false | null | undefined>): string {
 
 // ── Buttons ─────────────────────────────────────────────────────────────────
 
-type Variant = 'primary' | 'secondary' | 'danger' | 'ghost';
+type Variant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'dangerGhost';
 
 const VARIANTS: Record<Variant, string> = {
   primary: 'bg-brand-700 text-white hover:bg-brand-800 disabled:bg-brand-700/50',
@@ -29,6 +29,8 @@ const VARIANTS: Record<Variant, string> = {
     'bg-white text-slate-800 ring-1 ring-inset ring-slate-300 hover:bg-slate-50 disabled:text-slate-400',
   danger: 'bg-red-700 text-white hover:bg-red-800 disabled:bg-red-700/50',
   ghost: 'text-slate-700 hover:bg-slate-100 disabled:text-slate-400',
+  /** A quiet button that removes or ends something: Remove, Drop, Retire. */
+  dangerGhost: 'text-red-700 hover:bg-red-50 disabled:text-red-300',
 };
 
 export function Button({
@@ -70,18 +72,24 @@ interface FieldProps {
   label: string;
   hint?: string;
   error?: string | undefined;
+  /**
+   * For the second and later rows of a form laid out as a table: the label is
+   * shown on a phone, where rows stack, and only read aloud on a wider screen,
+   * where the first row's labels head the columns.
+   */
+  hideLabel?: boolean;
   /** The control; receives the generated id so the label points at it. */
   children: (id: string, describedBy: string | undefined) => ReactNode;
 }
 
-export function Field({ label, hint, error, children }: FieldProps) {
+export function Field({ label, hint, error, hideLabel = false, children }: FieldProps) {
   const id = useId();
   const hintId = hint ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(' ') || undefined;
   return (
     <div className="space-y-1">
-      <label htmlFor={id} className="block text-sm font-medium text-slate-700">
+      <label htmlFor={id} className={cx('block text-sm font-medium text-slate-700', hideLabel && 'sm:sr-only')}>
         {label}
       </label>
       {children(id, describedBy)}
@@ -99,11 +107,11 @@ export function Field({ label, hint, error, children }: FieldProps) {
   );
 }
 
-type WithField = { label: string; hint?: string; error?: string | undefined };
+type WithField = { label: string; hint?: string; error?: string | undefined; hideLabel?: boolean };
 
-export function TextInput({ label, hint, error, ...rest }: InputHTMLAttributes<HTMLInputElement> & WithField) {
+export function TextInput({ label, hint, error, hideLabel, ...rest }: InputHTMLAttributes<HTMLInputElement> & WithField) {
   return (
-    <Field label={label} hint={hint} error={error}>
+    <Field label={label} hint={hint} error={error} hideLabel={hideLabel}>
       {(id, describedBy) => (
         <input
           id={id}
@@ -154,6 +162,28 @@ export function TextArea({ label, hint, error, ...rest }: TextareaHTMLAttributes
         />
       )}
     </Field>
+  );
+}
+
+export function Checkbox({
+  label,
+  hint,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> & { label: ReactNode; hint?: string }) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2">
+      <input
+        id={id}
+        type="checkbox"
+        className="mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300 accent-brand-700"
+        {...rest}
+      />
+      <label htmlFor={id} className="text-sm text-slate-800">
+        {label}
+        {hint && <span className="block text-xs text-slate-500">{hint}</span>}
+      </label>
+    </div>
   );
 }
 

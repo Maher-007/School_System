@@ -250,6 +250,52 @@ class OfferingOut(CamelModel):
     status: str
 
 
+class OfferingTeacherOut(CamelModel):
+    """A live assignment. Ended ones are history and are not listed."""
+
+    assignment_id: Uuid = Field(alias="assignmentId")
+    teacher_user_id: Uuid = Field(alias="teacherUserId")
+    first_name: str = Field(alias="firstName")
+    last_name: str = Field(alias="lastName")
+    role: str
+    assigned_at: dt.datetime = Field(alias="assignedAt")
+
+
+class OfferingSummaryOut(CamelModel):
+    """A subject in a term, with what an administrator checks first: who
+    teaches it, how many pupils take it, and whether its marking is set."""
+
+    id: Uuid
+    academic_period_id: Uuid = Field(alias="academicPeriodId")
+    level_id: Uuid = Field(alias="levelId")
+    period_type: str = Field(alias="periodType")
+    course_id: Uuid = Field(alias="courseId")
+    course_code: str = Field(alias="courseCode")
+    course_name: str = Field(alias="courseName")
+    section_code: str = Field(alias="sectionCode")
+    display_name: str | None = Field(alias="displayName")
+    periods_per_week: int = Field(alias="periodsPerWeek")
+    session_length: int = Field(alias="sessionLength")
+    credit_hours: Number | None = Field(alias="creditHours")
+    max_enrollment: int | None = Field(alias="maxEnrollment")
+    status: str
+    #: Null until marking is set up; marks cannot be entered before then.
+    assessment_scheme_id: Uuid | None = Field(alias="assessmentSchemeId")
+    grading_scale_id: Uuid | None = Field(alias="gradingScaleId")
+    #: Pupils taking it now. Dropped enrolments are not counted.
+    enrolled: int
+    teachers: list[OfferingTeacherOut]
+
+
+class OfferingPupilOut(CamelModel):
+    student_id: Uuid = Field(alias="studentId")
+    admission_number: str = Field(alias="admissionNumber")
+    first_name: str = Field(alias="firstName")
+    last_name: str = Field(alias="lastName")
+    status: str
+    registered_at: dt.datetime = Field(alias="registeredAt")
+
+
 # ── Teacher assignments ─────────────────────────────────────────────────────
 
 
@@ -466,6 +512,37 @@ class PeriodStatusChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["PLANNED", "OPEN", "MARKS_ENTRY_CLOSED", "CLOSED"]
+
+
+# ── Year groups ─────────────────────────────────────────────────────────────
+
+
+class CreateYearGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    level_id: Uuid = Field(alias="levelId")
+    #: 1 for a level's first year: JHS 1, SHS 1, Level 100.
+    ordinal: int = Field(ge=1, le=12)
+    code: str = Field(min_length=2, max_length=20, pattern=r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+    name: str = Field(min_length=1, max_length=60)
+
+    @field_validator("code")
+    @classmethod
+    def _upper(cls, value: str) -> str:
+        return value.strip().upper()
+
+    @field_validator("name")
+    @classmethod
+    def _trim(cls, value: str) -> str:
+        return value.strip()
+
+
+class YearGroupOut(CamelModel):
+    id: Uuid
+    level_id: Uuid = Field(serialization_alias="levelId")
+    ordinal: int
+    code: str
+    name: str
 
 
 # ── Class groups ────────────────────────────────────────────────────────────

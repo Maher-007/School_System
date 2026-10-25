@@ -33,6 +33,7 @@ from app.models.academic import (
     CourseOffering,
     CourseOfferingTeacher,
     Level,
+    YearGroup,
 )
 from app.models.attendance import ClassSession, StudentAttendanceRecord
 from app.models.enums import (
@@ -340,18 +341,14 @@ class World:
         )
         await self.db.commit()
 
-    async def year_group(self, level_id: uuid.UUID) -> uuid.UUID:
-        """No Python model for year groups yet, so this is SQL."""
-        year_group_id = await self.db.scalar(
-            text(
-                "INSERT INTO year_groups (updated_at, level_id, ordinal, code, name) "
-                "VALUES (now(), :level, 1, :code, 'Year 1') RETURNING id"
-            ),
-            {"level": level_id, "code": f"PYW-Y-{tag()}"},
+    async def year_group(self, level_id: uuid.UUID, *, ordinal: int = 1) -> uuid.UUID:
+        group = YearGroup(
+            level_id=level_id, ordinal=ordinal, code=f"PYW-Y-{tag()}", name=f"Year {ordinal}"
         )
+        self.db.add(group)
         await self.db.commit()
-        self.year_groups.append(year_group_id)
-        return year_group_id
+        self.year_groups.append(group.id)
+        return group.id
 
     async def class_group(self, t: Teaching, *, name: str = "1A") -> uuid.UUID:
         year_group_id = await self.year_group(t.level_id)
@@ -427,6 +424,14 @@ class World:
         scale.status = ConfigStatus.ACTIVE
         await self.db.commit()
         return scale.id
+
+    async def retire_scale(self, scale_id: uuid.UUID) -> None:
+        await self.db.execute(
+            update(GradingScale)
+            .where(GradingScale.id == scale_id)
+            .values(status=ConfigStatus.RETIRED)
+        )
+        await self.db.commit()
 
     async def scheme(
         self, components: list[tuple[str, ComponentGroup, int, int]] | None = None
@@ -602,12 +607,12 @@ class World:
                 ClassGroup.id.in_(self.class_groups) | ClassGroup.level_id.in_(self.levels)
             )
         )
-        if self.year_groups:
-            await db.execute(
-                text("DELETE FROM year_groups WHERE id = ANY(:ids)").bindparams(
-                    ids=self.year_groups
-                )
+        # By level as well, for the same reason as classes.
+        await db.execute(
+            delete(YearGroup).where(
+                YearGroup.id.in_(self.year_groups) | YearGroup.level_id.in_(self.levels)
             )
+        )
         await db.execute(delete(Course).where(Course.id.in_(self.courses)))
         await db.execute(delete(AcademicPeriod).where(AcademicPeriod.id.in_(self.periods)))
         await db.execute(delete(AcademicYear).where(AcademicYear.id.in_(self.years)))

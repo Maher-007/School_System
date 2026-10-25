@@ -24,7 +24,8 @@ type AuthState =
 interface AuthContextValue {
   state: AuthState;
   signIn: (identifier: string, password: string) => Promise<void>;
-  signOut: () => Promise<void>;
+  /** `everywhere` also ends every other session, on every device. */
+  signOut: (options?: { everywhere?: boolean }) => Promise<void>;
   retry: () => void;
 }
 
@@ -78,9 +79,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [loadMe, queryClient],
   );
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async ({ everywhere = false }: { everywhere?: boolean } = {}) => {
     try {
-      await call(() => api.POST('/api/v1/auth/logout'));
+      await call(() => api.POST(everywhere ? '/api/v1/auth/logout-all' : '/api/v1/auth/logout'));
     } catch {
       // Signing out must always work on this device, even if the server
       // cannot be told: the token is dropped regardless.

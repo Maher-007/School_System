@@ -3,47 +3,11 @@
  * role is for. The network is faked; everything above it is the real app.
  */
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { AuthProvider } from './auth/AuthProvider';
-import { routes } from './router';
+import { empty, me, renderApp, signedOut, tokens } from './test/app';
 import { fakeApi, json, problem } from './test/fakeApi';
-
-function me(baseRole: string, firstName = 'Kojo') {
-  return {
-    id: `user-${baseRole}`,
-    firstName,
-    lastName: 'Asante',
-    displayName: firstName,
-    greeting: `Good morning, ${firstName}`,
-    email: null,
-    mobileE164: '+233200000003',
-    status: 'ACTIVE',
-    mfaEnabled: false,
-    activeRole: { assignmentId: 'a1', key: baseRole, name: baseRole, baseRole, scopeType: 'INSTITUTION', scopeId: null },
-    studentId: null,
-  };
-}
-
-const empty = () => json(200, { data: [] });
-const signedOut = () => problem(401, 'NOT_AUTHENTICATED', 'Please sign in to continue.');
-const tokens = () => json(200, { accessToken: 'access-1', expiresIn: 600 });
-
-function renderApp(path = '/') {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <RouterProvider router={router} />
-      </AuthProvider>
-    </QueryClientProvider>,
-  );
-  return router;
-}
 
 describe('signing in', () => {
   it('sends a signed-out visitor to the sign-in page', async () => {
@@ -170,7 +134,7 @@ describe('what each role is offered', () => {
     renderApp('/');
 
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    for (const item of ['Pupils', 'Classes', 'Years and terms', 'Report cards', 'Accounts']) {
+    for (const item of ['Pupils', 'Classes', 'Subjects', 'Years and terms', 'Report cards', 'Marking schemes', 'Accounts']) {
       expect(nav).toHaveTextContent(item);
     }
     expect(nav).not.toHaveTextContent('Grading scales'); // superadmin only

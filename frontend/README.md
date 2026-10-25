@@ -28,6 +28,21 @@ the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 to match
   requests failing together share a single refresh (`src/api/session.ts`).
 - **Errors are shown as the API words them**, with the reference support can look up.
 
+## What each role can do
+
+- **Administrators** set the school up and run it: levels and their years (JHS 1, JHS 2…),
+  academic years and terms, classes and who is in them, the subject catalogue, the subjects
+  taught each term (teachers, pupils, marking), marking schemes, pupils, report cards
+  (build, review, publish, sign off) and the list of accounts.
+- **Superadmins** can do the same, plus grading scales (new scales and new versions), behind a
+  fresh password check.
+- **Teachers** take registers and enter marks for the subjects they are assigned.
+- **Parents** read their children's published report cards; **students** read their own.
+
+A new term, start to finish: add the term (Years and terms) → offer its subjects (Subjects) →
+on each subject, assign a teacher, add pupils (a whole class at once) and set its marking →
+the teacher enters and submits marks → build, review and publish the report cards.
+
 ## Where things are
 
 ```
@@ -40,7 +55,8 @@ e2e/            Playwright journeys
 
 ## End-to-end tests
 
-They write to the database (a lesson, a register), so run them against the LOCAL one:
+They write to the database (a lesson, a register, and a new `E2E-…` subject each run), so
+run them against the LOCAL one:
 
 ```
 ..\scripts\start-backend-local.cmd

@@ -328,14 +328,92 @@ async def list_offerings(
     *,
     academic_period_id: uuid.UUID | None = None,
     course_id: uuid.UUID | None = None,
-) -> list[CourseOffering]:
+) -> list[dict[str, object]]:
     stmt = select(CourseOffering)
     if academic_period_id:
         stmt = stmt.where(CourseOffering.academic_period_id == academic_period_id)
     if course_id:
         stmt = stmt.where(CourseOffering.course_id == course_id)
-    rows = await session.scalars(stmt.order_by(CourseOffering.created_at.desc()))
-    return list(rows.all())
+    rows = list((await session.scalars(stmt)).all())
+    summaries = await _summarise(session, rows)
+    return sorted(summaries, key=lambda s: (s["courseCode"], s["sectionCode"]))
+
+
+async def get_offering(
+    session: AsyncSession, scope: AccessScope, offering_id: uuid.UUID
+) -> dict[str, object]:
+    offering = await session.get(CourseOffering, offering_id)
+    if offering is None:
+        raise ProblemError.not_found("That subject")
+    return (await _summarise(session, [offering]))[0]
+
+
+async def _summarise(
+    session: AsyncSession, offerings: list[CourseOffering]
+) -> list[dict[str, object]]:
+    """Adds teachers and a head count, in two queries for the whole list."""
+    ids = [o.id for o in offerings]
+    if not ids:
+        return []
+
+    counts = dict(
+        (
+            await session.execute(
+                select(CourseEnrollment.course_offering_id, func.count())
+                .where(
+                    CourseEnrollment.course_offering_id.in_(ids),
+                    CourseEnrollment.status != CourseEnrollmentStatus.DROPPED,
+                )
+                .group_by(CourseEnrollment.course_offering_id)
+            )
+        ).all()
+    )
+
+    teachers: dict[uuid.UUID, list[dict[str, object]]] = {i: [] for i in ids}
+    assigned = await session.execute(
+        select(CourseOfferingTeacher, User)
+        .join(User, CourseOfferingTeacher.teacher_user_id == User.id)
+        .where(
+            CourseOfferingTeacher.course_offering_id.in_(ids),
+            CourseOfferingTeacher.unassigned_at.is_(None),
+        )
+        .order_by(CourseOfferingTeacher.created_at)
+    )
+    for assignment, user in assigned.all():
+        teachers[assignment.course_offering_id].append(
+            {
+                "assignmentId": assignment.id,
+                "teacherUserId": user.id,
+                "firstName": user.first_name,
+                "lastName": user.last_name,
+                "role": str(assignment.role),
+                "assignedAt": assignment.created_at,
+            }
+        )
+
+    return [
+        {
+            "id": o.id,
+            "academicPeriodId": o.academic_period_id,
+            "levelId": o.level_id,
+            "periodType": str(o.period_type),
+            "courseId": o.course_id,
+            "courseCode": o.course.code,
+            "courseName": o.course.name,
+            "sectionCode": o.section_code,
+            "displayName": o.display_name,
+            "periodsPerWeek": o.periods_per_week,
+            "sessionLength": o.session_length,
+            "creditHours": o.credit_hours,
+            "maxEnrollment": o.max_enrollment,
+            "status": str(o.status),
+            "assessmentSchemeId": o.assessment_scheme_id,
+            "gradingScaleId": o.grading_scale_id,
+            "enrolled": counts.get(o.id, 0),
+            "teachers": teachers[o.id],
+        }
+        for o in offerings
+    ]
 
 
 # ── Teacher assignments ─────────────────────────────────────────────────────
@@ -525,6 +603,35 @@ async def enrol_students(
         )
 
     return {"enrolled": len(to_enrol), "alreadyEnrolled": len(live)}
+
+
+async def list_offering_pupils(
+    session: AsyncSession, scope: AccessScope, offering_id: uuid.UUID
+) -> list[dict[str, object]]:
+    """Who takes this subject now. Dropped enrolments are history, not listed."""
+    if await session.get(CourseOffering, offering_id) is None:
+        raise ProblemError.not_found("That subject")
+    rows = await session.execute(
+        select(CourseEnrollment, Student, User)
+        .join(Student, CourseEnrollment.student_id == Student.id)
+        .join(User, Student.user_id == User.id)
+        .where(
+            CourseEnrollment.course_offering_id == offering_id,
+            CourseEnrollment.status != CourseEnrollmentStatus.DROPPED,
+        )
+        .order_by(User.last_name, User.first_name)
+    )
+    return [
+        {
+            "studentId": student.id,
+            "admissionNumber": student.admission_number,
+            "firstName": user.first_name,
+            "lastName": user.last_name,
+            "status": str(enrollment.status),
+            "registeredAt": enrollment.created_at,
+        }
+        for enrollment, student, user in rows.all()
+    ]
 
 
 async def drop_enrollment(

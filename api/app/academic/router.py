@@ -191,6 +191,30 @@ async def update_course(
     )
 
 
+# ── Year groups ─────────────────────────────────────────────────────────────
+
+
+@router.get("/year-groups")
+async def list_year_groups(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY, narrows_scope=True))],
+    level_id: Annotated[uuid.UUID | None, Query(alias="levelId")] = None,
+) -> DataList[schemas.YearGroupOut]:
+    rows = await structure.list_year_groups(session, scope, level_id=level_id)
+    return DataList(data=[schemas.YearGroupOut.model_validate(r) for r in rows])
+
+
+@router.post("/year-groups", status_code=status.HTTP_201_CREATED)
+async def create_year_group(
+    body: schemas.CreateYearGroup,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.manage", ANY, narrows_scope=True))],
+) -> schemas.YearGroupOut:
+    return schemas.YearGroupOut.model_validate(
+        await structure.create_year_group(session, scope, body)
+    )
+
+
 # ── Class groups ────────────────────────────────────────────────────────────
 
 
@@ -259,11 +283,20 @@ async def list_offerings(
     scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
     academic_period_id: Annotated[uuid.UUID | None, Query(alias="academicPeriodId")] = None,
     course_id: Annotated[uuid.UUID | None, Query(alias="courseId")] = None,
-) -> DataList[schemas.OfferingOut]:
+) -> DataList[schemas.OfferingSummaryOut]:
     rows = await service.list_offerings(
         session, scope, academic_period_id=academic_period_id, course_id=course_id
     )
-    return {"data": [schemas.OfferingOut.model_validate(r) for r in rows]}
+    return {"data": rows}
+
+
+@router.get("/course-offerings/{offering_id}")
+async def get_offering(
+    offering_id: uuid.UUID,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("academic_structure.read", ANY))],
+) -> schemas.OfferingSummaryOut:
+    return await service.get_offering(session, scope, offering_id)
 
 
 @router.post("/course-offerings", status_code=status.HTTP_201_CREATED)
@@ -308,6 +341,15 @@ async def unassign_teacher(
 
 
 # ── Course enrolments ───────────────────────────────────────────────────────
+
+
+@router.get("/course-offerings/{offering_id}/enrollments")
+async def list_offering_pupils(
+    offering_id: uuid.UUID,
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("enrollments.manage", ANY))],
+) -> DataList[schemas.OfferingPupilOut]:
+    return {"data": await service.list_offering_pupils(session, scope, offering_id)}
 
 
 @router.post("/course-offerings/{offering_id}/enrollments", status_code=status.HTTP_201_CREATED)

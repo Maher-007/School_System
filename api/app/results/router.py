@@ -8,7 +8,8 @@ a different job from marking the exam.
 Grading scales are SUPERADMIN-only and behind a fresh step-up. Changing how
 scores become grades restates every result the scale has ever graded, so
 holding the role is not enough: the caller proves, within the last ten
-minutes, that they are still the person who holds it.
+minutes, that they are still the person who holds it. The one exception is
+reading the ACTIVE scales, which whoever sets a subject's marking needs.
 """
 
 from __future__ import annotations
@@ -106,6 +107,20 @@ async def attach_scheme(
     scope: SchemeScope,
 ) -> schemas.AttachedOut:
     return await assessment_service.attach_to_offering(session, scope, offering_id, body)
+
+
+@router.get("/grading-scales/active")
+async def list_active_scales(
+    session: SessionDep, scope: SchemeScope
+) -> DataList[schemas.GradingScaleOut]:
+    """The scales a subject can be graded on, for whoever sets up its marking.
+
+    Choosing a subject's scale is part of setting its marking scheme, which
+    administrators do. Creating or replacing a scale is not: that stays with
+    the superadmin behind a fresh step-up, because it changes grades. Reading
+    one changes nothing, and its bands are printed on report cards anyway.
+    """
+    return DataList(data=await assessment_service.list_active_scales(session, scope))
 
 
 @router.get("/grading-scales")

@@ -16,8 +16,10 @@ const NAV: Record<BaseRole, NavItem[]> = {
     { to: '/', label: 'Home' },
     { to: '/students', label: 'Pupils' },
     { to: '/classes', label: 'Classes' },
+    { to: '/subjects', label: 'Subjects' },
     { to: '/academic', label: 'Years and terms' },
     { to: '/report-cards', label: 'Report cards' },
+    { to: '/marking-schemes', label: 'Marking schemes' },
     { to: '/grading-scales', label: 'Grading scales' },
     { to: '/users', label: 'Accounts' },
   ],
@@ -25,8 +27,10 @@ const NAV: Record<BaseRole, NavItem[]> = {
     { to: '/', label: 'Home' },
     { to: '/students', label: 'Pupils' },
     { to: '/classes', label: 'Classes' },
+    { to: '/subjects', label: 'Subjects' },
     { to: '/academic', label: 'Years and terms' },
     { to: '/report-cards', label: 'Report cards' },
+    { to: '/marking-schemes', label: 'Marking schemes' },
     { to: '/users', label: 'Accounts' },
   ],
   TEACHER: [
@@ -109,6 +113,17 @@ export function AppShell() {
           >
             Sign out
           </Button>
+          <button
+            type="button"
+            className="mt-2 w-full rounded px-2 py-1 text-xs text-emerald-50/90 underline-offset-2 hover:underline disabled:opacity-60"
+            disabled={signingOut}
+            onClick={async () => {
+              setSigningOut(true);
+              await signOut({ everywhere: true });
+            }}
+          >
+            Sign out on all devices
+          </button>
         </div>
       </aside>
 
