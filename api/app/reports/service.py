@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.scope import AccessScope
+from app.common import refs
 from app.common.problem import ProblemError
 from app.models.academic import (
     AcademicPeriod,
@@ -789,3 +790,55 @@ async def _card_view(
             for line in lines
         ],
     )
+
+
+# ── For parents and pupils (decision E1) ────────────────────────────────────
+
+#: Every internal id on a card. None of them reaches a parent or a pupil.
+_INTERNAL_IDS = {
+    "id",
+    "student_id",
+    "academic_period_id",
+    "level_id",
+    "class_group_id",
+    "batch_id",
+    "reviewed_by",
+    "reviewed_at",
+    "published_by",
+}
+
+
+def public_summary(summary: schemas.ReportCardSummaryOut) -> schemas.PublicCardSummaryOut:
+    return schemas.PublicCardSummaryOut(
+        ref=refs.encode("rpc", summary.id),
+        student_ref=refs.encode("stu", summary.student_id),
+        **summary.model_dump(exclude=_INTERNAL_IDS),
+    )
+
+
+def public_card(card: schemas.ReportCardOut) -> schemas.PublicReportCardOut:
+    return schemas.PublicReportCardOut(
+        ref=refs.encode("rpc", card.id),
+        student_ref=refs.encode("stu", card.student_id),
+        **card.model_dump(exclude=_INTERNAL_IDS | {"lines", "student"}),
+        student=card.student,
+        lines=[
+            schemas.PublicLineOut(**line.model_dump(exclude={"id", "course_offering_id", "course_id"}))
+            for line in card.lines
+        ],
+    )
+
+
+def card_id_from(ref: str) -> uuid.UUID:
+    """A report card reference, or NOT_FOUND: a forged one is simply not a card."""
+    found = refs.decode("rpc", ref)
+    if found is None:
+        raise ProblemError.not_found("That report card")
+    return found
+
+
+def student_id_from(ref: str) -> uuid.UUID:
+    found = refs.decode("stu", ref)
+    if found is None:
+        raise ProblemError.not_found("That pupil")
+    return found

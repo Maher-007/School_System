@@ -16,6 +16,7 @@ import pytest_asyncio
 from sqlalchemy import select, update
 
 from app.academic import structure
+from app.common import refs
 from app.models.academic import AcademicYear
 from app.models.enums import AcademicYearStatus, GuardianLinkStatus
 from app.models.people import StudentGuardian
@@ -280,7 +281,7 @@ class TestMyChildren:
         response = await client.get(f"{API}/me/children", headers=headers)
         assert response.status_code == 200, response.text
         children = response.json()["data"]
-        assert [c["id"] for c in children] == [str(mine)]
+        assert [c["ref"] for c in children] == [refs.encode("stu", mine)]
         assert children[0]["firstName"] == "Abena"
         assert children[0]["level"]["name"] == "Harness level"
 

@@ -5,6 +5,9 @@
  * Each uses its OWN API route. The API serves a card through the route that
  * matches the reader's relationship to the pupil, and only published cards
  * to parents and students: a draft is "not found" to them, by design.
+ *
+ * Parents and pupils never handle an internal id (decision E1): children and
+ * cards come with references like `stu_…`, which their addresses use too.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -15,9 +18,9 @@ import { ReportCardView } from '../components/ReportCardView';
 import { Card, EmptyState, ErrorNotice, Loading, PageHeader } from '../components/ui';
 import { formatDate, fullName, periodLabel, position, score } from '../lib/format';
 
-type Summary = Schemas['ReportCardSummaryOut'];
+type Summary = Schemas['PublicCardSummaryOut'];
 
-function CardList({ cards, linkTo }: { cards: Summary[]; linkTo: (id: string) => string }) {
+function CardList({ cards, linkTo }: { cards: Summary[]; linkTo: (ref: string) => string }) {
   if (cards.length === 0) {
     return (
       <EmptyState title="No report cards yet">Report cards appear here once the school publishes them.</EmptyState>
@@ -26,7 +29,7 @@ function CardList({ cards, linkTo }: { cards: Summary[]; linkTo: (id: string) =>
   return (
     <ul className="divide-y divide-slate-100">
       {cards.map((card) => (
-        <li key={card.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+        <li key={card.ref} className="flex flex-wrap items-center justify-between gap-3 py-3">
           <div>
             <p className="font-medium text-slate-900">
               {card.periodName ?? periodLabel(card.periodType)}
@@ -39,7 +42,7 @@ function CardList({ cards, linkTo }: { cards: Summary[]; linkTo: (id: string) =>
               {card.publishedAt ? ` · published ${formatDate(card.publishedAt)}` : ''}
             </p>
           </div>
-          <Link to={linkTo(card.id)} className="text-sm font-semibold text-brand-700">
+          <Link to={linkTo(card.ref)} className="text-sm font-semibold text-brand-700">
             Open report card
           </Link>
         </li>
@@ -59,20 +62,20 @@ function NotFound({ what }: { what: string }) {
 // ── Parents ─────────────────────────────────────────────────────────────────
 
 export function ChildReportCardsPage() {
-  const { studentId = '' } = useParams();
+  const { childRef = '' } = useParams();
   const children = useQuery({
     queryKey: ['me', 'children'],
     queryFn: () => call(() => api.GET('/api/v1/me/children')),
   });
   const cards = useQuery({
-    queryKey: ['me', 'children', studentId, 'report-cards'],
+    queryKey: ['me', 'children', childRef, 'report-cards'],
     queryFn: () =>
       call(() =>
-        api.GET('/api/v1/me/children/{student_id}/report-cards', { params: { path: { student_id: studentId } } }),
+        api.GET('/api/v1/me/children/{student_ref}/report-cards', { params: { path: { student_ref: childRef } } }),
       ),
     retry: false,
   });
-  const child = children.data?.data.find((c) => c.id === studentId);
+  const child = children.data?.data.find((c) => c.ref === childRef);
 
   return (
     <>
@@ -87,21 +90,21 @@ export function ChildReportCardsPage() {
         ) : (
           <ErrorNotice error={cards.error} onRetry={() => cards.refetch()} />
         )}
-        {cards.data && <CardList cards={cards.data.data} linkTo={(id) => `/children/report-cards/${id}`} />}
+        {cards.data && <CardList cards={cards.data.data} linkTo={(ref) => `/children/report-cards/${ref}`} />}
       </Card>
     </>
   );
 }
 
 export function ChildReportCardPage() {
-  const { cardId = '' } = useParams();
+  const { cardRef = '' } = useParams();
   const card = useQuery({
-    queryKey: ['report-card', 'child', cardId],
+    queryKey: ['report-card', 'child', cardRef],
     queryFn: () =>
-      call(() => api.GET('/api/v1/me/children/report-cards/{card_id}', { params: { path: { card_id: cardId } } })),
+      call(() => api.GET('/api/v1/me/children/report-cards/{card_ref}', { params: { path: { card_ref: cardRef } } })),
     retry: false,
   });
-  return <CardScreen query={card} back={card.data ? `/children/${card.data.studentId}` : '/'} />;
+  return <CardScreen query={card} back={card.data ? `/children/${card.data.studentRef}` : '/'} />;
 }
 
 // ── Students ────────────────────────────────────────────────────────────────
@@ -117,17 +120,17 @@ export function MyReportCardsPage() {
       <Card>
         {cards.isPending && <Loading />}
         <ErrorNotice error={cards.error} onRetry={() => cards.refetch()} />
-        {cards.data && <CardList cards={cards.data.data} linkTo={(id) => `/my-report-cards/${id}`} />}
+        {cards.data && <CardList cards={cards.data.data} linkTo={(ref) => `/my-report-cards/${ref}`} />}
       </Card>
     </>
   );
 }
 
 export function MyReportCardPage() {
-  const { cardId = '' } = useParams();
+  const { cardRef = '' } = useParams();
   const card = useQuery({
-    queryKey: ['report-card', 'mine', cardId],
-    queryFn: () => call(() => api.GET('/api/v1/me/report-cards/{card_id}', { params: { path: { card_id: cardId } } })),
+    queryKey: ['report-card', 'mine', cardRef],
+    queryFn: () => call(() => api.GET('/api/v1/me/report-cards/{card_ref}', { params: { path: { card_ref: cardRef } } })),
     retry: false,
   });
   return <CardScreen query={card} back="/my-report-cards" />;
@@ -156,7 +159,12 @@ function CardScreen({
   back,
   showStatus = false,
 }: {
-  query: { isPending: boolean; error: unknown; data?: Schemas['ReportCardOut']; refetch: () => unknown };
+  query: {
+    isPending: boolean;
+    error: unknown;
+    data?: Schemas['ReportCardOut'] | Schemas['PublicReportCardOut'];
+    refetch: () => unknown;
+  };
   back: string;
   showStatus?: boolean;
 }) {

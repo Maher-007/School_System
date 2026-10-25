@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 
 from app.auth.dependencies import IdentityDep, SessionDep, require_permission
 from app.auth.scope import AccessScope
+from app.common import refs
 from app.common.schemas import DataList
 from app.models.academic import AcademicPeriod, Course, CourseEnrollment, CourseOffering, Level
 from app.models.enums import AccessCondition, CourseEnrollmentStatus
@@ -53,7 +54,9 @@ class MeResponse(BaseModel):
     #: Without two-factor, the role works until then. Null once it is set up.
     mfa_grace_until: dt.datetime | None = Field(default=None, serialization_alias="mfaGraceUntil")
     active_role: ActiveRole = Field(serialization_alias="activeRole")
-    student_id: uuid.UUID | None = Field(default=None, serialization_alias="studentId")
+    #: A pupil's own reference; null for everyone else. Never the internal
+    #: id (decision E1).
+    student_ref: str | None = Field(default=None, serialization_alias="studentRef")
 
     model_config = {"populate_by_name": True}
 
@@ -109,7 +112,7 @@ async def me(session: SessionDep, identity: IdentityDep) -> MeResponse:
             scope_type=str(identity.assignment.scope_type),
             scope_id=identity.assignment.scope_id,
         ),
-        student_id=student_id,
+        student_ref=refs.encode("stu", student_id) if student_id else None,
     )
 
 
@@ -121,8 +124,9 @@ class LevelRef(BaseModel):
 class ChildOut(BaseModel):
     model_config = {"populate_by_name": True}
 
-    #: The student id, as the per-child routes (report cards) take it.
-    id: uuid.UUID
+    #: The child's reference, as the per-child routes (report cards) take it.
+    #: Never the internal id (decision E1).
+    ref: str
     first_name: str = Field(serialization_alias="firstName")
     last_name: str = Field(serialization_alias="lastName")
     display_name: str = Field(serialization_alias="displayName")
@@ -158,7 +162,7 @@ async def my_children(
     return DataList(
         data=[
             ChildOut(
-                id=student.id,
+                ref=refs.encode("stu", student.id),
                 first_name=user.first_name,
                 last_name=user.last_name,
                 display_name=user.display_name,

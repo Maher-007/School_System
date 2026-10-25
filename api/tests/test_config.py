@@ -13,6 +13,7 @@ BASE = {
     "jwt_refresh_secret": "b" * 32,
     "code_hash_pepper": "c" * 16,
     "encryption_key": "e" * 32,
+    "opaque_ref_secret": "o" * 32,
 }
 
 

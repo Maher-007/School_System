@@ -407,6 +407,7 @@ SECURE = {
     "jwt_refresh_secret": "r" * 48,
     "code_hash_pepper": "p" * 32,
     "encryption_key": "k" * 48,
+    "opaque_ref_secret": "q" * 48,
 }
 
 

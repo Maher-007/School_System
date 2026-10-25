@@ -11,7 +11,8 @@ import type { Schemas } from '../api/client';
 import { formatDate, fullName, periodLabel, position, score } from '../lib/format';
 import { Badge, Button } from './ui';
 
-type Card = Schemas['ReportCardOut'];
+/** A staff member's view of a card, or a parent's or pupil's (no internal ids). */
+type Card = Schemas['ReportCardOut'] | Schemas['PublicReportCardOut'];
 
 export function ReportCardView({ card, showStatus = false }: { card: Card; showStatus?: boolean }) {
   const semester = card.periodType === 'SEMESTER';
@@ -85,7 +86,7 @@ export function ReportCardView({ card, showStatus = false }: { card: Card; showS
           </thead>
           <tbody className="divide-y divide-slate-100">
             {card.lines.map((line) => (
-              <tr key={line.id} className="align-top">
+              <tr key={line.courseCode} className="align-top">
                 <td className="px-4 py-3">
                   <p className="font-medium text-slate-900">{line.courseName}</p>
                   <p className="text-xs text-slate-500">

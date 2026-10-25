@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     encryption_key: str = Field(min_length=32)
     #: Recorded on each encrypted value, so the key can be rotated later.
     encryption_key_version: int = Field(default=1, ge=1, le=32767)
+    #: Signs the references parents and pupils are given instead of internal
+    #: ids (decision E1). Changing it breaks old links and nothing else.
+    opaque_ref_secret: str = Field(min_length=32)
 
     institution_timezone: str = "Africa/Accra"
     cors_origins: str = "http://localhost:5190"
@@ -141,6 +144,7 @@ class Settings(BaseSettings):
             ("JWT_REFRESH_SECRET", self.jwt_refresh_secret),
             ("CODE_HASH_PEPPER", self.code_hash_pepper),
             ("ENCRYPTION_KEY", self.encryption_key),
+            ("OPAQUE_REF_SECRET", self.opaque_ref_secret),
         ):
             lowered = value.lower()
             if value == published.get(env_name) or any(m in lowered for m in _PLACEHOLDER_MARKERS):

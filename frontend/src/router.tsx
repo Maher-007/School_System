@@ -73,11 +73,11 @@ export const routes: RouteObject[] = [
       { path: 'marks', element: only(['TEACHER'], <MarksIndexPage />) },
       { path: 'marks/:offeringId', element: only(['TEACHER'], <MarksGridPage />) },
 
-      { path: 'children/:studentId', element: only(['PARENT'], <ChildReportCardsPage />) },
-      { path: 'children/report-cards/:cardId', element: only(['PARENT'], <ChildReportCardPage />) },
+      { path: 'children/:childRef', element: only(['PARENT'], <ChildReportCardsPage />) },
+      { path: 'children/report-cards/:cardRef', element: only(['PARENT'], <ChildReportCardPage />) },
 
       { path: 'my-report-cards', element: only(['STUDENT'], <MyReportCardsPage />) },
-      { path: 'my-report-cards/:cardId', element: only(['STUDENT'], <MyReportCardPage />) },
+      { path: 'my-report-cards/:cardRef', element: only(['STUDENT'], <MyReportCardPage />) },
 
       { path: '*', element: <NotFoundPage /> },
     ],

@@ -14,7 +14,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from app.auth.dependencies import IdentityDep, SessionDep, require_permission
 from app.auth.scope import AccessScope
@@ -117,44 +117,58 @@ async def read_as_admin(
 # than forbidden — so a parent probing ids cannot learn a draft exists.
 
 
+#
+# AND NO INTERNAL IDS (decision E1): cards and pupils are named by opaque
+# references, in what these routes return and in the paths they take.
+
+Ref = Annotated[str, Path(min_length=4, max_length=64)]
+
+
+async def _public(session: SessionDep, rows) -> DataList[schemas.PublicCardSummaryOut]:
+    return DataList(data=[service.public_summary(s) for s in await service.describe(session, rows)])
+
+
 @router.get("/me/report-cards")
 async def my_report_cards(
     session: SessionDep,
     scope: Annotated[
         AccessScope, Depends(require_permission("reports.read", AccessCondition.SELF))
     ],
-) -> DataList[schemas.ReportCardSummaryOut]:
-    return await _cards(session, await service.list_own(session, scope))
+) -> DataList[schemas.PublicCardSummaryOut]:
+    return await _public(session, await service.list_own(session, scope))
 
 
-@router.get("/me/report-cards/{card_id}")
+@router.get("/me/report-cards/{card_ref}")
 async def my_report_card(
-    card_id: uuid.UUID,
+    card_ref: Ref,
     session: SessionDep,
     scope: Annotated[
         AccessScope, Depends(require_permission("reports.read", AccessCondition.SELF))
     ],
-) -> schemas.ReportCardOut:
-    return await service.read_own_card(session, scope, card_id)
+) -> schemas.PublicReportCardOut:
+    card = await service.read_own_card(session, scope, service.card_id_from(card_ref))
+    return service.public_card(card)
 
 
-@router.get("/me/children/{student_id}/report-cards")
+@router.get("/me/children/{student_ref}/report-cards")
 async def child_report_cards(
-    student_id: uuid.UUID,
+    student_ref: Ref,
     session: SessionDep,
     scope: Annotated[
         AccessScope, Depends(require_permission("reports.read", AccessCondition.LINKED_CHILD))
     ],
-) -> DataList[schemas.ReportCardSummaryOut]:
-    return await _cards(session, await service.list_for_child(session, scope, student_id))
+) -> DataList[schemas.PublicCardSummaryOut]:
+    rows = await service.list_for_child(session, scope, service.student_id_from(student_ref))
+    return await _public(session, rows)
 
 
-@router.get("/me/children/report-cards/{card_id}")
+@router.get("/me/children/report-cards/{card_ref}")
 async def child_report_card(
-    card_id: uuid.UUID,
+    card_ref: Ref,
     session: SessionDep,
     scope: Annotated[
         AccessScope, Depends(require_permission("reports.read", AccessCondition.LINKED_CHILD))
     ],
-) -> schemas.ReportCardOut:
-    return await service.read_own_card(session, scope, card_id)
+) -> schemas.PublicReportCardOut:
+    card = await service.read_own_card(session, scope, service.card_id_from(card_ref))
+    return service.public_card(card)

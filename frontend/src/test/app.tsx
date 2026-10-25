@@ -24,7 +24,7 @@ export function me(baseRole: string, firstName = 'Kojo', extra: Record<string, u
     status: 'ACTIVE',
     mfaEnabled: false,
     activeRole: { assignmentId: 'a1', key: baseRole, name: baseRole, baseRole, scopeType: 'INSTITUTION', scopeId: null },
-    studentId: null,
+    studentRef: null,
     ...extra,
   };
 }

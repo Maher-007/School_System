@@ -12,6 +12,7 @@ two mothers are each linked to exactly one child.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 
@@ -20,6 +21,7 @@ import pytest_asyncio
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 
+from app.common import refs
 from app.models.enums import GuardianLinkStatus
 from app.models.people import StudentGuardian
 from app.models.reports import ReportCard, ReportCardLine
@@ -147,6 +149,15 @@ async def publish(client, s: Setup) -> str:
     return batch
 
 
+def stu(student_id: str) -> str:
+    """A pupil's reference, as a parent is given it (decision E1)."""
+    return refs.encode("stu", uuid.UUID(student_id))
+
+
+def rpc(card: uuid.UUID) -> str:
+    return refs.encode("rpc", card)
+
+
 async def card_id(student_id: str) -> uuid.UUID:
     async with _factory() as session:
         found = await session.scalar(select(ReportCard.id).where(ReportCard.student_id == student_id))
@@ -248,7 +259,7 @@ class TestNobodySeesADraftButAnAdministrator:
         await build(client, setup)
 
         response = await client.get(
-            f"{API}/me/children/{setup.pupils['Ama']}/report-cards", headers=setup.ama_mother
+            f"{API}/me/children/{stu(setup.pupils['Ama'])}/report-cards", headers=setup.ama_mother
         )
         assert response.status_code == 200, response.text
         assert response.json()["data"] == []
@@ -257,7 +268,7 @@ class TestNobodySeesADraftButAnAdministrator:
         await build(client, setup)
 
         response = await client.get(
-            f"{API}/me/children/report-cards/{await card_id(setup.pupils['Ama'])}",
+            f"{API}/me/children/report-cards/{rpc(await card_id(setup.pupils['Ama']))}",
             headers=setup.ama_mother,
         )
         assert response.status_code == 404
@@ -376,11 +387,11 @@ class TestWhoMayReadAPublishedCard:
         await publish(client, setup)
 
         response = await client.get(
-            f"{API}/me/children/{setup.pupils['Ama']}/report-cards", headers=setup.ama_mother
+            f"{API}/me/children/{stu(setup.pupils['Ama'])}/report-cards", headers=setup.ama_mother
         )
         assert response.status_code == 200, response.text
         data = response.json()["data"]
-        assert [c["studentId"] for c in data] == [setup.pupils["Ama"]]
+        assert [c["studentRef"] for c in data] == [stu(setup.pupils["Ama"])]
         assert data[0]["status"] == "PUBLISHED"
         # Named, because a parent cannot look the term or class up themselves.
         assert data[0]["periodName"] == "Term 1"
@@ -389,7 +400,7 @@ class TestWhoMayReadAPublishedCard:
         assert data[0]["academicYearName"]
 
         full = await client.get(
-            f"{API}/me/children/report-cards/{data[0]['id']}", headers=setup.ama_mother
+            f"{API}/me/children/report-cards/{data[0]['ref']}", headers=setup.ama_mother
         )
         assert full.status_code == 200, full.text
         assert full.json()["lines"][0]["totalScore"] == 70
@@ -401,12 +412,12 @@ class TestWhoMayReadAPublishedCard:
 
         assert (
             await client.get(
-                f"{API}/me/children/{setup.pupils['Kofi']}/report-cards", headers=setup.ama_mother
+                f"{API}/me/children/{stu(setup.pupils['Kofi'])}/report-cards", headers=setup.ama_mother
             )
         ).status_code == 404
         assert (
             await client.get(
-                f"{API}/me/children/{setup.pupils['Ama']}/report-cards", headers=setup.kofi_mother
+                f"{API}/me/children/{stu(setup.pupils['Ama'])}/report-cards", headers=setup.kofi_mother
             )
         ).status_code == 404
 
@@ -414,7 +425,7 @@ class TestWhoMayReadAPublishedCard:
         await publish(client, setup)
 
         response = await client.get(
-            f"{API}/me/children/report-cards/{await card_id(setup.pupils['Kofi'])}",
+            f"{API}/me/children/report-cards/{rpc(await card_id(setup.pupils['Kofi']))}",
             headers=setup.ama_mother,
         )
         assert response.status_code == 404
@@ -424,16 +435,16 @@ class TestWhoMayReadAPublishedCard:
 
         response = await client.get(f"{API}/me/report-cards", headers=setup.ama_student)
         data = response.json()["data"]
-        assert [c["studentId"] for c in data] == [setup.pupils["Ama"]]
+        assert [c["studentRef"] for c in data] == [stu(setup.pupils["Ama"])]
 
-        full = await client.get(f"{API}/me/report-cards/{data[0]['id']}", headers=setup.ama_student)
+        full = await client.get(f"{API}/me/report-cards/{data[0]['ref']}", headers=setup.ama_student)
         assert full.status_code == 200, full.text
 
     async def test_refuses_a_student_another_pupils_card(self, client, setup):
         await publish(client, setup)
 
         response = await client.get(
-            f"{API}/me/report-cards/{await card_id(setup.pupils['Kofi'])}",
+            f"{API}/me/report-cards/{rpc(await card_id(setup.pupils['Kofi']))}",
             headers=setup.ama_student,
         )
         assert response.status_code == 404
@@ -451,7 +462,7 @@ class TestWhoMayReadAPublishedCard:
 
     async def test_stops_showing_the_card_the_moment_the_link_is_revoked(self, client, setup):
         await publish(client, setup)
-        url = f"{API}/me/children/{setup.pupils['Ama']}/report-cards"
+        url = f"{API}/me/children/{stu(setup.pupils['Ama'])}/report-cards"
         assert (await client.get(url, headers=setup.ama_mother)).status_code == 200
 
         async with _factory() as session:
@@ -464,6 +475,49 @@ class TestWhoMayReadAPublishedCard:
 
         # Same token, next request.
         assert (await client.get(url, headers=setup.ama_mother)).status_code == 404
+
+
+class TestNoInternalIdsForParentsOrPupils:
+    """Decision E1: references, never UUIDs, in what they read and in the URLs."""
+
+    UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+    async def test_nothing_a_parent_or_pupil_reads_carries_a_uuid(self, client, setup):
+        await publish(client, setup)
+        children = await client.get(f"{API}/me/children", headers=setup.ama_mother)
+        ref = children.json()["data"][0]["ref"]
+        cards = await client.get(f"{API}/me/children/{ref}/report-cards", headers=setup.ama_mother)
+        card = await client.get(
+            f"{API}/me/children/report-cards/{cards.json()['data'][0]['ref']}", headers=setup.ama_mother
+        )
+        mine = await client.get(f"{API}/me/report-cards", headers=setup.ama_student)
+        me = await client.get(f"{API}/me", headers=setup.ama_student)
+        for response in (children, cards, card, mine):
+            assert response.status_code == 200, response.text
+            assert not self.UUID.search(response.text), response.text[:300]
+        assert me.json()["studentRef"] == stu(setup.pupils["Ama"])
+
+    async def test_a_raw_id_forged_or_mixed_up_reference_is_simply_not_found(self, client, setup):
+        await publish(client, setup)
+        ama = stu(setup.pupils["Ama"])
+        card = rpc(await card_id(setup.pupils["Ama"]))
+        tampered = ama[:-2] + ("AA" if ama[-2:] != "AA" else "BB")
+        for path in (
+            f"/me/children/{setup.pupils['Ama']}/report-cards",  # the raw id
+            f"/me/children/{tampered}/report-cards",
+            f"/me/children/{card}/report-cards",  # a card's reference as a pupil's
+            f"/me/children/report-cards/{ama}",  # and the other way round
+            "/me/children/stu_nonsense/report-cards",
+        ):
+            response = await client.get(f"{API}{path}", headers=setup.ama_mother)
+            assert response.status_code == 404, path
+
+    async def test_references_are_stable_and_differ_by_kind(self):
+        value = uuid.uuid4()
+        assert refs.encode("stu", value) == refs.encode("stu", value)
+        assert refs.encode("stu", value)[4:] != refs.encode("rpc", value)[4:]
+        assert refs.decode("stu", refs.encode("stu", value)) == value
+        assert refs.decode("rpc", refs.encode("stu", value)) is None
 
 
 class TestALineCannotCarryAnotherPupilsResult:

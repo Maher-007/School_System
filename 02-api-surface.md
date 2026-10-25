@@ -72,7 +72,7 @@ Version lives in the path. A breaking change to any response shape means `/api/v
 }
 ```
 
-**Identifiers.** Internal UUIDs are never exposed to `PARENT`, `STUDENT` or the chatbot (schema §2.1). Those surfaces receive **opaque references** — a prefixed, HMAC-signed short id (`stu_7f3a…`, `inv_91c2…`) that the API resolves back to a UUID and validates against the caller's scope in the same step. Staff surfaces use raw UUIDs, since staff already hold scoped access to the records.
+**Identifiers.** Internal UUIDs are never exposed to `PARENT`, `STUDENT` or the chatbot (schema §2.1). Those surfaces receive **opaque references** — a prefixed, HMAC-signed short id (`stu_7f3a…`, `inv_91c2…`) that the API resolves back to a UUID and validates against the caller's scope in the same step. Staff surfaces use raw UUIDs, since staff already hold scoped access to the records. *Built (E1): `stu_…` for pupils and `rpc_…` for report cards — the UUID through AES-256 as one block, with a key per kind, plus a 6-byte HMAC tag, keys derived from `OPAQUE_REF_SECRET` (`api/app/common/refs.py`). A forged, altered or wrong-kind reference is answered NOT_FOUND, like a record that is not theirs. A caller's own account, sessions and sign-in methods keep their ids: they name nothing but the caller.*
 
 **Casing.** JSON is `camelCase`; the database is `snake_case`; the mapping happens in the DTO layer, never by string transform on arbitrary objects.
 

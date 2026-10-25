@@ -125,8 +125,9 @@ async def ask(client, s: Scene, **over):
 
 
 async def ama_card(client, s: Scene) -> dict:
-    cards = (await client.get(f"{API}/me/children/{s.pupils['Ama']}/report-cards", headers=s.ama_mother)).json()["data"]
-    return (await client.get(f"{API}/me/children/report-cards/{cards[0]['id']}", headers=s.ama_mother)).json()
+    child = (await client.get(f"{API}/me/children", headers=s.ama_mother)).json()["data"][0]["ref"]
+    cards = (await client.get(f"{API}/me/children/{child}/report-cards", headers=s.ama_mother)).json()["data"]
+    return (await client.get(f"{API}/me/children/report-cards/{cards[0]['ref']}", headers=s.ama_mother)).json()
 
 
 class TestAsking:

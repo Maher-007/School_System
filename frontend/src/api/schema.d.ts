@@ -1064,7 +1064,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/report-cards/{card_id}": {
+    "/api/v1/me/report-cards/{card_ref}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1072,7 +1072,7 @@ export interface paths {
             cookie?: never;
         };
         /** My Report Card */
-        get: operations["my_report_card_api_v1_me_report_cards__card_id__get"];
+        get: operations["my_report_card_api_v1_me_report_cards__card_ref__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1081,7 +1081,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/children/{student_id}/report-cards": {
+    "/api/v1/me/children/{student_ref}/report-cards": {
         parameters: {
             query?: never;
             header?: never;
@@ -1089,7 +1089,7 @@ export interface paths {
             cookie?: never;
         };
         /** Child Report Cards */
-        get: operations["child_report_cards_api_v1_me_children__student_id__report_cards_get"];
+        get: operations["child_report_cards_api_v1_me_children__student_ref__report_cards_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1098,7 +1098,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/me/children/report-cards/{card_id}": {
+    "/api/v1/me/children/report-cards/{card_ref}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1106,7 +1106,7 @@ export interface paths {
             cookie?: never;
         };
         /** Child Report Card */
-        get: operations["child_report_card_api_v1_me_children_report_cards__card_id__get"];
+        get: operations["child_report_card_api_v1_me_children_report_cards__card_ref__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1476,11 +1476,8 @@ export interface components {
         };
         /** ChildOut */
         ChildOut: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
+            /** Ref */
+            ref: string;
             /** Firstname */
             firstName: string;
             /** Lastname */
@@ -2062,6 +2059,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["OfferingSummaryOut"][];
         };
+        /** DataList[PublicCardSummaryOut] */
+        DataList_PublicCardSummaryOut_: {
+            /** Data */
+            data: components["schemas"]["PublicCardSummaryOut"][];
+        };
         /** DataList[ReportCardSummaryOut] */
         DataList_ReportCardSummaryOut_: {
             /** Data */
@@ -2422,8 +2424,8 @@ export interface components {
             /** Mfagraceuntil */
             mfaGraceUntil?: string | null;
             activeRole: components["schemas"]["ActiveRole"];
-            /** Studentid */
-            studentId?: string | null;
+            /** Studentref */
+            studentRef?: string | null;
         };
         /**
          * MfaChallengeResponse
@@ -2618,6 +2620,176 @@ export interface components {
              * @enum {string}
              */
             status: "PLANNED" | "OPEN" | "MARKS_ENTRY_CLOSED" | "CLOSED";
+        };
+        /** PublicCardSummaryOut */
+        PublicCardSummaryOut: {
+            /** Ref */
+            ref: string;
+            /** Studentref */
+            studentRef: string;
+            /** Periodtype */
+            periodType: string;
+            /** Status */
+            status: string;
+            /** Version */
+            version: number;
+            /** Periodname */
+            periodName?: string | null;
+            /** Academicyearname */
+            academicYearName?: string | null;
+            /** Levelname */
+            levelName?: string | null;
+            /** Classname */
+            className?: string | null;
+            /** Subjectscount */
+            subjectsCount: number;
+            /** Totalscoresum */
+            totalScoreSum: number | null;
+            /** Overallaverage */
+            overallAverage: number | null;
+            /** Overallposition */
+            overallPosition: number | null;
+            /** Positiontied */
+            positionTied: boolean;
+            /** Classsize */
+            classSize: number | null;
+            /** Semestercreditsattempted */
+            semesterCreditsAttempted: number | null;
+            /** Semestercreditsearned */
+            semesterCreditsEarned: number | null;
+            /** Semesterqualitypoints */
+            semesterQualityPoints: number | null;
+            /** Semestergpa */
+            semesterGpa: number | null;
+            /** Cumulativecredits */
+            cumulativeCredits: number | null;
+            /** Cumulativequalitypoints */
+            cumulativeQualityPoints: number | null;
+            /** Cgpa */
+            cgpa: number | null;
+            /** Attendancerate */
+            attendanceRate: number | null;
+            /** Conduct */
+            conduct: string | null;
+            /** Attitude */
+            attitude: string | null;
+            /** Interest */
+            interest: string | null;
+            /** Classteacherremark */
+            classTeacherRemark: string | null;
+            /** Headremark */
+            headRemark: string | null;
+            /** Promotiondecision */
+            promotionDecision: string | null;
+            /** Nextperiodbeginson */
+            nextPeriodBeginsOn: string | null;
+            /** Publishedat */
+            publishedAt: string | null;
+        };
+        /** PublicLineOut */
+        PublicLineOut: {
+            /** Coursecode */
+            courseCode: string;
+            /** Coursename */
+            courseName: string;
+            /** Teachername */
+            teacherName: string | null;
+            /** Credithours */
+            creditHours: number | null;
+            /** Totalscore */
+            totalScore: number | null;
+            /** Gradelabel */
+            gradeLabel: string | null;
+            /** Gradepoint */
+            gradePoint: number | null;
+            /** Qualitypoints */
+            qualityPoints: number | null;
+            /** Ispass */
+            isPass: boolean | null;
+            /** Position */
+            position: number | null;
+            /** Positiontied */
+            positionTied: boolean;
+            /** Classsize */
+            classSize: number;
+            /** Classaverage */
+            classAverage: number | null;
+            /** Classhighest */
+            classHighest: number | null;
+            /** Teacherremark */
+            teacherRemark: string | null;
+            /** Sortorder */
+            sortOrder: number;
+            /** Components */
+            components: components["schemas"]["LineComponentOut"][];
+        };
+        /** PublicReportCardOut */
+        PublicReportCardOut: {
+            /** Ref */
+            ref: string;
+            /** Studentref */
+            studentRef: string;
+            /** Periodtype */
+            periodType: string;
+            /** Status */
+            status: string;
+            /** Version */
+            version: number;
+            /** Periodname */
+            periodName?: string | null;
+            /** Academicyearname */
+            academicYearName?: string | null;
+            /** Levelname */
+            levelName?: string | null;
+            /** Classname */
+            className?: string | null;
+            /** Subjectscount */
+            subjectsCount: number;
+            /** Totalscoresum */
+            totalScoreSum: number | null;
+            /** Overallaverage */
+            overallAverage: number | null;
+            /** Overallposition */
+            overallPosition: number | null;
+            /** Positiontied */
+            positionTied: boolean;
+            /** Classsize */
+            classSize: number | null;
+            /** Semestercreditsattempted */
+            semesterCreditsAttempted: number | null;
+            /** Semestercreditsearned */
+            semesterCreditsEarned: number | null;
+            /** Semesterqualitypoints */
+            semesterQualityPoints: number | null;
+            /** Semestergpa */
+            semesterGpa: number | null;
+            /** Cumulativecredits */
+            cumulativeCredits: number | null;
+            /** Cumulativequalitypoints */
+            cumulativeQualityPoints: number | null;
+            /** Cgpa */
+            cgpa: number | null;
+            /** Attendancerate */
+            attendanceRate: number | null;
+            /** Conduct */
+            conduct: string | null;
+            /** Attitude */
+            attitude: string | null;
+            /** Interest */
+            interest: string | null;
+            /** Classteacherremark */
+            classTeacherRemark: string | null;
+            /** Headremark */
+            headRemark: string | null;
+            /** Promotiondecision */
+            promotionDecision: string | null;
+            /** Nextperiodbeginson */
+            nextPeriodBeginsOn: string | null;
+            /** Publishedat */
+            publishedAt: string | null;
+            student: components["schemas"]["CardStudentOut"];
+            /** Lines */
+            lines: components["schemas"]["PublicLineOut"][];
         };
         /** PublishedOut */
         PublishedOut: {
@@ -5703,17 +5875,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataList_ReportCardSummaryOut_"];
+                    "application/json": components["schemas"]["DataList_PublicCardSummaryOut_"];
                 };
             };
         };
     };
-    my_report_card_api_v1_me_report_cards__card_id__get: {
+    my_report_card_api_v1_me_report_cards__card_ref__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                card_id: string;
+                card_ref: string;
             };
             cookie?: never;
         };
@@ -5725,7 +5897,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReportCardOut"];
+                    "application/json": components["schemas"]["PublicReportCardOut"];
                 };
             };
             /** @description Validation Error */
@@ -5739,12 +5911,12 @@ export interface operations {
             };
         };
     };
-    child_report_cards_api_v1_me_children__student_id__report_cards_get: {
+    child_report_cards_api_v1_me_children__student_ref__report_cards_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                student_id: string;
+                student_ref: string;
             };
             cookie?: never;
         };
@@ -5756,7 +5928,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DataList_ReportCardSummaryOut_"];
+                    "application/json": components["schemas"]["DataList_PublicCardSummaryOut_"];
                 };
             };
             /** @description Validation Error */
@@ -5770,12 +5942,12 @@ export interface operations {
             };
         };
     };
-    child_report_card_api_v1_me_children_report_cards__card_id__get: {
+    child_report_card_api_v1_me_children_report_cards__card_ref__get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                card_id: string;
+                card_ref: string;
             };
             cookie?: never;
         };
@@ -5787,7 +5959,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReportCardOut"];
+                    "application/json": components["schemas"]["PublicReportCardOut"];
                 };
             };
             /** @description Validation Error */

@@ -182,7 +182,7 @@ function ParentHome() {
   return (
     <div className="grid gap-4 sm:grid-cols-2">
       {children.data.data.map((child) => (
-        <div key={child.id} className="rounded-lg bg-white p-4 shadow-sm ring-1 ring-slate-200">
+        <div key={child.ref} className="rounded-lg bg-white p-4 shadow-sm ring-1 ring-slate-200">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-lg font-semibold text-slate-900">{fullName(child)}</p>
@@ -193,7 +193,7 @@ function ParentHome() {
             <Badge status={child.status} />
           </div>
           <Link
-            to={`/children/${child.id}`}
+            to={`/children/${child.ref}`}
             className="mt-4 inline-block text-sm font-semibold text-brand-700"
           >
             Report cards →
@@ -221,11 +221,11 @@ function StudentHome() {
       )}
       <ul className="divide-y divide-slate-100">
         {cards.data?.data.slice(0, 3).map((card) => (
-          <li key={card.id} className="flex items-center justify-between py-2.5">
+          <li key={card.ref} className="flex items-center justify-between py-2.5">
             <span className="text-sm text-slate-800">
               {periodLabel(card.periodType)} report · published {formatDate(card.publishedAt)}
             </span>
-            <Link to={`/my-report-cards/${card.id}`} className="text-sm font-semibold text-brand-700">
+            <Link to={`/my-report-cards/${card.ref}`} className="text-sm font-semibold text-brand-700">
               Open
             </Link>
           </li>
