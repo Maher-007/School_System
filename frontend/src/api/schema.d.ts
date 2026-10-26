@@ -298,6 +298,272 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fee-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Categories */
+        get: operations["list_categories_api_v1_fee_categories_get"];
+        put?: never;
+        /** Create Category */
+        post: operations["create_category_api_v1_fee_categories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fee-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Items */
+        get: operations["list_items_api_v1_fee_items_get"];
+        put?: never;
+        /** Create Item */
+        post: operations["create_item_api_v1_fee_items_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fee-items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Item */
+        patch: operations["update_item_api_v1_fee_items__item_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/invoices/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate
+         * @description A dry run by default: shows every bill and changes nothing.
+         */
+        post: operations["generate_api_v1_invoices_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue */
+        post: operations["issue_api_v1_invoices_issue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Invoices */
+        get: operations["list_invoices_api_v1_invoices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoice_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Void Invoice */
+        post: operations["void_invoice_api_v1_invoices__invoice_id__void_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Offline
+         * @description Cash, cheques, deposit slips. Credits the ledger once and pays the oldest bills first.
+         */
+        post: operations["record_offline_api_v1_payments_offline_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fee-accounts/{student_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fee Account */
+        get: operations["fee_account_api_v1_fee_accounts__student_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fee-accounts/{student_id}/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Ledger */
+        get: operations["account_ledger_api_v1_fee_accounts__student_id__ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/finance/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Collections */
+        get: operations["collections_api_v1_finance_collections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/finance/defaulters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Defaulters */
+        get: operations["defaulters_api_v1_finance_defaulters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/finance/reconciliation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reconciliation
+         * @description Every balance against its entries, every hash chain recomputed. Problems listed.
+         */
+        get: operations["reconciliation_api_v1_finance_reconciliation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/children/{student_ref}/fees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Child Fees */
+        get: operations["child_fees_api_v1_me_children__student_ref__fees_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/fees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Fees */
+        get: operations["my_fees_api_v1_me_fees_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/levels": {
         parameters: {
             query?: never;
@@ -1213,6 +1479,28 @@ export interface components {
             /** Iscurrent */
             isCurrent: boolean;
         };
+        /** AccountOut */
+        AccountOut: {
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Currency */
+            currency: string;
+            /** Balanceminor */
+            balanceMinor: number;
+            /** Overdueminor */
+            overdueMinor: number;
+            /** Invoices */
+            invoices: components["schemas"]["InvoiceOut"][];
+            /** Payments */
+            payments: components["schemas"]["PaymentOut"][];
+        };
         /** ActiveRole */
         ActiveRole: {
             /**
@@ -1237,6 +1525,13 @@ export interface components {
             studentIds: string[];
             /** Startdate */
             startDate?: string | null;
+        };
+        /** AllocationOut */
+        AllocationOut: {
+            /** Invoicenumber */
+            invoiceNumber: string | null;
+            /** Amountminor */
+            amountMinor: number;
         };
         /**
          * AmendmentOut
@@ -1474,6 +1769,24 @@ export interface components {
             /** Lastname */
             lastName: string;
         };
+        /** CategoryOut */
+        CategoryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string | null;
+            /** Issystem */
+            isSystem: boolean;
+            /** Isactive */
+            isActive: boolean;
+        };
         /** ChildOut */
         ChildOut: {
             /** Ref */
@@ -1589,6 +1902,34 @@ export interface components {
             cancellationReason: string | null;
             /** Attendancesubmittedat */
             attendanceSubmittedAt: string | null;
+        };
+        /** CollectionRow */
+        CollectionRow: {
+            /** Classgroupid */
+            classGroupId: string | null;
+            /** Classname */
+            className: string;
+            /** Pupils */
+            pupils: number;
+            /** Billedminor */
+            billedMinor: number;
+            /** Collectedminor */
+            collectedMinor: number;
+            /** Outstandingminor */
+            outstandingMinor: number;
+        };
+        /** CollectionsOut */
+        CollectionsOut: {
+            /** Currency */
+            currency: string;
+            /** Rows */
+            rows: components["schemas"]["CollectionRow"][];
+            /** Billedminor */
+            billedMinor: number;
+            /** Collectedminor */
+            collectedMinor: number;
+            /** Outstandingminor */
+            outstandingMinor: number;
         };
         /** ComponentIn */
         ComponentIn: {
@@ -1775,6 +2116,15 @@ export interface components {
              */
             endDate: string;
         };
+        /** CreateCategory */
+        CreateCategory: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+        };
         /**
          * CreateClassGroup
          * @description ``levelId`` is absent by design: the year group already has a level,
@@ -1831,6 +2181,54 @@ export interface components {
              * @default 1
              */
             sessionLength: number;
+        };
+        /**
+         * CreateFeeItem
+         * @description Who it applies to: every field set must match the pupil; unset means any.
+         */
+        CreateFeeItem: {
+            /**
+             * Feecategoryid
+             * Format: uuid
+             */
+            feeCategoryId: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+            /** Amountminor */
+            amountMinor: number;
+            /**
+             * Frequency
+             * @enum {string}
+             */
+            frequency: "PER_PERIOD" | "PER_YEAR" | "ONE_TIME";
+            /** Academicyearid */
+            academicYearId?: string | null;
+            /** Academicperiodid */
+            academicPeriodId?: string | null;
+            /** Levelid */
+            levelId?: string | null;
+            /** Yeargroupid */
+            yearGroupId?: string | null;
+            /** Classgroupid */
+            classGroupId?: string | null;
+            /**
+             * Boardingapplicability
+             * @default ALL
+             * @enum {string}
+             */
+            boardingApplicability: "ALL" | "BOARDERS" | "DAY_STUDENTS";
+            /**
+             * Newstudentsonly
+             * @default false
+             */
+            newStudentsOnly: boolean;
+            /**
+             * Ismandatory
+             * @default true
+             */
+            isMandatory: boolean;
         };
         /**
          * CreateGradingScale
@@ -2009,6 +2407,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["BatchOut"][];
         };
+        /** DataList[CategoryOut] */
+        DataList_CategoryOut_: {
+            /** Data */
+            data: components["schemas"]["CategoryOut"][];
+        };
         /** DataList[ChildOut] */
         DataList_ChildOut_: {
             /** Data */
@@ -2039,10 +2442,30 @@ export interface components {
             /** Data */
             data: components["schemas"]["CourseResultOut"][];
         };
+        /** DataList[DefaulterOut] */
+        DataList_DefaulterOut_: {
+            /** Data */
+            data: components["schemas"]["DefaulterOut"][];
+        };
+        /** DataList[FeeItemOut] */
+        DataList_FeeItemOut_: {
+            /** Data */
+            data: components["schemas"]["FeeItemOut"][];
+        };
         /** DataList[GradingScaleOut] */
         DataList_GradingScaleOut_: {
             /** Data */
             data: components["schemas"]["GradingScaleOut"][];
+        };
+        /** DataList[InvoiceOut] */
+        DataList_InvoiceOut_: {
+            /** Data */
+            data: components["schemas"]["InvoiceOut"][];
+        };
+        /** DataList[LedgerEntryOut] */
+        DataList_LedgerEntryOut_: {
+            /** Data */
+            data: components["schemas"]["LedgerEntryOut"][];
         };
         /** DataList[LevelOut] */
         DataList_LevelOut_: {
@@ -2099,6 +2522,30 @@ export interface components {
             /** Data */
             data: components["schemas"]["YearGroupOut"][];
         };
+        /** DefaulterOut */
+        DefaulterOut: {
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Classname */
+            className: string | null;
+            /** Balanceminor */
+            balanceMinor: number;
+            /** Days0To30Minor */
+            days0To30Minor: number;
+            /** Days31To60Minor */
+            days31To60Minor: number;
+            /** Days61To90Minor */
+            days61To90Minor: number;
+            /** Daysover90Minor */
+            daysOver90Minor: number;
+        };
         /** DropEnrollment */
         DropEnrollment: {
             /** Reason */
@@ -2151,10 +2598,96 @@ export interface components {
             /** Lastusedat */
             lastUsedAt: string | null;
         };
+        /** FeeItemOut */
+        FeeItemOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Feecategoryid
+             * Format: uuid
+             */
+            feeCategoryId: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string | null;
+            /** Amountminor */
+            amountMinor: number;
+            /** Currency */
+            currency: string;
+            /** Frequency */
+            frequency: string;
+            /** Academicyearid */
+            academicYearId: string | null;
+            /** Academicperiodid */
+            academicPeriodId: string | null;
+            /** Levelid */
+            levelId: string | null;
+            /** Yeargroupid */
+            yearGroupId: string | null;
+            /** Classgroupid */
+            classGroupId: string | null;
+            /** Boardingapplicability */
+            boardingApplicability: string;
+            /** Newstudentsonly */
+            newStudentsOnly: boolean;
+            /** Ismandatory */
+            isMandatory: boolean;
+            /** Isactive */
+            isActive: boolean;
+        };
+        /** FeesForFamilyOut */
+        FeesForFamilyOut: {
+            /** Studentref */
+            studentRef: string;
+            /** Studentname */
+            studentName: string;
+            /** Currency */
+            currency: string;
+            /** Balanceminor */
+            balanceMinor: number;
+            /** Overdueminor */
+            overdueMinor: number;
+            /** Invoices */
+            invoices: components["schemas"]["InvoiceForFamilyOut"][];
+            /** Payments */
+            payments: components["schemas"]["ReceiptForFamilyOut"][];
+        };
         /** ForgottenOut */
         ForgottenOut: {
             /** Forgotten */
             forgotten: number;
+        };
+        /** GenerateBills */
+        GenerateBills: {
+            /**
+             * Academicperiodid
+             * Format: uuid
+             */
+            academicPeriodId: string;
+            /** Classgroupid */
+            classGroupId?: string | null;
+            /**
+             * Dryrun
+             * @default true
+             */
+            dryRun: boolean;
+        };
+        /** GenerateOut */
+        GenerateOut: {
+            /** Dryrun */
+            dryRun: boolean;
+            /** Bills */
+            bills: components["schemas"]["PlannedBill"][];
+            /** Skipped */
+            skipped: components["schemas"]["SkippedPupil"][];
+            /** Totalminor */
+            totalMinor: number;
+            /** Currency */
+            currency: string;
         };
         /** GradingScaleOut */
         GradingScaleOut: {
@@ -2221,6 +2754,177 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** InstalmentOut */
+        InstalmentOut: {
+            /** Sequence */
+            sequence: number;
+            /**
+             * Duedate
+             * Format: date
+             */
+            dueDate: string;
+            /** Amountminor */
+            amountMinor: number;
+            /** Amountpaidminor */
+            amountPaidMinor: number;
+            /** Status */
+            status: string;
+        };
+        /**
+         * InvoiceForFamilyOut
+         * @description An invoice as a parent or pupil sees it: no internal ids (E1).
+         */
+        InvoiceForFamilyOut: {
+            /** Ref */
+            ref: string;
+            /** Invoicenumber */
+            invoiceNumber: string | null;
+            /** Periodname */
+            periodName: string | null;
+            /** Status */
+            status: string;
+            /** Issuedate */
+            issueDate: string | null;
+            /** Duedate */
+            dueDate: string | null;
+            /** Overdue */
+            overdue: boolean;
+            /** Currency */
+            currency: string;
+            /** Subtotalminor */
+            subtotalMinor: number;
+            /** Discountminor */
+            discountMinor: number;
+            /** Totalminor */
+            totalMinor: number;
+            /** Amountpaidminor */
+            amountPaidMinor: number;
+            /** Balanceminor */
+            balanceMinor: number;
+            /** Lines */
+            lines: components["schemas"]["InvoiceLineOut"][];
+            /** Instalments */
+            instalments: components["schemas"]["InstalmentOut"][];
+        };
+        /** InvoiceLineOut */
+        InvoiceLineOut: {
+            /** Description */
+            description: string;
+            /** Categoryname */
+            categoryName: string;
+            /** Quantity */
+            quantity: number;
+            /** Unitamountminor */
+            unitAmountMinor: number;
+            /** Discountminor */
+            discountMinor: number;
+            /** Netamountminor */
+            netAmountMinor: number;
+            /** Ismandatory */
+            isMandatory: boolean;
+            /** Optedin */
+            optedIn: boolean;
+        };
+        /**
+         * InvoiceOut
+         * @description For staff. Parents get the same without ids (InvoiceForFamilyOut).
+         */
+        InvoiceOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Invoicenumber */
+            invoiceNumber: string | null;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Periodname */
+            periodName: string | null;
+            /** Status */
+            status: string;
+            /** Issuedate */
+            issueDate: string | null;
+            /** Duedate */
+            dueDate: string | null;
+            /** Overdue */
+            overdue: boolean;
+            /** Currency */
+            currency: string;
+            /** Subtotalminor */
+            subtotalMinor: number;
+            /** Discountminor */
+            discountMinor: number;
+            /** Totalminor */
+            totalMinor: number;
+            /** Amountpaidminor */
+            amountPaidMinor: number;
+            /** Balanceminor */
+            balanceMinor: number;
+            /** Voidreason */
+            voidReason: string | null;
+            /** Lines */
+            lines: components["schemas"]["InvoiceLineOut"][];
+            /** Instalments */
+            instalments: components["schemas"]["InstalmentOut"][];
+        };
+        /**
+         * IssueBills
+         * @description Issues every draft bill for the term (or one class), all due on one date.
+         */
+        IssueBills: {
+            /**
+             * Academicperiodid
+             * Format: uuid
+             */
+            academicPeriodId: string;
+            /** Classgroupid */
+            classGroupId?: string | null;
+            /**
+             * Duedate
+             * Format: date
+             */
+            dueDate: string;
+        };
+        /** IssuedOut */
+        IssuedOut: {
+            /** Issued */
+            issued: number;
+            /** Totalminor */
+            totalMinor: number;
+        };
+        /** LedgerEntryOut */
+        LedgerEntryOut: {
+            /** Entrynumber */
+            entryNumber: number;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Effectivedate
+             * Format: date
+             */
+            effectiveDate: string;
+            /** Entrytype */
+            entryType: string;
+            /** Direction */
+            direction: string;
+            /** Amountminor */
+            amountMinor: number;
+            /** Balanceafterminor */
+            balanceAfterMinor: number;
+            /** Description */
+            description: string;
         };
         /** LevelOut */
         LevelOut: {
@@ -2424,6 +3128,8 @@ export interface components {
             /** Mfagraceuntil */
             mfaGraceUntil?: string | null;
             activeRole: components["schemas"]["ActiveRole"];
+            /** Permissions */
+            permissions: string[];
             /** Studentref */
             studentRef?: string | null;
         };
@@ -2607,6 +3313,52 @@ export interface components {
             /** Limit */
             limit: number;
         };
+        /** PaymentOut */
+        PaymentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Receiptnumber */
+            receiptNumber: string;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Payername */
+            payerName: string;
+            /** Method */
+            method: string;
+            /** Channeldetail */
+            channelDetail: string | null;
+            /** Offlinereference */
+            offlineReference: string | null;
+            /** Amountminor */
+            amountMinor: number;
+            /** Currency */
+            currency: string;
+            /**
+             * Paidat
+             * Format: date-time
+             */
+            paidAt: string;
+            /** Recordedbyname */
+            recordedByName: string | null;
+            /** Status */
+            status: string;
+            /** Allocations */
+            allocations: components["schemas"]["AllocationOut"][];
+            /** Unallocatedminor */
+            unallocatedMinor: number;
+            /** Balanceafterminor */
+            balanceAfterMinor: number;
+        };
         /**
          * PeriodStatusChange
          * @description Forward only: PLANNED -> OPEN -> MARKS_ENTRY_CLOSED -> CLOSED.
@@ -2620,6 +3372,40 @@ export interface components {
              * @enum {string}
              */
             status: "PLANNED" | "OPEN" | "MARKS_ENTRY_CLOSED" | "CLOSED";
+        };
+        /** PlannedBill */
+        PlannedBill: {
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Classname */
+            className: string | null;
+            /** Lines */
+            lines: components["schemas"]["PlannedLine"][];
+            /** Totalminor */
+            totalMinor: number;
+        };
+        /** PlannedLine */
+        PlannedLine: {
+            /**
+             * Feeitemid
+             * Format: uuid
+             */
+            feeItemId: string;
+            /** Description */
+            description: string;
+            /** Categoryname */
+            categoryName: string;
+            /** Amountminor */
+            amountMinor: number;
+            /** Ismandatory */
+            isMandatory: boolean;
         };
         /** PublicCardSummaryOut */
         PublicCardSummaryOut: {
@@ -2795,6 +3581,63 @@ export interface components {
         PublishedOut: {
             /** Published */
             published: number;
+        };
+        /** ReceiptForFamilyOut */
+        ReceiptForFamilyOut: {
+            /** Receiptnumber */
+            receiptNumber: string;
+            /** Payername */
+            payerName: string;
+            /** Method */
+            method: string;
+            /** Amountminor */
+            amountMinor: number;
+            /** Currency */
+            currency: string;
+            /**
+             * Paidat
+             * Format: date-time
+             */
+            paidAt: string;
+            /** Allocations */
+            allocations: components["schemas"]["AllocationOut"][];
+        };
+        /** ReconciliationOut */
+        ReconciliationOut: {
+            /** Accountschecked */
+            accountsChecked: number;
+            /** Entrieschecked */
+            entriesChecked: number;
+            /** Problems */
+            problems: string[];
+        };
+        /**
+         * RecordPayment
+         * @description Cash at the bursary, a cheque, a bank deposit slip, a MoMo transfer seen.
+         */
+        RecordPayment: {
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Amountminor */
+            amountMinor: number;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "CASH" | "CHEQUE" | "BANK_TRANSFER" | "MOBILE_MONEY" | "OTHER";
+            /** Offlinereference */
+            offlineReference?: string | null;
+            /** Channeldetail */
+            channelDetail?: string | null;
+            /** Payername */
+            payerName: string;
+            /** Paidat */
+            paidAt?: string | null;
+            /** Notes */
+            notes?: string | null;
         };
         /** RecoveryCodesOut */
         RecoveryCodesOut: {
@@ -3126,6 +3969,18 @@ export interface components {
             /** Signed */
             signed: boolean;
         };
+        /** SkippedPupil */
+        SkippedPupil: {
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Reason */
+            reason: string;
+        };
         /** StaffMemberOut */
         StaffMemberOut: {
             /**
@@ -3407,6 +4262,17 @@ export interface components {
             /** Isactive */
             isActive?: boolean | null;
         };
+        /** UpdateFeeItem */
+        UpdateFeeItem: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Amountminor */
+            amountMinor?: number | null;
+            /** Isactive */
+            isActive?: boolean | null;
+        };
         /**
          * UpdateLevel
          * @description ``periodType`` is ABSENT on purpose, not merely rejected.
@@ -3483,6 +4349,11 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VoidInvoice */
+        VoidInvoice: {
+            /** Reason */
+            reason: string;
         };
         /** YearGroupOut */
         YearGroupOut: {
@@ -3929,6 +4800,510 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_categories_api_v1_fee_categories_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_CategoryOut_"];
+                };
+            };
+        };
+    };
+    create_category_api_v1_fee_categories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCategory"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_items_api_v1_fee_items_get: {
+        parameters: {
+            query?: {
+                academicPeriodId?: string | null;
+                includeInactive?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_FeeItemOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_item_api_v1_fee_items_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFeeItem"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeeItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_item_api_v1_fee_items__item_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFeeItem"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeeItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_api_v1_invoices_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateBills"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_api_v1_invoices_issue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueBills"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_invoices_api_v1_invoices_get: {
+        parameters: {
+            query?: {
+                academicPeriodId?: string | null;
+                classGroupId?: string | null;
+                status?: ("DRAFT" | "ISSUED" | "PARTIALLY_PAID" | "PAID" | "VOID") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_InvoiceOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_invoice_api_v1_invoices__invoice_id__void_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoidInvoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_offline_api_v1_payments_offline_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordPayment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fee_account_api_v1_fee_accounts__student_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    account_ledger_api_v1_fee_accounts__student_id__ledger_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_LedgerEntryOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    collections_api_v1_finance_collections_get: {
+        parameters: {
+            query: {
+                academicPeriodId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    defaulters_api_v1_finance_defaulters_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_DefaulterOut_"];
+                };
+            };
+        };
+    };
+    reconciliation_api_v1_finance_reconciliation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReconciliationOut"];
+                };
+            };
+        };
+    };
+    child_fees_api_v1_me_children__student_ref__fees_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                student_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeesForFamilyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_fees_api_v1_me_fees_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeesForFamilyOut"];
                 };
             };
         };

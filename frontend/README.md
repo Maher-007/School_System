@@ -36,11 +36,16 @@ the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 to match
   (build, review, publish, sign off), grade changes (approving a teacher's request reissues
   the pupil's report card as a new version) and the list of accounts.
 - **Superadmins** can do the same, plus grading scales (new scales and new versions), behind a
-  fresh password check.
+  fresh password check, and the fees: the price list, preparing a term's bills (a preview
+  first, then issue), recording cash, cheque, bank and mobile-money payments with a printable
+  receipt, voiding a wrong bill (after a fresh check), each pupil's ledger, and the reports —
+  collections by class, who owes and for how long, and a check that the books add up.
+  Administrators can read bills and accounts, but not take money or change them.
 - **Teachers** take registers and enter marks for the subjects they are assigned. Once a
   subject's report cards are published its marks lock; a teacher can then request a change,
   with a reason, for an administrator to approve.
-- **Parents** read their children's published report cards; **students** read their own.
+- **Parents** read their children's published report cards and fees (what each bill is for,
+  what is owed, what was received); **students** read their own.
 
 **Everyone** has a Security page: two-factor sign-in with an authenticator app (scan a QR
 code, confirm a code, save ten recovery codes), the browsers allowed to skip the code for 30
@@ -64,7 +69,8 @@ e2e/            Playwright journeys
 
 ## End-to-end tests
 
-They write to the database (a lesson, a register, and a new `E2E-…` subject each run), so
+They write to the database (a lesson, a register, a new `E2E-…` subject and a GH₵ 1.00 cash
+payment each run; the demo class's Term 1 bills the first time), so
 run them against the LOCAL one. The dev superadmin and admin sign in with a code, which the
 journeys work out from the published dev secret (`e2e/totp.ts`); give those accounts their
 authenticator app once with `python -m app.dev_mfa enrol` (from `api/`, with

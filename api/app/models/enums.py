@@ -323,3 +323,77 @@ class PromotionDecision(_Str):
     ON_PROBATION = "ON_PROBATION"
     GRADUATED = "GRADUATED"
     NOT_APPLICABLE = "NOT_APPLICABLE"
+
+
+# ── §19 Fees ────────────────────────────────────────────────────────────────
+
+
+class FeeFrequency(_Str):
+    PER_PERIOD = "PER_PERIOD"
+    PER_YEAR = "PER_YEAR"
+    ONE_TIME = "ONE_TIME"
+
+
+class BoardingApplicability(_Str):
+    ALL = "ALL"
+    BOARDERS = "BOARDERS"
+    DAY_STUDENTS = "DAY_STUDENTS"
+
+
+class InvoiceType(_Str):
+    PERIOD = "PERIOD"
+    SUPPLEMENTARY = "SUPPLEMENTARY"
+    ADMISSION = "ADMISSION"
+
+
+class InvoiceStatus(_Str):
+    DRAFT = "DRAFT"
+    ISSUED = "ISSUED"
+    PARTIALLY_PAID = "PARTIALLY_PAID"
+    PAID = "PAID"
+    VOID = "VOID"
+
+
+class InstalmentStatus(_Str):
+    PENDING = "PENDING"
+    PARTIALLY_PAID = "PARTIALLY_PAID"
+    PAID = "PAID"
+    WAIVED = "WAIVED"
+
+
+class LedgerEntryType(_Str):
+    INVOICE_CHARGE = "INVOICE_CHARGE"
+    DISCOUNT_CREDIT = "DISCOUNT_CREDIT"
+    PAYMENT = "PAYMENT"
+    REFUND = "REFUND"
+    PAYMENT_REVERSAL = "PAYMENT_REVERSAL"
+    INVOICE_VOID = "INVOICE_VOID"
+    ADJUSTMENT_DEBIT = "ADJUSTMENT_DEBIT"
+    ADJUSTMENT_CREDIT = "ADJUSTMENT_CREDIT"
+    WRITE_OFF = "WRITE_OFF"
+
+
+class LedgerDirection(_Str):
+    DEBIT = "DEBIT"
+    CREDIT = "CREDIT"
+
+
+class PaymentMethod(_Str):
+    CARD = "CARD"
+    MOBILE_MONEY = "MOBILE_MONEY"
+    BANK_TRANSFER = "BANK_TRANSFER"
+    CASH = "CASH"
+    CHEQUE = "CHEQUE"
+    OTHER = "OTHER"
+
+
+class PaymentSource(_Str):
+    GATEWAY = "GATEWAY"
+    OFFLINE = "OFFLINE"
+
+
+class PaymentStatus(_Str):
+    CONFIRMED = "CONFIRMED"
+    PARTIALLY_REFUNDED = "PARTIALLY_REFUNDED"
+    REFUNDED = "REFUNDED"
+    REVERSED = "REVERSED"

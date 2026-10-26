@@ -72,7 +72,7 @@ Version lives in the path. A breaking change to any response shape means `/api/v
 }
 ```
 
-**Identifiers.** Internal UUIDs are never exposed to `PARENT`, `STUDENT` or the chatbot (schema §2.1). Those surfaces receive **opaque references** — a prefixed, HMAC-signed short id (`stu_7f3a…`, `inv_91c2…`) that the API resolves back to a UUID and validates against the caller's scope in the same step. Staff surfaces use raw UUIDs, since staff already hold scoped access to the records. *Built (E1): `stu_…` for pupils and `rpc_…` for report cards — the UUID through AES-256 as one block, with a key per kind, plus a 6-byte HMAC tag, keys derived from `OPAQUE_REF_SECRET` (`api/app/common/refs.py`). A forged, altered or wrong-kind reference is answered NOT_FOUND, like a record that is not theirs. A caller's own account, sessions and sign-in methods keep their ids: they name nothing but the caller.*
+**Identifiers.** Internal UUIDs are never exposed to `PARENT`, `STUDENT` or the chatbot (schema §2.1). Those surfaces receive **opaque references** — a prefixed, HMAC-signed short id (`stu_7f3a…`, `inv_91c2…`) that the API resolves back to a UUID and validates against the caller's scope in the same step. Staff surfaces use raw UUIDs, since staff already hold scoped access to the records. *Built (E1): `stu_…` for pupils, `rpc_…` for report cards and `inv_…` for bills — the UUID through AES-256 as one block, with a key per kind, plus a 6-byte HMAC tag, keys derived from `OPAQUE_REF_SECRET` (`api/app/common/refs.py`). A forged, altered or wrong-kind reference is answered NOT_FOUND, like a record that is not theirs. A caller's own account, sessions and sign-in methods keep their ids: they name nothing but the caller.*
 
 **Casing.** JSON is `camelCase`; the database is `snake_case`; the mapping happens in the DTO layer, never by string transform on arbitrary objects.
 
@@ -764,6 +764,16 @@ All peer figures come from `offering_result_stats`, which is aggregate-only and 
 | `GET /finance/risk-flags` · `PATCH /:id` | `finance.reports.read` ‡ | Velocity, repeated failures, amount mismatches ⊕ |
 | `GET /finance/reconciliation` | `finance.reports.read` ‡ | Nightly ledger re-computation and hash-chain verification results |
 
+*Built so far (stage 1: price list, bills, ledger, offline payments), and where it differs from the tables above:*
+
+- *Bills are issued a term (and optionally a class) at a time: `POST /invoices/issue { academicPeriodId, classGroupId?, dueDate }` numbers every draft (`INV-YYYY-000001`, gap-free), freezes it, and posts one `INVOICE_CHARGE` per line. `POST /invoices/generate` answers 200, not 202: it is quick enough to wait for. A dry run is the default.*
+- *`GET /invoices?academicPeriodId=&classGroupId=&status=` lists bills; `GET /fee-accounts/:studentId` is a pupil's balance, bills and payments together, standing in for `GET /invoices/:id`.*
+- *An optional item is on the bill with `optedIn: false` and is not charged; the opt-in route is not built yet.*
+- *A payment pays the oldest unpaid instalment first; what is left is credit, which pays the next bill as soon as it is issued. Receipts (`RCT-YYYY-000001`) are a printable page in the app; there is no PDF yet. Family receipts come inside `/me/children/:ref/fees` and `/me/fees`.*
+- *The database keeps the books, not the API: ledger entries are append-only, each numbered, balanced and hash-chained by a trigger whatever is sent; an issued bill, a payment's core fields and a billed price cannot change. `GET /finance/reconciliation` runs on demand, not nightly.*
+- *`GET /finance/collections?academicPeriodId=` groups by class. The ledger is one list, not keyset pages.*
+- *Not built yet: discounts and scholarships, instalment plans, online payments (§4.6), refunds and adjustments, exports, risk flags.*
+
 ---
 
 ## 21. Admissions, enquiries & website content (schema §20)
@@ -949,7 +959,7 @@ Both routes: raw body, no session, no CSRF, excluded from the global JSON parser
 | **E1** ✔ | Opaque references for parent/student surfaces *(decided 2026-10-25: (a))* | (a) HMAC-signed short refs everywhere those roles see an id · (b) raw UUIDs throughout | **(a).** It costs a resolve step per request and removes a whole class of enumeration and accidental-leak bugs, including in chatbot output. |
 | **E2** | Chatbot response delivery | SSE streaming · single JSON response | **SSE.** A 3–8 second wait with no visible progress reads as broken to the exact users we are trying not to lose. |
 | **E3** | Step-up freshness window | 5 · 10 · 15 minutes | **10 minutes.** Long enough to approve a batch of refunds without re-challenging on each; short enough that an unattended desk is not an open door. |
-| **E4** | Who may pay a child's fees | Any ACTIVE guardian · only those with `can_make_payments` | **Only the flagged guardians**, which is already a column. Separated parents are common and one paying party is often the agreed arrangement. |
+| **E4** ✔ | Who may pay a child's fees *(decided 2026-10-26: only the flagged guardians)* | Any ACTIVE guardian · only those with `can_make_payments` | **Only the flagged guardians**, which is already a column. Separated parents are common and one paying party is often the agreed arrangement. |
 | **E5** | Offline marks entry | Online grid only · CSV export/import per offering | **Add CSV round-trip.** Teachers with intermittent connectivity will otherwise keep paper as the real record and type it in late, which is exactly how deadlines slip. Import re-validates every cell and shows a diff before committing. |
 | **E6** | Machine access for integrations (accounting export, SIS sync) | None in v1 · scoped service tokens | **None in v1.** Add it when a real integration exists; a long-lived token with finance scope is a liability until then. |
 | **E7** | Parent-facing language support | English only in v1 · translation-ready payloads now | **Translation-ready now** (it is already the shape in §17: `messageKey` + `params`), English strings only. Retrofitting message keys after the UI is written is far more expensive than starting with them. |

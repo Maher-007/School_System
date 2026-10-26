@@ -10,7 +10,7 @@
 import type { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { Button, Loading } from '../components/ui';
-import { type BaseRole, useAuth, useRole } from './AuthProvider';
+import { type BaseRole, useAuth, useCan, useRole } from './AuthProvider';
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { state, retry } = useAuth();
@@ -43,5 +43,12 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 export function RoleGate({ roles, children }: { roles: BaseRole[]; children: ReactNode }) {
   const role = useRole();
   if (!roles.includes(role)) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+/** For pages that one permission opens, whichever role holds it. */
+export function PermissionGate({ code, children }: { code: string; children: ReactNode }) {
+  const can = useCan();
+  if (!can(code)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }

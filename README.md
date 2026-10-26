@@ -95,6 +95,9 @@ These carry invariants the application layer is not allowed to be the only guard
 - **A row the caller may not see returns 404, not 403.** A 403 confirms the row exists,
   which over enough requests enumerates real admission numbers.
 - **Money is integer pesewas plus a currency.** No floating point anywhere near money.
+- **The database keeps the books.** Ledger entries are append-only and hash-chained by a
+  trigger; an issued bill, a recorded payment and a billed price cannot be edited, only
+  answered with a new entry (a void, a refund, an adjustment).
 - **Nothing is marked paid by a browser redirect.** Only a signature-verified webhook or
   our own server-side verify call moves money.
 

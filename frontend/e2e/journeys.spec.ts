@@ -4,13 +4,13 @@
  * their term's report cards already published.
  */
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { ACCOUNTS, signIn } from './accounts';
 import { totp } from './totp';
 
 // Signing in is rate limited to 10 a minute from one address, and every test
 // here comes through the same dev-server proxy. The journeys are grouped so
-// the whole file signs in 8 times, and phone.spec.ts once more.
+// the whole file signs in 9 times, and phone.spec.ts once more: the limit.
 test.beforeAll(async ({ request }) => {
   const ready = await request.get('http://127.0.0.1:3001/readyz').catch(() => null);
   expect(ready?.ok(), 'Start the API first: scripts\\start-backend-local.cmd').toBeTruthy();
@@ -151,6 +151,12 @@ test('a parent reads their child’s published card, and nothing of the school�
   // Reissued by the correction approved in the journey before.
   await expect(page.getByText(/Version \d+: reissued/)).toBeVisible();
 
+  // Fees, by the child's reference like everything else a parent opens.
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Fees →' }).first().click();
+  await expect(page.getByRole('heading', { name: /^Fees · / })).toBeVisible();
+  await expect(page).toHaveURL(/\/children\/stu_[A-Za-z0-9_-]+\/fees$/);
+
   // An administrator's page, typed into the address bar, leads home instead.
   await page.goto('/students');
   await expect(page).toHaveURL(/\/$/);
@@ -255,4 +261,69 @@ test('an administrator sets up a subject, and its teacher can mark it at once', 
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+});
+
+/** The demo term: 2025/2026's Term 1 for the demo level, whichever years exist besides. */
+async function chooseDemoTerm(page: Page) {
+  await page.getByLabel('Year').selectOption({ label: '2025/2026' });
+  const term = page.getByLabel('Term');
+  const option = term.locator('option').filter({ hasText: /^Term 1( · Demo Junior High)?$/ }).first();
+  await expect(option).toBeAttached();
+  await term.selectOption({ label: (await option.textContent())! });
+  await page.getByLabel('Class').selectOption({ label: 'JHS 2B' });
+}
+
+test('a bursar bills a class, takes a payment, and the books still add up', async ({ page }) => {
+  await signIn(page, 'superadmin');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Fees' }).click();
+
+  // The demo level's tuition goes on the price list the first time through.
+  await page.getByRole('link', { name: 'Price list' }).click();
+  await expect(page.getByRole('table').or(page.getByText('No fees yet'))).toBeVisible();
+  if ((await page.getByText('Demo tuition', { exact: true }).count()) === 0) {
+    await page.getByRole('button', { name: 'Add a fee' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Kind of fee').selectOption({ label: 'Tuition' });
+    await dialog.getByLabel('Name on the bill').fill('Demo tuition');
+    await dialog.getByLabel('Amount (GH₵)').fill('1,200');
+    await dialog.getByLabel('Level').selectOption({ label: 'Demo Junior High' });
+    await dialog.getByRole('button', { name: 'Add the fee' }).click();
+    await expect(dialog).toBeHidden();
+  }
+  await expect(page.getByText('Demo tuition', { exact: true })).toBeVisible();
+
+  // A term is billed once: the first run issues the class's bills, later
+  // runs are told each pupil is billed already.
+  await page.getByRole('link', { name: '← Fees' }).click();
+  await page.getByRole('link', { name: 'Prepare bills' }).click();
+  await chooseDemoTerm(page);
+  await page.getByRole('button', { name: 'Preview bills' }).click();
+  const issue = page.getByRole('button', { name: /^Issue \d+ bills?$/ });
+  await expect(issue.or(page.getByText('Nothing to bill'))).toBeVisible();
+  if (await issue.isVisible()) {
+    await issue.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Issue the bills' }).click();
+    await expect(page.getByText(/bills? issued/)).toBeVisible();
+  } else {
+    await expect(page.getByText('Already billed for this term').first()).toBeVisible();
+  }
+
+  // A cash payment at the office, receipted.
+  await page.getByRole('link', { name: '← Fees' }).click();
+  await chooseDemoTerm(page);
+  await page.getByRole('link', { name: /^Ama Mensah/ }).first().click();
+  await page.getByRole('button', { name: 'Record a payment' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Amount (GH₵)').fill('1');
+  await dialog.getByLabel('Paid in by').fill('Efua Mensah');
+  await dialog.getByRole('button', { name: 'Record GH₵ 1.00' }).click();
+  const receipt = page.getByRole('region', { name: /^Receipt RCT-\d{4}-\d{6}$/ });
+  await expect(receipt).toBeVisible();
+  await expect(receipt.getByText('GH₵ 1.00', { exact: true })).toBeVisible();
+
+  // Every account recomputed from its entries, every fingerprint from the one before.
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Fees' }).click();
+  await page.getByRole('link', { name: 'Reports' }).click();
+  await page.getByRole('button', { name: 'Run the check' }).click();
+  await expect(page.getByText(/Everything adds up/)).toBeVisible();
 });

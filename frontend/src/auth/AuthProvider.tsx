@@ -143,3 +143,12 @@ export function useRole(): BaseRole {
 }
 
 export const ADMIN_ROLES: BaseRole[] = ['SUPERADMIN', 'ADMIN'];
+
+/**
+ * Whether the active role holds a permission, by its code ("fees.read").
+ * For deciding what to OFFER: the API checks again, with the conditions.
+ */
+export function useCan(): (code: string) => boolean {
+  const permissions = useMe().permissions;
+  return useCallback((code: string) => permissions.includes(code), [permissions]);
+}

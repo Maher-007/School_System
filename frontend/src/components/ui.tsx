@@ -278,6 +278,12 @@ const STATUS_TONE: Record<string, keyof typeof TONES> = {
   WITHDRAWN: 'red',
   SUSPENDED: 'red',
   DEACTIVATED: 'red',
+  // Bills
+  PAID: 'green',
+  PARTIALLY_PAID: 'amber',
+  ISSUED: 'blue',
+  VOID: 'red',
+  OVERDUE: 'red',
 };
 
 export function Badge({ status, children }: { status?: string; children?: ReactNode }) {

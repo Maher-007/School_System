@@ -36,7 +36,8 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from app.config import get_settings
 
 #: The kinds of record a parent or pupil is handed a reference to.
-Kind = Literal["stu", "rpc"]
+#: stu pupils, rpc report cards, inv invoices.
+Kind = Literal["stu", "rpc", "inv"]
 _TAG_BYTES = 6
 
 

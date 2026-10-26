@@ -22,7 +22,7 @@ from app.common import refs
 from app.common.schemas import DataList
 from app.models.academic import AcademicPeriod, Course, CourseEnrollment, CourseOffering, Level
 from app.models.enums import AccessCondition, CourseEnrollmentStatus
-from app.models.identity import User
+from app.models.identity import Permission, RolePermission, User
 from app.models.people import Student
 
 router = APIRouter(tags=["me"])
@@ -54,6 +54,9 @@ class MeResponse(BaseModel):
     #: Without two-factor, the role works until then. Null once it is set up.
     mfa_grace_until: dt.datetime | None = Field(default=None, serialization_alias="mfaGraceUntil")
     active_role: ActiveRole = Field(serialization_alias="activeRole")
+    #: The permission codes the active role holds, so the app offers what the
+    #: role can do. The API checks every request regardless.
+    permissions: list[str]
     #: A pupil's own reference; null for everyone else. Never the internal
     #: id (decision E1).
     student_ref: str | None = Field(default=None, serialization_alias="studentRef")
@@ -113,6 +116,15 @@ async def me(session: SessionDep, identity: IdentityDep) -> MeResponse:
             scope_id=identity.assignment.scope_id,
         ),
         student_ref=refs.encode("stu", student_id) if student_id else None,
+        permissions=sorted(
+            (
+                await session.scalars(
+                    select(Permission.code)
+                    .join(RolePermission, RolePermission.permission_id == Permission.id)
+                    .where(RolePermission.role_id == identity.assignment.role_id)
+                )
+            ).all()
+        ),
     )
 
 

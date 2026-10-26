@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, type RouteObject } from 'react-router';
 import { ADMIN_ROLES, type BaseRole } from './auth/AuthProvider';
-import { RequireAuth, RoleGate } from './auth/guards';
+import { PermissionGate, RequireAuth, RoleGate } from './auth/guards';
 import { EmptyState } from './components/ui';
 import { AppShell } from './layout/AppShell';
 import { AcademicPage } from './pages/admin/AcademicPage';
@@ -12,6 +12,11 @@ import { MarkingSchemesPage } from './pages/admin/MarkingSchemesPage';
 import { SubjectPage, SubjectsPage } from './pages/admin/SubjectsPages';
 import { BatchPage, ReportCardsPage } from './pages/admin/ReportCardsAdminPages';
 import { StudentDetailPage, StudentsPage } from './pages/admin/StudentsPages';
+import { AccountPage, ReceiptPage } from './pages/fees/AccountPages';
+import { BillingPage, FeesPage } from './pages/fees/BillsPages';
+import { ChildFeesPage, MyFeesPage } from './pages/fees/FamilyFeesPages';
+import { PriceListPage } from './pages/fees/PriceListPage';
+import { FinanceReportsPage } from './pages/fees/ReportsPage';
 import { HomePage } from './pages/HomePage';
 import { SecurityPage } from './pages/SecurityPage';
 import {
@@ -28,6 +33,11 @@ import { RegisterPage } from './pages/teacher/RegisterPage';
 
 function only(roles: BaseRole[], page: ReactNode) {
   return <RoleGate roles={roles}>{page}</RoleGate>;
+}
+
+/** A staff page that one permission opens. */
+function staff(code: string, page: ReactNode) {
+  return only(ADMIN_ROLES, <PermissionGate code={code}>{page}</PermissionGate>);
 }
 
 function NotFoundPage() {
@@ -68,6 +78,13 @@ export const routes: RouteObject[] = [
       { path: 'users', element: only(ADMIN_ROLES, <UsersPage />) },
       { path: 'grading-scales', element: only(['SUPERADMIN'], <GradingScalesPage />) },
 
+      { path: 'fees', element: staff('fees.read', <FeesPage />) },
+      { path: 'fees/billing', element: staff('invoices.issue', <BillingPage />) },
+      { path: 'fees/price-list', element: staff('fee_items.manage', <PriceListPage />) },
+      { path: 'fees/reports', element: staff('finance.reports.read', <FinanceReportsPage />) },
+      { path: 'fees/pupils/:studentId', element: staff('fees.read', <AccountPage />) },
+      { path: 'fees/pupils/:studentId/receipts/:paymentId', element: staff('fees.read', <ReceiptPage />) },
+
       { path: 'lessons', element: only(['TEACHER'], <LessonsPage />) },
       { path: 'lessons/:sessionId', element: only(['TEACHER'], <RegisterPage />) },
       { path: 'marks', element: only(['TEACHER'], <MarksIndexPage />) },
@@ -75,9 +92,11 @@ export const routes: RouteObject[] = [
 
       { path: 'children/:childRef', element: only(['PARENT'], <ChildReportCardsPage />) },
       { path: 'children/report-cards/:cardRef', element: only(['PARENT'], <ChildReportCardPage />) },
+      { path: 'children/:childRef/fees', element: only(['PARENT'], <ChildFeesPage />) },
 
       { path: 'my-report-cards', element: only(['STUDENT'], <MyReportCardsPage />) },
       { path: 'my-report-cards/:cardRef', element: only(['STUDENT'], <MyReportCardPage />) },
+      { path: 'my-fees', element: only(['STUDENT'], <MyFeesPage />) },
 
       { path: '*', element: <NotFoundPage /> },
     ],

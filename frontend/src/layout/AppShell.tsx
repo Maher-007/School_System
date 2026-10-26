@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
-import { type BaseRole, type Me, useAuth, useMe, useRole } from '../auth/AuthProvider';
+import { type BaseRole, type Me, useAuth, useCan, useMe, useRole } from '../auth/AuthProvider';
 import { Button, EmptyState } from '../components/ui';
 import { APP_NAME } from '../config';
 import { formatDate, humanise } from '../lib/format';
@@ -8,6 +8,8 @@ import { formatDate, humanise } from '../lib/format';
 interface NavItem {
   to: string;
   label: string;
+  /** Offered only to a role holding this permission. */
+  permission?: string;
 }
 
 /** What each role is offered. The API enforces the same lines regardless. */
@@ -19,6 +21,7 @@ const NAV: Record<BaseRole, NavItem[]> = {
     { to: '/subjects', label: 'Subjects' },
     { to: '/academic', label: 'Years and terms' },
     { to: '/report-cards', label: 'Report cards' },
+    { to: '/fees', label: 'Fees', permission: 'fees.read' },
     { to: '/grade-changes', label: 'Grade changes' },
     { to: '/marking-schemes', label: 'Marking schemes' },
     { to: '/grading-scales', label: 'Grading scales' },
@@ -31,6 +34,7 @@ const NAV: Record<BaseRole, NavItem[]> = {
     { to: '/subjects', label: 'Subjects' },
     { to: '/academic', label: 'Years and terms' },
     { to: '/report-cards', label: 'Report cards' },
+    { to: '/fees', label: 'Fees', permission: 'fees.read' },
     { to: '/grade-changes', label: 'Grade changes' },
     { to: '/marking-schemes', label: 'Marking schemes' },
     { to: '/users', label: 'Accounts' },
@@ -44,17 +48,19 @@ const NAV: Record<BaseRole, NavItem[]> = {
   STUDENT: [
     { to: '/', label: 'Home' },
     { to: '/my-report-cards', label: 'Report cards' },
+    { to: '/my-fees', label: 'Fees', permission: 'fees.read' },
   ],
 };
 
 export function AppShell() {
   const me = useMe();
   const role = useRole();
+  const can = useCan();
   const { signOut } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const location = useLocation();
-  const items = NAV[role] ?? NAV.STUDENT;
+  const items = (NAV[role] ?? NAV.STUDENT).filter((item) => !item.permission || can(item.permission));
 
   return (
     <div className="min-h-screen md:flex">

@@ -29,6 +29,7 @@ from app.config import get_settings
 from app.db import dispose_engine, get_sessionmaker, wait_for_database
 from app.me.router import router as me_router
 from app.me.security import router as security_router
+from app.finance.router import router as finance_router
 from app.reports.router import router as reports_router
 from app.results.router import router as results_router
 from app.users.router import router as users_router
@@ -322,6 +323,7 @@ async def readyz() -> JSONResponse:
 app.include_router(auth_router, prefix=API_PREFIX)
 app.include_router(me_router, prefix=API_PREFIX)
 app.include_router(security_router, prefix=API_PREFIX)
+app.include_router(finance_router, prefix=API_PREFIX)
 app.include_router(academic_router, prefix=API_PREFIX)
 app.include_router(attendance_router, prefix=API_PREFIX)
 app.include_router(results_router, prefix=API_PREFIX)

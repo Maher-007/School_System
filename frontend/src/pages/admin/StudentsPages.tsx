@@ -3,6 +3,7 @@ import { useDeferredValue, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, call, type Schemas } from '../../api/client';
 import { ApiError } from '../../api/errors';
+import { useCan } from '../../auth/AuthProvider';
 import { Dialog } from '../../components/Dialog';
 import {
   Badge,
@@ -239,6 +240,7 @@ function AdmitDialog({
 export function StudentDetailPage() {
   const { studentId = '' } = useParams();
   const queryClient = useQueryClient();
+  const can = useCan();
   const levels = useLevels();
   const student = useQuery({
     queryKey: ['students', studentId],
@@ -315,7 +317,16 @@ export function StudentDetailPage() {
       <PageHeader
         title={[s.firstName, s.middleName, s.lastName].filter(Boolean).join(' ')}
         description={`${s.admissionNumber} · admitted ${formatDate(s.admissionDate)}`}
-        actions={<Badge status={s.status} />}
+        actions={
+          <>
+            {can('fees.read') && (
+              <Link to={`/fees/pupils/${s.id}`} className="text-sm font-semibold text-brand-700">
+                Fees account
+              </Link>
+            )}
+            <Badge status={s.status} />
+          </>
+        }
       />
 
       <div className="grid gap-6 lg:grid-cols-3">

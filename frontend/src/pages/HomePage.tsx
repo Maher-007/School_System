@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { api, call } from '../api/client';
 import { ApiError } from '../api/errors';
-import { useMe, useRole } from '../auth/AuthProvider';
+import { useCan, useMe, useRole } from '../auth/AuthProvider';
 import { Badge, Card, EmptyState, ErrorNotice, Loading, PageHeader } from '../components/ui';
 import { formatDate, formatTime, fullName, periodLabel } from '../lib/format';
 
@@ -25,13 +25,14 @@ const roleIntro: Record<string, string> = {
   SUPERADMIN: 'Everything across the school, including how scores become grades.',
   ADMIN: 'Pupils, classes, the school year and report cards.',
   TEACHER: 'Your registers and your marks.',
-  PARENT: 'Your children’s report cards.',
-  STUDENT: 'Your report cards.',
+  PARENT: 'Your children’s report cards and fees.',
+  STUDENT: 'Your report cards and fees.',
 };
 
 // ── Administrators ──────────────────────────────────────────────────────────
 
 function AdminHome() {
+  const can = useCan();
   const current = useQuery({
     queryKey: ['academic-years', 'current'],
     queryFn: () => call(() => api.GET('/api/v1/academic-years/current')),
@@ -45,6 +46,7 @@ function AdminHome() {
     { to: '/academic', title: 'Years and terms', text: 'Levels, the current year, opening and closing terms.' },
     { to: '/report-cards', title: 'Report cards', text: 'Build, review and publish a class’s cards.' },
     { to: '/marking-schemes', title: 'Marking schemes', text: 'The parts a subject is marked in, and their weights.' },
+    ...(can('fees.read') ? [{ to: '/fees', title: 'Fees', text: 'Bills, payments and who owes what.' }] : []),
   ];
 
   return (
@@ -192,12 +194,14 @@ function ParentHome() {
             </div>
             <Badge status={child.status} />
           </div>
-          <Link
-            to={`/children/${child.ref}`}
-            className="mt-4 inline-block text-sm font-semibold text-brand-700"
-          >
-            Report cards →
-          </Link>
+          <div className="mt-4 flex gap-5">
+            <Link to={`/children/${child.ref}`} className="text-sm font-semibold text-brand-700">
+              Report cards →
+            </Link>
+            <Link to={`/children/${child.ref}/fees`} className="text-sm font-semibold text-brand-700">
+              Fees →
+            </Link>
+          </div>
         </div>
       ))}
     </div>

@@ -221,6 +221,14 @@ model User {
   amendmentsRequested         GradeAmendment[]          @relation("AmendmentRequestedBy")
   amendmentsApproved          GradeAmendment[]          @relation("AmendmentApprovedBy")
   amendmentsRejected          GradeAmendment[]          @relation("AmendmentRejectedBy")
+  feeItemsCreated             FeeItem[]                 @relation("FeeItemCreatedBy")
+  feeItemsApproved            FeeItem[]                 @relation("FeeItemApprovedBy")
+  invoicesIssued              Invoice[]                 @relation("InvoiceIssuedBy")
+  invoicesVoided              Invoice[]                 @relation("InvoiceVoidedBy")
+  ledgerEntries               LedgerEntry[]             @relation("LedgerEntryCreatedBy")
+  paymentsMade                Payment[]                 @relation("PaymentPayer")
+  paymentsRecorded            Payment[]                 @relation("PaymentRecordedBy")
+  allocationsMade             PaymentAllocation[]       @relation("AllocationMadeBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -760,6 +768,7 @@ model Level {
   courses           Course[]
   gradingScales     GradingScale[]
   assessmentSchemes AssessmentScheme[]
+  feeItems          FeeItem[]
 
   /// Composite-FK target, so children inherit period_type inseparably.
   @@unique([id, periodType])
@@ -834,6 +843,7 @@ model Programme {
   department  Department?  @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   students    Student[]
   classGroups ClassGroup[]
+  feeItems    FeeItem[]
 
   @@unique([levelId, code])
   @@map("programmes")
@@ -852,6 +862,7 @@ model YearGroup {
 
   level       Level        @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   classGroups ClassGroup[]
+  feeItems    FeeItem[]
 
   @@unique([levelId, ordinal])
   @@unique([id, levelId])
@@ -1065,6 +1076,9 @@ model Student {
   attendanceRecords StudentAttendanceRecord[]
   courseResults     CourseResult[]
   reportCards       ReportCard[]
+  feeAccount        FeeAccount?
+  invoices          Invoice[]
+  payments          Payment[]
 
   @@index([currentLevelId, status])
   @@index([currentProgrammeId])
@@ -1201,6 +1215,7 @@ model AcademicYear {
 
   periods     AcademicPeriod[]
   classGroups ClassGroup[]
+  feeItems    FeeItem[]
 
   @@index([status])
   @@map("academic_years")
@@ -1271,6 +1286,8 @@ model AcademicPeriod {
   courseResults     CourseResult[]
   reportCards       ReportCard[]
   reportCardBatches ReportCardBatch[]
+  feeItems          FeeItem[]
+  invoices          Invoice[]
 
   @@unique([academicYearId, levelId, sequence])
   /// Composite-FK target for offerings, reports and everything else time-bound.
@@ -1387,6 +1404,7 @@ model ClassGroup {
 
   reportCards       ReportCard[]
   reportCardBatches ReportCardBatch[]
+  feeItems          FeeItem[]
 
   @@unique([academicYearId, code])
   /// Composite-FK targets for enrollments and offerings.
@@ -2385,4 +2403,396 @@ model GradeAmendment {
   @@index([status, createdAt])
   @@index([courseResultId])
   @@map("grade_amendments")
+}
+
+// ── Fees, invoicing, ledger and payments (schema §19, stage 1) ──────────────
+//
+// Money is always integer minor units (pesewas) plus a currency. The ledger
+// is append-only and hash-chained; a trigger numbers each entry, keeps the
+// running balance and computes the hash, so no code path can write one that
+// disagrees with the account. CHECKs and triggers are in the migration SQL.
+
+enum FeeFrequency {
+  PER_PERIOD
+  PER_YEAR
+  ONE_TIME
+
+  @@map("fee_frequency")
+}
+
+enum BoardingApplicability {
+  ALL
+  BOARDERS
+  DAY_STUDENTS
+
+  @@map("boarding_applicability")
+}
+
+enum InvoiceType {
+  PERIOD
+  SUPPLEMENTARY
+  ADMISSION
+
+  @@map("invoice_type")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_PAID
+  PAID
+  VOID
+
+  @@map("invoice_status")
+}
+
+enum InstalmentStatus {
+  PENDING
+  PARTIALLY_PAID
+  PAID
+  WAIVED
+
+  @@map("instalment_status")
+}
+
+enum LedgerEntryType {
+  INVOICE_CHARGE
+  DISCOUNT_CREDIT
+  PAYMENT
+  REFUND
+  PAYMENT_REVERSAL
+  INVOICE_VOID
+  ADJUSTMENT_DEBIT
+  ADJUSTMENT_CREDIT
+  WRITE_OFF
+
+  @@map("ledger_entry_type")
+}
+
+enum LedgerDirection {
+  DEBIT
+  CREDIT
+
+  @@map("ledger_direction")
+}
+
+enum PaymentMethod {
+  CARD
+  MOBILE_MONEY
+  BANK_TRANSFER
+  CASH
+  CHEQUE
+  OTHER
+
+  @@map("payment_method")
+}
+
+enum PaymentSource {
+  GATEWAY
+  OFFLINE
+
+  @@map("payment_source")
+}
+
+enum PaymentStatus {
+  CONFIRMED
+  PARTIALLY_REFUNDED
+  REFUNDED
+  REVERSED
+
+  @@map("payment_status")
+}
+
+/// Tuition, PTA dues, feeding... Seeded; administrators may add more.
+model FeeCategory {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  code        String  @unique
+  name        String
+  description String?
+  isSystem    Boolean @default(false) @map("is_system")
+  isActive    Boolean @default(true) @map("is_active")
+  sortOrder   Int     @default(0) @map("sort_order") @db.SmallInt
+
+  feeItems     FeeItem[]
+  invoiceLines InvoiceLine[]
+
+  @@map("fee_categories")
+}
+
+/// The price list. An item applies to a pupil when every non-null targeting
+/// column matches them. The amount cannot change once an issued invoice
+/// uses the item (trigger): a new price is a new item.
+model FeeItem {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  feeCategoryId String       @map("fee_category_id") @db.Uuid
+  name          String
+  description   String?
+  amountMinor   BigInt       @map("amount_minor")
+  currency      String       @default("GHS") @db.Char(3)
+  frequency     FeeFrequency
+
+  academicYearId        String?               @map("academic_year_id") @db.Uuid
+  academicPeriodId      String?               @map("academic_period_id") @db.Uuid
+  levelId               String?               @map("level_id") @db.Uuid
+  yearGroupId           String?               @map("year_group_id") @db.Uuid
+  programmeId           String?               @map("programme_id") @db.Uuid
+  classGroupId          String?               @map("class_group_id") @db.Uuid
+  boardingApplicability BoardingApplicability @default(ALL) @map("boarding_applicability")
+  newStudentsOnly       Boolean               @default(false) @map("new_students_only")
+  isMandatory           Boolean               @map("is_mandatory")
+  isActive              Boolean               @default(true) @map("is_active")
+
+  createdById  String  @map("created_by") @db.Uuid
+  approvedById String? @map("approved_by") @db.Uuid
+
+  category       FeeCategory     @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicYear   AcademicYear?   @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicPeriod AcademicPeriod? @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  level          Level?          @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  yearGroup      YearGroup?      @relation(fields: [yearGroupId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  programme      Programme?      @relation(fields: [programmeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  classGroup     ClassGroup?     @relation(fields: [classGroupId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy      User            @relation("FeeItemCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy     User?           @relation("FeeItemApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoiceLines   InvoiceLine[]
+
+  @@index([academicPeriodId, levelId])
+  @@map("fee_items")
+}
+
+/// One per pupil. balance = debits - credits: positive owes, negative is credit.
+model FeeAccount {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studentId       String @unique @map("student_id") @db.Uuid
+  currency        String @default("GHS") @db.Char(3)
+  balanceMinor    BigInt @default(0) @map("balance_minor")
+  lastEntryNumber BigInt @default(0) @map("last_entry_number")
+  /// Head of this account's hash chain.
+  lastEntryHash   Bytes? @map("last_entry_hash")
+  status          String @default("ACTIVE")
+  version         Int    @default(1)
+
+  student  Student       @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoices Invoice[]
+  entries  LedgerEntry[]
+  payments Payment[]
+
+  @@map("fee_accounts")
+}
+
+model Invoice {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// Gap-free INV-2026-000001, given at issue: a draft has none, so a
+  /// discarded draft never leaves a hole in the sequence.
+  invoiceNumber    String?       @unique @map("invoice_number")
+  feeAccountId     String        @map("fee_account_id") @db.Uuid
+  studentId        String        @map("student_id") @db.Uuid
+  academicPeriodId String?       @map("academic_period_id") @db.Uuid
+  invoiceType      InvoiceType   @map("invoice_type")
+  status           InvoiceStatus @default(DRAFT)
+  issueDate        DateTime?     @map("issue_date") @db.Date
+  dueDate          DateTime?     @map("due_date") @db.Date
+  currency         String        @db.Char(3)
+  subtotalMinor    BigInt        @map("subtotal_minor")
+  discountMinor    BigInt        @default(0) @map("discount_minor")
+  totalMinor       BigInt        @map("total_minor")
+  amountPaidMinor  BigInt        @default(0) @map("amount_paid_minor")
+  issuedById       String?       @map("issued_by") @db.Uuid
+  issuedAt         DateTime?     @map("issued_at") @db.Timestamptz(6)
+  voidedById       String?       @map("voided_by") @db.Uuid
+  voidedAt         DateTime?     @map("voided_at") @db.Timestamptz(6)
+  voidReason       String?       @map("void_reason")
+  notes            String?
+  version          Int           @default(1)
+
+  feeAccount     FeeAccount          @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student        Student             @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicPeriod AcademicPeriod?     @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  issuedBy       User?               @relation("InvoiceIssuedBy", fields: [issuedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  voidedBy       User?               @relation("InvoiceVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lines          InvoiceLine[]
+  instalments    InvoiceInstalment[]
+  entries        LedgerEntry[]
+  allocations    PaymentAllocation[]
+
+  @@index([status, dueDate])
+  @@index([feeAccountId, createdAt(sort: Desc)])
+  @@index([academicPeriodId, status])
+  @@map("invoices")
+}
+
+model InvoiceLine {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  invoiceId        String  @map("invoice_id") @db.Uuid
+  feeItemId        String? @map("fee_item_id") @db.Uuid
+  feeCategoryId    String  @map("fee_category_id") @db.Uuid
+  description      String
+  quantity         Int     @default(1)
+  unitAmountMinor  BigInt  @map("unit_amount_minor")
+  grossAmountMinor BigInt  @map("gross_amount_minor")
+  discountMinor    BigInt  @default(0) @map("discount_minor")
+  netAmountMinor   BigInt  @map("net_amount_minor")
+  isMandatory      Boolean @map("is_mandatory")
+  /// Optional items count only once opted in (A29).
+  isOptedIn        Boolean @default(true) @map("is_opted_in")
+  sortOrder        Int     @default(0) @map("sort_order") @db.SmallInt
+
+  invoice  Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  feeItem  FeeItem?      @relation(fields: [feeItemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  category FeeCategory   @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries  LedgerEntry[]
+
+  @@index([invoiceId])
+  @@map("invoice_lines")
+}
+
+/// Every issued invoice has at least one: the default is the whole amount.
+model InvoiceInstalment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  invoiceId       String           @map("invoice_id") @db.Uuid
+  sequence        Int              @db.SmallInt
+  dueDate         DateTime         @map("due_date") @db.Date
+  amountMinor     BigInt           @map("amount_minor")
+  amountPaidMinor BigInt           @default(0) @map("amount_paid_minor")
+  status          InstalmentStatus @default(PENDING)
+
+  invoice     Invoice             @relation(fields: [invoiceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  allocations PaymentAllocation[]
+
+  @@unique([invoiceId, sequence])
+  @@map("invoice_instalments")
+}
+
+/// APPEND-ONLY. Numbered, balanced and hash-chained by a trigger.
+model LedgerEntry {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  feeAccountId      String          @map("fee_account_id") @db.Uuid
+  entryNumber       BigInt          @map("entry_number")
+  entryType         LedgerEntryType @map("entry_type")
+  direction         LedgerDirection
+  amountMinor       BigInt          @map("amount_minor")
+  currency          String          @db.Char(3)
+  balanceAfterMinor BigInt          @map("balance_after_minor")
+  invoiceId         String?         @map("invoice_id") @db.Uuid
+  invoiceLineId     String?         @map("invoice_line_id") @db.Uuid
+  paymentId         String?         @map("payment_id") @db.Uuid
+  /// Refunds and adjustments arrive in a later stage; their keys then.
+  refundId          String?         @map("refund_id") @db.Uuid
+  adjustmentId      String?         @map("adjustment_id") @db.Uuid
+  reversesEntryId   String?         @unique @map("reverses_entry_id") @db.Uuid
+  description       String
+  effectiveDate     DateTime        @map("effective_date") @db.Date
+  createdById       String?         @map("created_by") @db.Uuid
+  prevHash          Bytes?          @map("prev_hash")
+  entryHash         Bytes           @map("entry_hash")
+
+  feeAccount  FeeAccount   @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoice     Invoice?     @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoiceLine InvoiceLine? @relation(fields: [invoiceLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payment     Payment?     @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reverses    LedgerEntry? @relation("LedgerReversal", fields: [reversesEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reversedBy  LedgerEntry? @relation("LedgerReversal")
+  createdBy   User?        @relation("LedgerEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([feeAccountId, entryNumber])
+  @@index([invoiceId])
+  @@index([paymentId])
+  @@index([feeAccountId, createdAt])
+  @@map("ledger_entries")
+}
+
+/// Money received. Offline now; gateway payments arrive in a later stage.
+model Payment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  receiptNumber         String        @unique @map("receipt_number")
+  feeAccountId          String        @map("fee_account_id") @db.Uuid
+  studentId             String        @map("student_id") @db.Uuid
+  payerUserId           String?       @map("payer_user_id") @db.Uuid
+  payerName             String        @map("payer_name")
+  source                PaymentSource
+  method                PaymentMethod
+  channelDetail         String?       @map("channel_detail")
+  amountMinor           BigInt        @map("amount_minor")
+  currency              String        @db.Char(3)
+  paidAt                DateTime      @map("paid_at") @db.Timestamptz(6)
+  /// The gateway transaction, once gateways exist; its key then.
+  paymentTransactionId  String?       @unique @map("payment_transaction_id") @db.Uuid
+  offlineReference      String?       @map("offline_reference")
+  offlineEvidenceFileId String?       @map("offline_evidence_file_id") @db.Uuid
+  recordedById          String?       @map("recorded_by") @db.Uuid
+  status                PaymentStatus @default(CONFIRMED)
+  receiptFileId         String?       @map("receipt_file_id") @db.Uuid
+  notes                 String?
+
+  feeAccount  FeeAccount          @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student     Student             @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payer       User?               @relation("PaymentPayer", fields: [payerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy  User?               @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  allocations PaymentAllocation[]
+  entries     LedgerEntry[]
+
+  @@index([feeAccountId, paidAt(sort: Desc)])
+  @@index([paidAt])
+  @@map("payments")
+}
+
+/// Which invoice (and instalment) a payment covered. The ledger says how
+/// much is owed; this says what was paid for.
+model PaymentAllocation {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  paymentId     String    @map("payment_id") @db.Uuid
+  invoiceId     String    @map("invoice_id") @db.Uuid
+  instalmentId  String?   @map("instalment_id") @db.Uuid
+  amountMinor   BigInt    @map("amount_minor")
+  /// Null when allocated automatically, oldest first.
+  allocatedById String?   @map("allocated_by") @db.Uuid
+  releasedAt    DateTime? @map("released_at") @db.Timestamptz(6)
+  releaseReason String?   @map("release_reason")
+
+  payment     Payment            @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoice     Invoice            @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  instalment  InvoiceInstalment? @relation(fields: [instalmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  allocatedBy User?              @relation("AllocationMadeBy", fields: [allocatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([paymentId])
+  @@index([invoiceId])
+  @@map("payment_allocations")
+}
+
+/// Gap-free document numbers. The counter row is locked inside the business
+/// transaction, so a rolled-back payment does not burn a receipt number.
+model NumberSequence {
+  key       String   @id
+  prefix    String
+  nextValue BigInt   @map("next_value")
+  padding   Int      @default(6) @db.SmallInt
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("number_sequences")
 }

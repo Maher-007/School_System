@@ -57,6 +57,16 @@ from app.models.enums import (
     StudentStatus,
     UserStatus,
 )
+from app.models.finance import (
+    FeeAccount,
+    FeeItem,
+    Invoice,
+    InvoiceInstalment,
+    InvoiceLine,
+    LedgerEntry,
+    Payment,
+    PaymentAllocation,
+)
 from app.models.identity import User
 from app.models.people import StaffProfile, Student, StudentGuardian
 from app.models.reports import (
@@ -494,6 +504,28 @@ class World:
     async def cleanup(self) -> None:
         db = self.db
         await db.rollback()
+
+        # Fees point at pupils and terms. The ledger, payments and allocations
+        # refuse deletes (by design), so their triggers are off for this only.
+        if self.students or self.levels:
+            account_ids = list(
+                (await db.scalars(select(FeeAccount.id).where(FeeAccount.student_id.in_(self.students)))).all()
+            )
+            if account_ids:
+                for table, trigger, model, column in (
+                    ("payment_allocations", "payment_allocations_no_delete", PaymentAllocation, PaymentAllocation.payment_id.in_(select(Payment.id).where(Payment.fee_account_id.in_(account_ids)))),
+                    ("ledger_entries", "ledger_entries_append_only", LedgerEntry, LedgerEntry.fee_account_id.in_(account_ids)),
+                    ("payments", "payments_are_records", Payment, Payment.fee_account_id.in_(account_ids)),
+                    ("invoice_lines", "invoice_lines_only_while_draft", InvoiceLine, InvoiceLine.invoice_id.in_(select(Invoice.id).where(Invoice.fee_account_id.in_(account_ids)))),
+                ):
+                    await self._with_trigger_off(table, trigger, delete(model).where(column))
+                await db.execute(delete(InvoiceInstalment).where(InvoiceInstalment.invoice_id.in_(select(Invoice.id).where(Invoice.fee_account_id.in_(account_ids)))))
+                await self._with_trigger_off(
+                    "invoices", "invoices_frozen_once_issued", delete(Invoice).where(Invoice.fee_account_id.in_(account_ids))
+                )
+                await db.execute(delete(FeeAccount).where(FeeAccount.id.in_(account_ids)))
+            await db.execute(delete(FeeItem).where(FeeItem.level_id.in_(self.levels)))
+            await db.commit()
 
         # Amendments point at results, cards and mark history, and card
         # revisions at cards: both go before anything they name. Both are
