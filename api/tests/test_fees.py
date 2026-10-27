@@ -79,7 +79,9 @@ async def books(client, make_user, sign_in, world) -> Books:
     mother, mother_phone = await make_user("PARENT")
     await world.link_guardian(mother.id, pupils["Ama"])
 
-    categories = {c["code"]: c["id"] for c in (await client.get(f"{API}/fee-categories", headers=bursar)).json()["data"]}
+    listed = await client.get(f"{API}/fee-categories", headers=bursar)
+    assert listed.status_code == 200, listed.text
+    categories = {c["code"]: c["id"] for c in listed.json()["data"]}
     for body in (
         {"feeCategoryId": categories["TUITION"], "name": "Tuition", "amountMinor": 150000, "frequency": "PER_PERIOD"},
         {"feeCategoryId": categories["BOARDING"], "name": "Boarding", "amountMinor": 80000, "frequency": "PER_PERIOD", "boardingApplicability": "BOARDERS"},

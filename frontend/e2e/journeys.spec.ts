@@ -273,7 +273,7 @@ async function chooseDemoTerm(page: Page) {
   await page.getByLabel('Class').selectOption({ label: 'JHS 2B' });
 }
 
-test('a bursar bills a class, takes a payment, and the books still add up', async ({ page }) => {
+test('a bursar bills a class, takes a payment, sets up plans and discounts, and the books still add up', async ({ page }) => {
   await signIn(page, 'superadmin');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Fees' }).click();
 
@@ -320,6 +320,56 @@ test('a bursar bills a class, takes a payment, and the books still add up', asyn
   const receipt = page.getByRole('region', { name: /^Receipt RCT-\d{4}-\d{6}$/ });
   await expect(receipt).toBeVisible();
   await expect(receipt.getByText('GH₵ 1.00', { exact: true })).toBeVisible();
+
+  // A payment plan and a bursary scheme, made the first time through.
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Fees' }).click();
+  await page.getByRole('link', { name: 'Payment plans' }).click();
+  await expect(page.getByRole('table').or(page.getByText('No payment plans yet'))).toBeVisible();
+  if ((await page.getByText('Demo two parts', { exact: true }).count()) === 0) {
+    await page.getByRole('button', { name: 'New plan' }).click();
+    const plan = page.getByRole('dialog');
+    await plan.getByLabel('Name').fill('Demo two parts');
+    await plan.getByRole('button', { name: 'Make the plan' }).click(); // 50% now, 50% after 30 days
+    await expect(plan).toBeHidden();
+  }
+  await expect(page.getByRole('cell', { name: '50% first, 50% after 30 days' }).first()).toBeVisible();
+
+  await page.getByRole('link', { name: '← Fees' }).click();
+  await page.getByRole('link', { name: 'Discounts' }).click();
+  await page.getByRole('tab', { name: 'Schemes' }).click();
+  await expect(page.getByRole('table').or(page.getByText('No schemes yet'))).toBeVisible();
+  if ((await page.getByText('Demo bursary', { exact: true }).count()) === 0) {
+    await page.getByRole('button', { name: 'New scheme' }).click();
+    const scheme = page.getByRole('dialog');
+    await scheme.getByLabel('Name').fill('Demo bursary');
+    await scheme.getByLabel('Kind').selectOption({ label: 'Bursary' });
+    await scheme.getByLabel('Percentage').fill('10');
+    await scheme.getByRole('button', { name: 'Make the scheme' }).click();
+    await expect(scheme).toBeHidden();
+  }
+
+  // Asked for on the pupil's account. The asker cannot approve it: it waits
+  // for somebody else (A31), which the dev accounts have no second bursar for.
+  await page.getByRole('link', { name: '← Fees' }).click();
+  await chooseDemoTerm(page);
+  await page.getByRole('link', { name: /^Ama Mensah/ }).first().click();
+  const discounts = page.getByRole('region', { name: 'Discounts and scholarships' });
+  await expect(discounts.getByRole('table').or(discounts.getByText(/^None\./))).toBeVisible();
+  if ((await discounts.getByText('Demo bursary', { exact: true }).count()) === 0) {
+    await discounts.getByRole('button', { name: 'Give a discount' }).click();
+    const give = page.getByRole('dialog');
+    await give.getByLabel('Scheme').selectOption({ label: 'Demo bursary (10% off)' });
+    await give.getByLabel('From').selectOption({ index: 1 });
+    await give.getByLabel('Why').fill('Hardship, agreed with the head');
+    await give.getByRole('button', { name: 'Ask for approval' }).click();
+    await expect(page.getByText(/is waiting for somebody else to approve it/)).toBeVisible();
+  }
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Fees' }).click();
+  await page.getByRole('link', { name: 'Discounts' }).click();
+  const waiting = page.getByRole('region', { name: 'Ama Mensah · Demo bursary' });
+  await expect(waiting).toBeVisible();
+  await expect(waiting.getByText(/you asked, so somebody else approves it/)).toBeVisible();
+  await expect(waiting.getByRole('button', { name: 'Approve' })).toHaveCount(0);
 
   // Every account recomputed from its entries, every fingerprint from the one before.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Fees' }).click();

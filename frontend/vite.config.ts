@@ -28,5 +28,8 @@ export default defineConfig({
     // Outside a browser a relative URL has no base, so tests name one.
     env: { VITE_API_ORIGIN: 'http://api.test' },
     exclude: ['e2e/**', 'node_modules/**'],
+    // A long form typed key by key takes a few seconds alone, and several
+    // test files run at once on a busy machine: the default 5s is too tight.
+    testTimeout: 15_000,
   },
 });

@@ -92,6 +92,7 @@ from app.auth import hashing  # noqa: E402
 from app.db import Base, get_session  # noqa: E402
 from app.main import app as fastapi_app  # noqa: E402
 from app.models.enums import ScopeType, UserStatus  # noqa: E402
+from app.models.finance import DiscountScheme, DiscountSchemeCategory, InstalmentPlanTemplate  # noqa: E402
 from app.models.identity import (  # noqa: E402
     AuthSession,
     LoginAttempt,
@@ -210,6 +211,12 @@ async def make_user(db: AsyncSession):
         for model in (TrustedDevice, MfaRecoveryCode, MfaFactor):
             await db.execute(delete(model).where(model.user_id == user_id))
         await db.execute(delete(UserRoleAssignment).where(UserRoleAssignment.user_id == user_id))
+        # Discount schemes and instalment plans the user set up. Awards of a
+        # scheme went with the pupils (the harness), so its categories may go.
+        schemes = select(DiscountScheme.id).where(DiscountScheme.created_by == user_id)
+        await db.execute(delete(DiscountSchemeCategory).where(DiscountSchemeCategory.discount_scheme_id.in_(schemes)))
+        await db.execute(delete(DiscountScheme).where(DiscountScheme.created_by == user_id))
+        await db.execute(delete(InstalmentPlanTemplate).where(InstalmentPlanTemplate.created_by == user_id))
         # login_attempts is append-only by trigger, so it is emptied with the
         # trigger disabled for this statement only. Teardown, never something
         # the application does.

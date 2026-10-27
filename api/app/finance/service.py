@@ -1,16 +1,22 @@
-"""Fees, bills, the ledger and offline payments — schema §19, API §20, stage 1.
+"""Fees, bills, the ledger and offline payments — schema §19, API §20, stages 1 and 2.
 
 Who may do what is decided by the routes; this module keeps the books:
 
 * BILLS are planned from the price list against each pupil (class, year
   group, boarding, new or not), shown as a dry run, saved as DRAFTs, and
   then ISSUED, which numbers them, freezes them (trigger) and posts one
-  INVOICE_CHARGE debit per line to the pupil's ledger.
+  INVOICE_CHARGE debit per line to the pupil's ledger, at its full price,
+  followed by a DISCOUNT_CREDIT for each approved award's part of it.
+  An instalment plan splits the bill into dated parts.
 * PAYMENTS recorded at the bursary credit the ledger once (unique index) and
   are then allocated to the oldest unpaid instalments. Whatever is left is
   credit, used up by the next bill as soon as it is issued.
 * VOIDING releases the invoice's allocations (the money becomes credit),
-  and posts INVOICE_VOID credits reversing each charge. Nothing is deleted.
+  and posts INVOICE_VOID credits reversing what each charge still came to
+  after its discounts. Nothing is deleted.
+* DISCOUNTS are schemes (what they are worth) given to a pupil as awards,
+  asked for by one person and approved by another (A31). They stack per
+  line, capped at the line (A30).
 
 The database numbers ledger entries, keeps balances and chains hashes; it
 recomputes what every invoice has been paid. Nothing here can make those
@@ -23,10 +29,11 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.academic.structure import _today
 from app.auth.scope import AccessScope
@@ -36,7 +43,10 @@ from app.finance import schemas
 from app.models.academic import AcademicPeriod, AcademicYear, ClassGroup, ClassGroupEnrollment
 from app.models.enums import (
     AccessCondition,
+    AwardStatus,
+    CalcMethod,
     ClassEnrollmentStatus,
+    DiscountKind,
     FeeFrequency,
     InvoiceStatus,
     InvoiceType,
@@ -47,20 +57,30 @@ from app.models.enums import (
     StudentStatus,
 )
 from app.models.finance import (
+    DiscountScheme,
+    DiscountSchemeCategory,
     FeeAccount,
     FeeCategory,
     FeeItem,
+    InstalmentPlanTemplate,
     Invoice,
     InvoiceInstalment,
     InvoiceLine,
+    InvoiceLineDiscount,
     LedgerEntry,
     Payment,
     PaymentAllocation,
+    StudentDiscountAward,
 )
 from app.models.identity import User
 from app.models.people import Student
 
 CURRENCY = "GHS"
+
+
+def _cedis(minor: int) -> str:
+    """For messages: 150050 is "GH₵ 1,500.50", in whole numbers throughout."""
+    return f"GH₵ {minor // 100:,}.{minor % 100:02d}"
 
 
 def _require_any(scope: AccessScope, action: str) -> None:
@@ -231,13 +251,51 @@ class _Pupil:
 
 
 @dataclass
+class _Award:
+    award: StudentDiscountAward
+    scheme: DiscountScheme
+    #: Fee categories it covers; empty for all of them.
+    categories: set[uuid.UUID]
+
+
+@dataclass
+class _Line:
+    item: FeeItem
+    category: FeeCategory
+    #: (award, scheme name, amount) for each award that took something off.
+    discounts: list[tuple[StudentDiscountAward, str, int]] = field(default_factory=list)
+
+    @property
+    def charged(self) -> bool:
+        # Optional items wait for a parent to opt in (A29), so carry no discount.
+        return self.item.is_mandatory
+
+    @property
+    def discount(self) -> int:
+        return sum(amount for _, _, amount in self.discounts)
+
+    @property
+    def room(self) -> int:
+        """What is left to take off. However many awards stack, never below nothing."""
+        return self.item.amount_minor - self.discount
+
+
+@dataclass
 class _Plan:
     pupil: _Pupil
-    items: list[tuple[FeeItem, FeeCategory]] = field(default_factory=list)
+    lines: list[_Line] = field(default_factory=list)
+
+    @property
+    def subtotal(self) -> int:
+        return sum(line.item.amount_minor for line in self.lines if line.charged)
+
+    @property
+    def discount(self) -> int:
+        return sum(line.discount for line in self.lines)
 
     @property
     def total(self) -> int:
-        return sum(item.amount_minor for item, _ in self.items if item.is_mandatory)
+        return self.subtotal - self.discount
 
 
 async def _plan(
@@ -310,6 +368,7 @@ async def _plan(
     ever = {(s, i) for s, i, _ in earlier}
     this_year = {(s, i) for s, i, y in earlier if y == year.id}
 
+    awards = await _awards_for(session, ids, period)
     plans, skipped = [], []
     for pupil in pupils:
         name = f"{pupil.user.first_name} {pupil.user.last_name}"
@@ -319,12 +378,82 @@ async def _plan(
         plan = _Plan(pupil)
         for item, category in items:
             if _applies(item, pupil, year, ever, this_year):
-                plan.items.append((item, category))
-        if not plan.items:
+                plan.lines.append(_Line(item, category))
+        if not plan.lines:
             skipped.append(schemas.SkippedPupil(student_id=pupil.student.id, student_name=name, reason="No fee applies"))
             continue
+        _discount(plan, awards.get(pupil.student.id, []))
         plans.append(plan)
     return plans, skipped
+
+
+async def _awards_for(
+    session: AsyncSession, student_ids: list[uuid.UUID], period: AcademicPeriod
+) -> dict[uuid.UUID, list[_Award]]:
+    """Approved awards in force for the term, oldest approval first.
+
+    "In force" is by start date, from the award's first term to its last, so
+    an award runs on when a pupil moves up to a level with other terms.
+    """
+    if not student_ids:
+        return {}
+    first = aliased(AcademicPeriod)
+    last = aliased(AcademicPeriod)
+    rows = (
+        await session.execute(
+            select(StudentDiscountAward, DiscountScheme)
+            .join(DiscountScheme, DiscountScheme.id == StudentDiscountAward.discount_scheme_id)
+            .join(first, first.id == StudentDiscountAward.valid_from_period_id)
+            .join(last, last.id == StudentDiscountAward.valid_to_period_id, isouter=True)
+            .where(
+                StudentDiscountAward.student_id.in_(student_ids),
+                StudentDiscountAward.status == AwardStatus.APPROVED,
+                first.start_date <= period.start_date,
+                or_(last.id.is_(None), last.start_date >= period.start_date),
+            )
+            .order_by(StudentDiscountAward.approved_at, StudentDiscountAward.id)
+        )
+    ).all()
+    covers: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for scheme_id, category_id in (
+        await session.execute(
+            select(DiscountSchemeCategory.discount_scheme_id, DiscountSchemeCategory.fee_category_id).where(
+                DiscountSchemeCategory.discount_scheme_id.in_({scheme.id for _, scheme in rows})
+            )
+        )
+    ).all():
+        covers.setdefault(scheme_id, set()).add(category_id)
+    found: dict[uuid.UUID, list[_Award]] = {}
+    for award, scheme in rows:
+        found.setdefault(award.student_id, []).append(_Award(award, scheme, covers.get(scheme.id, set())))
+    return found
+
+
+def _discount(plan: _Plan, awards: list[_Award]) -> None:
+    """Each award in turn, line by line (A30).
+
+    A percentage takes its share of every line it covers, up to the scheme's
+    cap for the bill; a fixed amount is spread over those lines in order.
+    Shares round down, never in the pupil's favour by a pesewa they were not given.
+    """
+    for a in awards:
+        covered = [
+            line for line in plan.lines
+            if line.charged and (not a.categories or line.item.fee_category_id in a.categories)
+        ]
+        if a.scheme.calc_method == CalcMethod.PERCENT:
+            share = a.award.override_percent_bp or a.scheme.percent_bp or 0
+            budget = a.scheme.max_amount_minor
+        else:
+            share = None
+            budget = a.award.override_amount_minor or a.scheme.fixed_amount_minor or 0
+        for line in covered:
+            amount = line.room if share is None else min(line.item.amount_minor * share // 10000, line.room)
+            if budget is not None:
+                amount = min(amount, budget)
+                budget -= amount
+            if amount > 0:
+                line.discounts.append((a.award, a.scheme.name, amount))
 
 
 def _applies(item: FeeItem, pupil: _Pupil, year: AcademicYear, ever: set, this_year: set) -> bool:
@@ -368,14 +497,18 @@ async def generate(
             class_name=p.pupil.class_group.name,
             lines=[
                 schemas.PlannedLine(
-                    fee_item_id=item.id,
-                    description=item.name,
-                    category_name=category.name,
-                    amount_minor=item.amount_minor,
-                    is_mandatory=item.is_mandatory,
+                    fee_item_id=line.item.id,
+                    description=line.item.name,
+                    category_name=line.category.name,
+                    amount_minor=line.item.amount_minor,
+                    is_mandatory=line.item.is_mandatory,
+                    discount_minor=line.discount,
+                    discounts=[schemas.LineDiscountOut(name=name, amount_minor=amount) for _, name, amount in line.discounts],
                 )
-                for item, category in p.items
+                for line in p.lines
             ],
+            subtotal_minor=p.subtotal,
+            discount_minor=p.discount,
             total_minor=p.total,
         )
         for p in plans
@@ -403,30 +536,34 @@ async def generate(
                 invoice_type=InvoiceType.PERIOD,
                 status=InvoiceStatus.DRAFT,
                 currency=CURRENCY,
-                subtotal_minor=plan.total,
-                discount_minor=0,
+                subtotal_minor=plan.subtotal,
+                discount_minor=plan.discount,
                 total_minor=plan.total,
             )
             session.add(invoice)
             await session.flush()
-            for order, (item, _category) in enumerate(plan.items):
-                session.add(
-                    InvoiceLine(
-                        invoice_id=invoice.id,
-                        fee_item_id=item.id,
-                        fee_category_id=item.fee_category_id,
-                        description=item.name,
-                        quantity=1,
-                        unit_amount_minor=item.amount_minor,
-                        gross_amount_minor=item.amount_minor,
-                        discount_minor=0,
-                        net_amount_minor=item.amount_minor,
-                        is_mandatory=item.is_mandatory,
-                        # Optional items wait for a parent to opt in (A29).
-                        is_opted_in=item.is_mandatory,
-                        sort_order=order,
-                    )
+            for order, line in enumerate(plan.lines):
+                row = InvoiceLine(
+                    invoice_id=invoice.id,
+                    fee_item_id=line.item.id,
+                    fee_category_id=line.item.fee_category_id,
+                    description=line.item.name,
+                    quantity=1,
+                    unit_amount_minor=line.item.amount_minor,
+                    gross_amount_minor=line.item.amount_minor,
+                    discount_minor=line.discount,
+                    net_amount_minor=line.item.amount_minor - line.discount,
+                    is_mandatory=line.item.is_mandatory,
+                    # Optional items wait for a parent to opt in (A29).
+                    is_opted_in=line.item.is_mandatory,
+                    sort_order=order,
                 )
+                session.add(row)
+                await session.flush()
+                for award, _name, amount in line.discounts:
+                    session.add(
+                        InvoiceLineDiscount(invoice_line_id=row.id, student_discount_award_id=award.id, amount_minor=amount)
+                    )
             await session.flush()
 
     return schemas.GenerateOut(
@@ -449,6 +586,9 @@ async def issue(
     today = _today()
     if body.due_date < today:
         raise ProblemError("UNPROCESSABLE", "The due date has already passed.")
+    splits = None
+    if body.instalment_plan_id:
+        splits = (await _usable_plan(session, body.instalment_plan_id, period.level_id)).splits
 
     stmt = select(Invoice).where(
         Invoice.academic_period_id == period.id,
@@ -468,33 +608,79 @@ async def issue(
     now = dt.datetime.now(dt.UTC)
     total = 0
     for invoice in drafts:
+        parts = _split(invoice.total_minor, splits, body.due_date)
         invoice.invoice_number = await _number(session, "INVOICE", today.year)
         invoice.status = InvoiceStatus.ISSUED if invoice.total_minor > 0 else InvoiceStatus.PAID
         invoice.issue_date = today
-        invoice.due_date = body.due_date
+        # The final deadline: the last part's, when there are parts.
+        invoice.due_date = parts[-1][0] if parts else body.due_date
         invoice.issued_by = issued_by
         invoice.issued_at = now
-        if invoice.total_minor > 0:
-            session.add(
-                InvoiceInstalment(
-                    invoice_id=invoice.id, sequence=1, due_date=body.due_date, amount_minor=invoice.total_minor
-                )
-            )
+        for sequence, (due, amount) in enumerate(parts, start=1):
+            session.add(InvoiceInstalment(invoice_id=invoice.id, sequence=sequence, due_date=due, amount_minor=amount))
         await session.flush()
 
-        account = await session.get(FeeAccount, invoice.fee_account_id)
-        assert account is not None
-        lines = (await session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id).order_by(InvoiceLine.sort_order))).all()
-        for line in lines:
-            if line.net_amount_minor > 0 and (line.is_mandatory or line.is_opted_in):
-                await _post(
-                    session, account, LedgerEntryType.INVOICE_CHARGE, line.net_amount_minor,
-                    f"{invoice.invoice_number}: {line.description}",
-                    by=issued_by, invoice_id=invoice.id, invoice_line_id=line.id,
-                )
+        account = await _post_bill(session, invoice, issued_by)
         total += invoice.total_minor
         await auto_allocate(session, account.id)
     return schemas.IssuedOut(issued=len(drafts), total_minor=total)
+
+
+def _split(total: int, splits: list[dict] | None, first_due: dt.date) -> list[tuple[dt.date, int]]:
+    """A bill's instalments: one for the whole, or a plan's parts from the first due date.
+
+    Each part is its share rounded down and the last takes what rounding
+    left, so they add up to the bill exactly. A part that rounds to nothing
+    is left out.
+    """
+    if total <= 0:
+        return []
+    if not splits:
+        return [(first_due, total)]
+    parts, given = [], 0
+    for index, split in enumerate(splits):
+        due = first_due + dt.timedelta(days=int(split["dueOffsetDays"]))
+        amount = total - given if index == len(splits) - 1 else total * int(split["percentBp"]) // 10000
+        given += amount
+        if amount > 0:
+            parts.append((due, amount))
+    return parts
+
+
+async def _post_bill(session: AsyncSession, invoice: Invoice, by: uuid.UUID) -> FeeAccount:
+    """Line by line: the full price charged, then each award's part credited back."""
+    account = await session.get(FeeAccount, invoice.fee_account_id)
+    assert account is not None
+    discounts: dict[uuid.UUID, list[tuple[str, int]]] = {}
+    for line_id, name, amount in (
+        await session.execute(
+            select(InvoiceLineDiscount.invoice_line_id, DiscountScheme.name, InvoiceLineDiscount.amount_minor)
+            .join(InvoiceLine, InvoiceLine.id == InvoiceLineDiscount.invoice_line_id)
+            .join(StudentDiscountAward, StudentDiscountAward.id == InvoiceLineDiscount.student_discount_award_id)
+            .join(DiscountScheme, DiscountScheme.id == StudentDiscountAward.discount_scheme_id)
+            .where(InvoiceLine.invoice_id == invoice.id)
+            .order_by(InvoiceLineDiscount.created_at, InvoiceLineDiscount.id)
+        )
+    ).all():
+        discounts.setdefault(line_id, []).append((name, amount))
+    lines = (
+        await session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id == invoice.id).order_by(InvoiceLine.sort_order))
+    ).all()
+    for line in lines:
+        if line.gross_amount_minor <= 0 or not (line.is_mandatory or line.is_opted_in):
+            continue
+        await _post(
+            session, account, LedgerEntryType.INVOICE_CHARGE, line.gross_amount_minor,
+            f"{invoice.invoice_number}: {line.description}",
+            by=by, invoice_id=invoice.id, invoice_line_id=line.id,
+        )
+        for name, amount in discounts.get(line.id, []):
+            await _post(
+                session, account, LedgerEntryType.DISCOUNT_CREDIT, amount,
+                f"{invoice.invoice_number}: {name} on {line.description}",
+                by=by, invoice_id=invoice.id, invoice_line_id=line.id,
+            )
+    return account
 
 
 async def void(
@@ -531,13 +717,63 @@ async def void(
             ).order_by(LedgerEntry.entry_number)
         )
     ).all()
+    # Each charge less what its discounts already credited: what it still came to.
+    discounted = dict(
+        (
+            await session.execute(
+                select(InvoiceLineDiscount.invoice_line_id, func.sum(InvoiceLineDiscount.amount_minor))
+                .join(InvoiceLine, InvoiceLine.id == InvoiceLineDiscount.invoice_line_id)
+                .where(InvoiceLine.invoice_id == invoice.id)
+                .group_by(InvoiceLineDiscount.invoice_line_id)
+            )
+        ).all()
+    )
     for charge in charges:
+        amount = charge.amount_minor - int(discounted.get(charge.invoice_line_id, 0))
+        if amount <= 0:
+            continue
         await _post(
-            session, account, LedgerEntryType.INVOICE_VOID, charge.amount_minor,
+            session, account, LedgerEntryType.INVOICE_VOID, amount,
             f"{invoice.invoice_number} voided: {reason.strip()}",
             by=voided_by, invoice_id=invoice.id, invoice_line_id=charge.invoice_line_id, reverses=charge.id,
         )
     await auto_allocate(session, account.id)
+    return (await _invoice_views(session, [invoice]))[0]
+
+
+async def reschedule(
+    session: AsyncSession, scope: AccessScope, invoice_id: uuid.UUID, body: schemas.Reschedule
+) -> schemas.InvoiceOut:
+    """New instalments for a bill nothing has been paid on. What it bills does not change."""
+    _require_any(scope, "change when a bill is due")
+    invoice = await session.get(Invoice, invoice_id)
+    if invoice is None:
+        raise ProblemError.not_found("That invoice")
+    paid_any = await session.scalar(select(func.count()).where(PaymentAllocation.invoice_id == invoice.id))
+    if invoice.status != InvoiceStatus.ISSUED or invoice.amount_paid_minor or paid_any:
+        raise ProblemError(
+            "STATE_INVALID", "Only an issued bill with nothing paid on it can be given a new schedule."
+        )
+    if body.instalment_plan_id:
+        period = await session.get(AcademicPeriod, invoice.academic_period_id) if invoice.academic_period_id else None
+        template = await _usable_plan(session, body.instalment_plan_id, period.level_id if period else None)
+        assert body.first_due_date is not None
+        parts = _split(invoice.total_minor, template.splits, body.first_due_date)
+    else:
+        parts = [(i.due_date, i.amount_minor) for i in body.instalments or []]
+        given = sum(amount for _, amount in parts)
+        if given != invoice.total_minor:
+            raise ProblemError(
+                "UNPROCESSABLE",
+                f"The parts come to {_cedis(given)}, not the bill's {_cedis(invoice.total_minor)}.",
+            )
+    if parts[0][0] < _today():
+        raise ProblemError("UNPROCESSABLE", "The first part cannot be due in the past.")
+
+    await session.execute(delete(InvoiceInstalment).where(InvoiceInstalment.invoice_id == invoice.id))
+    for sequence, (due, amount) in enumerate(parts, start=1):
+        session.add(InvoiceInstalment(invoice_id=invoice.id, sequence=sequence, due_date=due, amount_minor=amount))
+    await session.flush()
     return (await _invoice_views(session, [invoice]))[0]
 
 
@@ -684,6 +920,18 @@ async def _invoice_views(session: AsyncSession, invoices: list[Invoice]) -> list
             AcademicPeriod.id.in_({i.academic_period_id for i in invoices if i.academic_period_id})
         ))).all()
     )
+    discounts: dict[uuid.UUID, list[schemas.LineDiscountOut]] = {}
+    for line_id, name, amount in (
+        await session.execute(
+            select(InvoiceLineDiscount.invoice_line_id, DiscountScheme.name, InvoiceLineDiscount.amount_minor)
+            .join(InvoiceLine, InvoiceLine.id == InvoiceLineDiscount.invoice_line_id)
+            .join(StudentDiscountAward, StudentDiscountAward.id == InvoiceLineDiscount.student_discount_award_id)
+            .join(DiscountScheme, DiscountScheme.id == StudentDiscountAward.discount_scheme_id)
+            .where(InvoiceLine.invoice_id.in_(ids))
+            .order_by(InvoiceLineDiscount.created_at, InvoiceLineDiscount.id)
+        )
+    ).all():
+        discounts.setdefault(line_id, []).append(schemas.LineDiscountOut(name=name, amount_minor=amount))
     lines: dict[uuid.UUID, list] = {}
     for line, category in (
         await session.execute(
@@ -699,20 +947,25 @@ async def _invoice_views(session: AsyncSession, invoices: list[Invoice]) -> list
                 category_name=category.name,
                 quantity=line.quantity,
                 unit_amount_minor=line.unit_amount_minor,
+                gross_amount_minor=line.gross_amount_minor,
                 discount_minor=line.discount_minor,
+                discounts=discounts.get(line.id, []),
                 net_amount_minor=line.net_amount_minor,
                 is_mandatory=line.is_mandatory,
                 opted_in=line.is_mandatory or line.is_opted_in,
             )
         )
     instalments: dict[uuid.UUID, list] = {}
+    late: set[uuid.UUID] = set()
+    today = _today()
     for inst in (
         await session.scalars(select(InvoiceInstalment).where(InvoiceInstalment.invoice_id.in_(ids)).order_by(InvoiceInstalment.sequence))
     ).all():
         await session.refresh(inst)
         instalments.setdefault(inst.invoice_id, []).append(schemas.InstalmentOut.model_validate(inst))
+        if inst.due_date < today and inst.amount_paid_minor < inst.amount_minor:
+            late.add(inst.invoice_id)
 
-    today = _today()
     views = []
     for i in invoices:
         name, number = names.get(i.student_id, ("", ""))
@@ -728,10 +981,8 @@ async def _invoice_views(session: AsyncSession, invoices: list[Invoice]) -> list
                 status=str(i.status),
                 issue_date=i.issue_date,
                 due_date=i.due_date,
-                overdue=bool(
-                    i.due_date and i.due_date < today and owed > 0
-                    and i.status in (InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID)
-                ),
+                # A part past its date and not paid in full.
+                overdue=i.id in late and i.status in (InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID),
                 currency=i.currency,
                 subtotal_minor=i.subtotal_minor,
                 discount_minor=i.discount_minor,
@@ -1060,3 +1311,321 @@ async def reconcile(session: AsyncSession, scope: AccessScope) -> schemas.Reconc
         if balance != fee_account.balance_minor:
             problems.append(f"Account {fee_account.id}: balance {fee_account.balance_minor}, entries add to {balance}")
     return schemas.ReconciliationOut(accounts_checked=len(accounts), entries_checked=entries_checked, problems=problems)
+
+
+# ── Discounts and scholarships (stage 2) ────────────────────────────────────
+
+
+async def _scheme_views(session: AsyncSession, schemes: list[DiscountScheme]) -> list[schemas.DiscountSchemeOut]:
+    covers: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for scheme_id, category_id in (
+        await session.execute(
+            select(DiscountSchemeCategory.discount_scheme_id, DiscountSchemeCategory.fee_category_id).where(
+                DiscountSchemeCategory.discount_scheme_id.in_([s.id for s in schemes])
+            )
+        )
+    ).all():
+        covers.setdefault(scheme_id, []).append(category_id)
+    return [
+        schemas.DiscountSchemeOut(
+            id=s.id,
+            name=s.name,
+            kind=str(s.kind),
+            calc_method=str(s.calc_method),
+            percent_bp=s.percent_bp,
+            fixed_amount_minor=s.fixed_amount_minor,
+            max_amount_minor=s.max_amount_minor,
+            currency=s.currency,
+            sponsor_name=s.sponsor_name,
+            is_active=s.is_active,
+            fee_category_ids=covers.get(s.id, []),
+        )
+        for s in schemes
+    ]
+
+
+async def list_schemes(session: AsyncSession, scope: AccessScope, *, include_inactive: bool) -> list[schemas.DiscountSchemeOut]:
+    _require_any(scope, "see discount schemes")
+    stmt = select(DiscountScheme)
+    if not include_inactive:
+        stmt = stmt.where(DiscountScheme.is_active.is_(True))
+    return await _scheme_views(session, list((await session.scalars(stmt.order_by(DiscountScheme.name))).all()))
+
+
+async def create_scheme(
+    session: AsyncSession, scope: AccessScope, body: schemas.CreateDiscountScheme, created_by: uuid.UUID
+) -> schemas.DiscountSchemeOut:
+    _require_any(scope, "add discount schemes")
+    categories = set(body.fee_category_ids)
+    if categories:
+        found = await session.scalar(select(func.count()).where(FeeCategory.id.in_(categories)))
+        if found != len(categories):
+            raise ProblemError.not_found("One of those fee categories")
+    scheme = DiscountScheme(
+        name=body.name.strip(),
+        kind=DiscountKind(body.kind),
+        calc_method=CalcMethod(body.calc_method),
+        percent_bp=body.percent_bp,
+        fixed_amount_minor=body.fixed_amount_minor,
+        max_amount_minor=body.max_amount_minor,
+        currency=CURRENCY,
+        sponsor_name=(body.sponsor_name or "").strip() or None,
+        requires_approval=True,
+        is_active=True,
+        created_by=created_by,
+    )
+    session.add(scheme)
+    await session.flush()
+    for category_id in categories:
+        session.add(DiscountSchemeCategory(discount_scheme_id=scheme.id, fee_category_id=category_id))
+    await session.flush()
+    return (await _scheme_views(session, [scheme]))[0]
+
+
+async def update_scheme(
+    session: AsyncSession, scope: AccessScope, scheme_id: uuid.UUID, body: schemas.UpdateDiscountScheme
+) -> schemas.DiscountSchemeOut:
+    _require_any(scope, "change discount schemes")
+    scheme = await session.get(DiscountScheme, scheme_id)
+    if scheme is None:
+        raise ProblemError.not_found("That discount scheme")
+    for name in body.model_fields_set:
+        value = getattr(body, name)
+        setattr(scheme, name, (value.strip() or None) if isinstance(value, str) else value)
+    if not scheme.name:
+        raise ProblemError("UNPROCESSABLE", "A scheme needs a name.")
+    await session.flush()
+    return (await _scheme_views(session, [scheme]))[0]
+
+
+async def _award_views(session: AsyncSession, awards: list[StudentDiscountAward]) -> list[schemas.AwardOut]:
+    if not awards:
+        return []
+    names = await _names(session, {a.student_id for a in awards})
+    schemes = {
+        s.id: s
+        for s in (
+            await session.scalars(select(DiscountScheme).where(DiscountScheme.id.in_({a.discount_scheme_id for a in awards})))
+        ).all()
+    }
+    period_ids = {a.valid_from_period_id for a in awards} | {a.valid_to_period_id for a in awards if a.valid_to_period_id}
+    periods = dict(
+        (
+            await session.execute(
+                select(AcademicPeriod.id, func.concat(AcademicPeriod.name, " ", AcademicYear.name))
+                .join(AcademicYear, AcademicYear.id == AcademicPeriod.academic_year_id)
+                .where(AcademicPeriod.id.in_(period_ids))
+            )
+        ).all()
+    )
+    people_ids = {a.requested_by for a in awards} | {
+        person for a in awards for person in (a.approved_by, a.revoked_by) if person
+    }
+    people = dict(
+        (
+            await session.execute(
+                select(User.id, func.concat(User.first_name, " ", User.last_name)).where(User.id.in_(people_ids))
+            )
+        ).all()
+    )
+    views = []
+    for a in awards:
+        scheme = schemes[a.discount_scheme_id]
+        name, number = names.get(a.student_id, ("", ""))
+        views.append(
+            schemas.AwardOut(
+                id=a.id,
+                student_id=a.student_id,
+                student_name=name,
+                admission_number=number,
+                scheme_id=scheme.id,
+                scheme_name=scheme.name,
+                kind=str(scheme.kind),
+                calc_method=str(scheme.calc_method),
+                percent_bp=(a.override_percent_bp or scheme.percent_bp) if scheme.calc_method == CalcMethod.PERCENT else None,
+                amount_minor=(a.override_amount_minor or scheme.fixed_amount_minor) if scheme.calc_method == CalcMethod.FIXED else None,
+                max_amount_minor=scheme.max_amount_minor,
+                valid_from_period_id=a.valid_from_period_id,
+                valid_from_name=periods.get(a.valid_from_period_id, ""),
+                valid_to_period_id=a.valid_to_period_id,
+                valid_to_name=periods.get(a.valid_to_period_id) if a.valid_to_period_id else None,
+                reason=a.reason,
+                status=str(a.status),
+                requested_by_id=a.requested_by,
+                requested_by_name=people.get(a.requested_by, "Someone"),
+                requested_at=a.created_at,
+                approved_by_name=people.get(a.approved_by) if a.approved_by else None,
+                approved_at=a.approved_at,
+                revoked_by_name=people.get(a.revoked_by) if a.revoked_by else None,
+                revoked_at=a.revoked_at,
+                revoke_reason=a.revoke_reason,
+            )
+        )
+    return views
+
+
+async def list_awards(
+    session: AsyncSession,
+    scope: AccessScope,
+    *,
+    status: AwardStatus | None,
+    student_id: uuid.UUID | None,
+) -> list[schemas.AwardOut]:
+    _require_any(scope, "see discount awards")
+    stmt = select(StudentDiscountAward)
+    if status:
+        stmt = stmt.where(StudentDiscountAward.status == status)
+    if student_id:
+        stmt = stmt.where(StudentDiscountAward.student_id == student_id)
+    rows = list((await session.scalars(stmt.order_by(StudentDiscountAward.created_at.desc()).limit(500))).all())
+    return await _award_views(session, rows)
+
+
+async def request_award(
+    session: AsyncSession, scope: AccessScope, body: schemas.RequestAward, requested_by: uuid.UUID
+) -> schemas.AwardOut:
+    _require_any(scope, "ask for discounts")
+    student = await session.get(Student, body.student_id)
+    if student is None or student.deleted_at is not None:
+        raise ProblemError.not_found("That pupil")
+    scheme = await session.get(DiscountScheme, body.discount_scheme_id)
+    if scheme is None or not scheme.is_active:
+        raise ProblemError.not_found("That discount scheme")
+    first = await session.get(AcademicPeriod, body.valid_from_period_id)
+    last = await session.get(AcademicPeriod, body.valid_to_period_id) if body.valid_to_period_id else None
+    if first is None or (body.valid_to_period_id and last is None):
+        raise ProblemError.not_found("That term")
+    if last is not None and last.start_date < first.start_date:
+        raise ProblemError("UNPROCESSABLE", "The last term cannot come before the first.")
+    if body.override_percent_bp is not None and scheme.calc_method != CalcMethod.PERCENT:
+        raise ProblemError("UNPROCESSABLE", "This scheme takes off a fixed amount, so give an amount, not a percentage.")
+    if body.override_amount_minor is not None and scheme.calc_method != CalcMethod.FIXED:
+        raise ProblemError("UNPROCESSABLE", "This scheme takes off a percentage, so give a percentage, not an amount.")
+    held = await session.scalar(
+        select(func.count()).where(
+            StudentDiscountAward.student_id == student.id,
+            StudentDiscountAward.discount_scheme_id == scheme.id,
+            StudentDiscountAward.status.in_([AwardStatus.PENDING, AwardStatus.APPROVED]),
+        )
+    )
+    if held:
+        raise ProblemError(
+            "STATE_INVALID", f"This pupil already has {scheme.name}, approved or waiting. Revoke that one first."
+        )
+    award = StudentDiscountAward(
+        student_id=student.id,
+        discount_scheme_id=scheme.id,
+        valid_from_period_id=first.id,
+        valid_to_period_id=last.id if last else None,
+        override_percent_bp=body.override_percent_bp,
+        override_amount_minor=body.override_amount_minor,
+        reason=body.reason.strip(),
+        status=AwardStatus.PENDING,
+        requested_by=requested_by,
+    )
+    session.add(award)
+    await session.flush()
+    await session.refresh(award)
+    return (await _award_views(session, [award]))[0]
+
+
+async def approve_award(
+    session: AsyncSession, scope: AccessScope, award_id: uuid.UUID, approved_by: uuid.UUID
+) -> schemas.AwardOut:
+    """The second person (A31). Bills prepared from now on carry it."""
+    _require_any(scope, "approve discounts")
+    award = await session.get(StudentDiscountAward, award_id)
+    if award is None:
+        raise ProblemError.not_found("That discount award")
+    if award.status != AwardStatus.PENDING:
+        raise ProblemError("STATE_INVALID", "That discount award has already been decided.")
+    # The database refuses this too (CHECK). Said here in a sentence.
+    if award.requested_by == approved_by:
+        raise ProblemError("PERMISSION_DENIED", "A discount you asked for must be approved by somebody else.")
+    award.status = AwardStatus.APPROVED
+    award.approved_by = approved_by
+    award.approved_at = dt.datetime.now(dt.UTC)
+    await session.flush()
+    return (await _award_views(session, [award]))[0]
+
+
+async def revoke_award(
+    session: AsyncSession, scope: AccessScope, award_id: uuid.UUID, reason: str, revoked_by: uuid.UUID
+) -> schemas.AwardOut:
+    """Turns down a waiting award, or ends an approved one. Bills already issued keep theirs."""
+    _require_any(scope, "revoke discounts")
+    award = await session.get(StudentDiscountAward, award_id)
+    if award is None:
+        raise ProblemError.not_found("That discount award")
+    if award.status not in (AwardStatus.PENDING, AwardStatus.APPROVED):
+        raise ProblemError("STATE_INVALID", "That discount award has already ended.")
+    award.status = AwardStatus.REVOKED
+    award.revoked_by = revoked_by
+    award.revoked_at = dt.datetime.now(dt.UTC)
+    award.revoke_reason = reason.strip()
+    await session.flush()
+    return (await _award_views(session, [award]))[0]
+
+
+# ── Instalment plans (stage 2) ──────────────────────────────────────────────
+
+
+def _plan_view(template: InstalmentPlanTemplate) -> schemas.PlanOut:
+    return schemas.PlanOut(
+        id=template.id,
+        name=template.name,
+        level_id=template.level_id,
+        splits=[
+            schemas.SplitOut(percent_bp=int(s["percentBp"]), due_offset_days=int(s["dueOffsetDays"]))
+            for s in template.splits
+        ],
+        is_active=template.is_active,
+    )
+
+
+async def _usable_plan(
+    session: AsyncSession, plan_id: uuid.UUID, level_id: uuid.UUID | None
+) -> InstalmentPlanTemplate:
+    template = await session.get(InstalmentPlanTemplate, plan_id)
+    if template is None or not template.is_active or (template.level_id and template.level_id != level_id):
+        raise ProblemError.not_found("That instalment plan")
+    return template
+
+
+async def list_plans(session: AsyncSession, scope: AccessScope, *, include_inactive: bool) -> list[schemas.PlanOut]:
+    _require_any(scope, "see instalment plans")
+    stmt = select(InstalmentPlanTemplate)
+    if not include_inactive:
+        stmt = stmt.where(InstalmentPlanTemplate.is_active.is_(True))
+    return [_plan_view(t) for t in (await session.scalars(stmt.order_by(InstalmentPlanTemplate.name))).all()]
+
+
+async def create_plan(
+    session: AsyncSession, scope: AccessScope, body: schemas.CreatePlan, created_by: uuid.UUID
+) -> schemas.PlanOut:
+    _require_any(scope, "add instalment plans")
+    template = InstalmentPlanTemplate(
+        name=body.name.strip(),
+        level_id=body.level_id,
+        splits=[{"percentBp": s.percent_bp, "dueOffsetDays": s.due_offset_days} for s in body.splits],
+        is_active=True,
+        created_by=created_by,
+    )
+    session.add(template)
+    await session.flush()
+    return _plan_view(template)
+
+
+async def update_plan(
+    session: AsyncSession, scope: AccessScope, plan_id: uuid.UUID, body: schemas.UpdatePlan
+) -> schemas.PlanOut:
+    _require_any(scope, "change instalment plans")
+    template = await session.get(InstalmentPlanTemplate, plan_id)
+    if template is None:
+        raise ProblemError.not_found("That instalment plan")
+    if body.name is not None:
+        template.name = body.name.strip()
+    if body.is_active is not None:
+        template.is_active = body.is_active
+    await session.flush()
+    return _plan_view(template)

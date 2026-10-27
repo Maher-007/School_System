@@ -1,4 +1,4 @@
-"""Fees, invoices, the ledger and payments — schema §19, stage 1.
+"""Fees, invoices, the ledger and payments — schema §19, stages 1 and 2.
 
 MONEY IS INTEGER MINOR UNITS (pesewas) PLUS A CURRENCY. No float is anywhere
 near a balance.
@@ -19,13 +19,16 @@ import datetime as dt
 import uuid
 
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, FetchedValue, ForeignKey, Integer, LargeBinary, SmallInteger, Text
-from sqlalchemy.dialects.postgresql import UUID as PGUUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 from app.models.base import created_at_column, pg_enum, updated_at_column, uuid_pk
 from app.models.enums import (
+    AwardStatus,
     BoardingApplicability,
+    CalcMethod,
+    DiscountKind,
     FeeFrequency,
     InstalmentStatus,
     InvoiceStatus,
@@ -254,3 +257,91 @@ class PaymentAllocation(Base):
     allocated_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
     released_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     release_reason: Mapped[str | None] = mapped_column(Text)
+
+
+# ── Stage 2: discounts, scholarships and instalment plans ──────────────────
+
+
+class DiscountScheme(Base):
+    """What a discount is worth. Fixed once made (trigger): a new value is a new scheme."""
+
+    __tablename__ = "discount_schemes"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[DiscountKind] = mapped_column(pg_enum(DiscountKind, "discount_kind"))
+    calc_method: Mapped[CalcMethod] = mapped_column(pg_enum(CalcMethod, "calc_method"))
+    percent_bp: Mapped[int | None] = mapped_column(Integer)
+    fixed_amount_minor: Mapped[int | None] = mapped_column(BigInteger)
+    max_amount_minor: Mapped[int | None] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(Text, default="GHS")
+    sponsor_name: Mapped[str | None] = mapped_column(Text)
+    requires_approval: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+
+
+class DiscountSchemeCategory(Base):
+    """The categories a scheme covers. None: every category."""
+
+    __tablename__ = "discount_scheme_categories"
+
+    discount_scheme_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discount_schemes.id"), primary_key=True)
+    fee_category_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("fee_categories.id"), primary_key=True)
+
+
+class StudentDiscountAward(Base):
+    """A scheme for one pupil, asked for by one person and approved by another (A31)."""
+
+    __tablename__ = "student_discount_awards"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    student_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("students.id"))
+    discount_scheme_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("discount_schemes.id"))
+    valid_from_period_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("academic_periods.id"))
+    valid_to_period_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("academic_periods.id"))
+    override_percent_bp: Mapped[int | None] = mapped_column(Integer)
+    override_amount_minor: Mapped[int | None] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[AwardStatus] = mapped_column(pg_enum(AwardStatus, "award_status"), default=AwardStatus.PENDING)
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    revoked_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    revoke_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class InvoiceLineDiscount(Base):
+    """What one award took off one line. Their sum is the line's discount (deferred trigger)."""
+
+    __tablename__ = "invoice_line_discounts"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+
+    invoice_line_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("invoice_lines.id"))
+    student_discount_award_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("student_discount_awards.id"))
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+
+
+class InstalmentPlanTemplate(Base):
+    """Splits: [{"percentBp": 5000, "dueOffsetDays": 0}, ...], 10000 in all (CHECK)."""
+
+    __tablename__ = "instalment_plan_templates"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    name: Mapped[str] = mapped_column(Text)
+    level_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("levels.id"))
+    splits: Mapped[list] = mapped_column(JSONB)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))

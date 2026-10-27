@@ -14,7 +14,9 @@ import { BatchPage, ReportCardsPage } from './pages/admin/ReportCardsAdminPages'
 import { StudentDetailPage, StudentsPage } from './pages/admin/StudentsPages';
 import { AccountPage, ReceiptPage } from './pages/fees/AccountPages';
 import { BillingPage, FeesPage } from './pages/fees/BillsPages';
+import { DiscountsPage } from './pages/fees/DiscountsPage';
 import { ChildFeesPage, MyFeesPage } from './pages/fees/FamilyFeesPages';
+import { PlansPage } from './pages/fees/PlansPage';
 import { PriceListPage } from './pages/fees/PriceListPage';
 import { FinanceReportsPage } from './pages/fees/ReportsPage';
 import { HomePage } from './pages/HomePage';
@@ -82,6 +84,8 @@ export const routes: RouteObject[] = [
       { path: 'fees/billing', element: staff('invoices.issue', <BillingPage />) },
       { path: 'fees/price-list', element: staff('fee_items.manage', <PriceListPage />) },
       { path: 'fees/reports', element: staff('finance.reports.read', <FinanceReportsPage />) },
+      { path: 'fees/discounts', element: staff('discounts.manage', <DiscountsPage />) },
+      { path: 'fees/plans', element: staff('invoices.issue', <PlansPage />) },
       { path: 'fees/pupils/:studentId', element: staff('fees.read', <AccountPage />) },
       { path: 'fees/pupils/:studentId/receipts/:paymentId', element: staff('fees.read', <ReceiptPage />) },
 

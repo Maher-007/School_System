@@ -220,11 +220,20 @@ export function Card({
   children: ReactNode;
   className?: string;
 }) {
+  // Named by its title, so a screen reader can list and jump between cards.
+  const headingId = useId();
   return (
-    <section className={cx('rounded-lg bg-white shadow-sm ring-1 ring-slate-200', className)}>
+    <section
+      aria-labelledby={title ? headingId : undefined}
+      className={cx('rounded-lg bg-white shadow-sm ring-1 ring-slate-200', className)}
+    >
       {(title || actions) && (
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-          {title && <h2 className="text-base font-semibold text-slate-900">{title}</h2>}
+          {title && (
+            <h2 id={headingId} className="text-base font-semibold text-slate-900">
+              {title}
+            </h2>
+          )}
           {actions && <div className="no-print flex gap-2">{actions}</div>}
         </div>
       )}
@@ -284,6 +293,10 @@ const STATUS_TONE: Record<string, keyof typeof TONES> = {
   ISSUED: 'blue',
   VOID: 'red',
   OVERDUE: 'red',
+  // Discount awards
+  PENDING: 'amber',
+  APPROVED: 'green',
+  REVOKED: 'red',
 };
 
 export function Badge({ status, children }: { status?: string; children?: ReactNode }) {

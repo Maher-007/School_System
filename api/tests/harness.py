@@ -60,12 +60,15 @@ from app.models.enums import (
 from app.models.finance import (
     FeeAccount,
     FeeItem,
+    InstalmentPlanTemplate,
     Invoice,
     InvoiceInstalment,
     InvoiceLine,
+    InvoiceLineDiscount,
     LedgerEntry,
     Payment,
     PaymentAllocation,
+    StudentDiscountAward,
 )
 from app.models.identity import User
 from app.models.people import StaffProfile, Student, StudentGuardian
@@ -511,6 +514,22 @@ class World:
             account_ids = list(
                 (await db.scalars(select(FeeAccount.id).where(FeeAccount.student_id.in_(self.students)))).all()
             )
+            # Discounts on issued lines and the awards they quote refuse
+            # deletes too; they go first, before the lines they belong to.
+            # USER: the deferred total check as well, or its queued events
+            # would stop the trigger being switched back on.
+            await self._with_trigger_off(
+                "invoice_line_discounts", "USER",
+                delete(InvoiceLineDiscount).where(
+                    InvoiceLineDiscount.student_discount_award_id.in_(
+                        select(StudentDiscountAward.id).where(StudentDiscountAward.student_id.in_(self.students))
+                    )
+                ),
+            )
+            await self._with_trigger_off(
+                "student_discount_awards", "student_discount_awards_rules",
+                delete(StudentDiscountAward).where(StudentDiscountAward.student_id.in_(self.students)),
+            )
             if account_ids:
                 for table, trigger, model, column in (
                     ("payment_allocations", "payment_allocations_no_delete", PaymentAllocation, PaymentAllocation.payment_id.in_(select(Payment.id).where(Payment.fee_account_id.in_(account_ids)))),
@@ -525,6 +544,7 @@ class World:
                 )
                 await db.execute(delete(FeeAccount).where(FeeAccount.id.in_(account_ids)))
             await db.execute(delete(FeeItem).where(FeeItem.level_id.in_(self.levels)))
+            await db.execute(delete(InstalmentPlanTemplate).where(InstalmentPlanTemplate.level_id.in_(self.levels)))
             await db.commit()
 
         # Amendments point at results, cards and mark history, and card

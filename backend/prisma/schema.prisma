@@ -229,6 +229,11 @@ model User {
   paymentsMade                Payment[]                 @relation("PaymentPayer")
   paymentsRecorded            Payment[]                 @relation("PaymentRecordedBy")
   allocationsMade             PaymentAllocation[]       @relation("AllocationMadeBy")
+  discountSchemesCreated      DiscountScheme[]          @relation("DiscountSchemeCreatedBy")
+  discountAwardsRequested     StudentDiscountAward[]    @relation("AwardRequestedBy")
+  discountAwardsApproved      StudentDiscountAward[]    @relation("AwardApprovedBy")
+  discountAwardsRevoked       StudentDiscountAward[]    @relation("AwardRevokedBy")
+  instalmentPlansCreated      InstalmentPlanTemplate[]  @relation("InstalmentPlanCreatedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -769,6 +774,7 @@ model Level {
   gradingScales     GradingScale[]
   assessmentSchemes AssessmentScheme[]
   feeItems          FeeItem[]
+  instalmentPlans   InstalmentPlanTemplate[]
 
   /// Composite-FK target, so children inherit period_type inseparably.
   @@unique([id, periodType])
@@ -1078,6 +1084,7 @@ model Student {
   reportCards       ReportCard[]
   feeAccount        FeeAccount?
   invoices          Invoice[]
+  discountAwards    StudentDiscountAward[]
   payments          Payment[]
 
   @@index([currentLevelId, status])
@@ -1288,6 +1295,8 @@ model AcademicPeriod {
   reportCardBatches ReportCardBatch[]
   feeItems          FeeItem[]
   invoices          Invoice[]
+  awardsFrom        StudentDiscountAward[] @relation("AwardValidFrom")
+  awardsTo          StudentDiscountAward[] @relation("AwardValidTo")
 
   @@unique([academicYearId, levelId, sequence])
   /// Composite-FK target for offerings, reports and everything else time-bound.
@@ -2503,6 +2512,33 @@ enum PaymentStatus {
   @@map("payment_status")
 }
 
+enum DiscountKind {
+  DISCOUNT
+  SCHOLARSHIP
+  BURSARY
+  SIBLING
+  STAFF_CHILD
+  WAIVER
+
+  @@map("discount_kind")
+}
+
+enum CalcMethod {
+  PERCENT
+  FIXED
+
+  @@map("calc_method")
+}
+
+enum AwardStatus {
+  PENDING
+  APPROVED
+  REVOKED
+  EXPIRED
+
+  @@map("award_status")
+}
+
 /// Tuition, PTA dues, feeding... Seeded; administrators may add more.
 model FeeCategory {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -2518,6 +2554,7 @@ model FeeCategory {
 
   feeItems     FeeItem[]
   invoiceLines InvoiceLine[]
+  discountSchemes DiscountSchemeCategory[]
 
   @@map("fee_categories")
 }
@@ -2656,6 +2693,7 @@ model InvoiceLine {
   feeItem  FeeItem?      @relation(fields: [feeItemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   category FeeCategory   @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   entries  LedgerEntry[]
+  discounts InvoiceLineDiscount[]
 
   @@index([invoiceId])
   @@map("invoice_lines")
@@ -2795,4 +2833,117 @@ model NumberSequence {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("number_sequences")
+}
+
+// ── Discounts, scholarships and instalment plans (schema §19, stage 2) ──────
+
+/// What a discount takes off: a percentage of each line it covers (capped
+/// per bill by maxAmountMinor), or a fixed amount per bill spread over those
+/// lines. The value is fixed once made: a different value is a new scheme.
+model DiscountScheme {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  name             String
+  kind             DiscountKind
+  calcMethod       CalcMethod   @map("calc_method")
+  /// Basis points: 10000 is the whole line.
+  percentBp        Int?         @map("percent_bp")
+  fixedAmountMinor BigInt?      @map("fixed_amount_minor")
+  maxAmountMinor   BigInt?      @map("max_amount_minor")
+  currency         String       @default("GHS") @db.Char(3)
+  sponsorName      String?      @map("sponsor_name")
+  requiresApproval Boolean      @default(true) @map("requires_approval")
+  isActive         Boolean      @default(true) @map("is_active")
+  createdById      String       @map("created_by") @db.Uuid
+
+  createdBy  User                     @relation("DiscountSchemeCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  categories DiscountSchemeCategory[]
+  awards     StudentDiscountAward[]
+
+  @@map("discount_schemes")
+}
+
+/// The fee categories a scheme covers. None means every category.
+model DiscountSchemeCategory {
+  discountSchemeId String @map("discount_scheme_id") @db.Uuid
+  feeCategoryId    String @map("fee_category_id") @db.Uuid
+
+  scheme   DiscountScheme @relation(fields: [discountSchemeId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  category FeeCategory    @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([discountSchemeId, feeCategoryId])
+  @@map("discount_scheme_categories")
+}
+
+/// A scheme given to one pupil for a run of terms. Two people: whoever asks
+/// cannot approve (A31). Applied to bills prepared while it is APPROVED.
+model StudentDiscountAward {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  studentId           String      @map("student_id") @db.Uuid
+  discountSchemeId    String      @map("discount_scheme_id") @db.Uuid
+  validFromPeriodId   String      @map("valid_from_period_id") @db.Uuid
+  validToPeriodId     String?     @map("valid_to_period_id") @db.Uuid
+  overridePercentBp   Int?        @map("override_percent_bp")
+  overrideAmountMinor BigInt?     @map("override_amount_minor")
+  reason              String
+  status              AwardStatus @default(PENDING)
+  requestedById       String      @map("requested_by") @db.Uuid
+  approvedById        String?     @map("approved_by") @db.Uuid
+  approvedAt          DateTime?   @map("approved_at") @db.Timestamptz(6)
+  revokedById         String?     @map("revoked_by") @db.Uuid
+  revokedAt           DateTime?   @map("revoked_at") @db.Timestamptz(6)
+  revokeReason        String?     @map("revoke_reason")
+
+  student       Student               @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  scheme        DiscountScheme        @relation(fields: [discountSchemeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  validFrom     AcademicPeriod        @relation("AwardValidFrom", fields: [validFromPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  validTo       AcademicPeriod?       @relation("AwardValidTo", fields: [validToPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy   User                  @relation("AwardRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy    User?                 @relation("AwardApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revokedBy     User?                 @relation("AwardRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lineDiscounts InvoiceLineDiscount[]
+
+  @@index([studentId, status])
+  @@map("student_discount_awards")
+}
+
+/// What each award took off each line. Awards stack, capped at the line (A30).
+model InvoiceLineDiscount {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  invoiceLineId          String @map("invoice_line_id") @db.Uuid
+  studentDiscountAwardId String @map("student_discount_award_id") @db.Uuid
+  amountMinor            BigInt @map("amount_minor")
+
+  line  InvoiceLine          @relation(fields: [invoiceLineId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  award StudentDiscountAward @relation(fields: [studentDiscountAwardId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([invoiceLineId, studentDiscountAwardId])
+  @@index([studentDiscountAwardId])
+  @@map("invoice_line_discounts")
+}
+
+/// "Three parts: 50/30/20". Splits: [{percentBp, dueOffsetDays}], 10000
+/// basis points in all; each offset counts from the bill's first due date.
+model InstalmentPlanTemplate {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  name        String
+  levelId     String? @map("level_id") @db.Uuid
+  splits      Json
+  isActive    Boolean @default(true) @map("is_active")
+  createdById String  @map("created_by") @db.Uuid
+
+  level     Level? @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User   @relation("InstalmentPlanCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("instalment_plan_templates")
 }

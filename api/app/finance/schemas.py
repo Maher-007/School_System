@@ -118,6 +118,8 @@ class PlannedLine(BaseModel):
     amount_minor: Money = Field(serialization_alias="amountMinor")
     #: False for an optional item: listed, but charged only once a parent opts in.
     is_mandatory: bool = Field(serialization_alias="isMandatory")
+    discount_minor: Money = Field(serialization_alias="discountMinor")
+    discounts: list[LineDiscountOut]
 
 
 class PlannedBill(BaseModel):
@@ -127,6 +129,8 @@ class PlannedBill(BaseModel):
     admission_number: str = Field(serialization_alias="admissionNumber")
     class_name: str | None = Field(serialization_alias="className")
     lines: list[PlannedLine]
+    subtotal_minor: Money = Field(serialization_alias="subtotalMinor")
+    discount_minor: Money = Field(serialization_alias="discountMinor")
     total_minor: Money = Field(serialization_alias="totalMinor")
 
 
@@ -147,12 +151,14 @@ class GenerateOut(BaseModel):
 
 
 class IssueBills(BaseModel):
-    """Issues every draft bill for the term (or one class), all due on one date."""
+    """Issues every draft bill for the term (or one class), all due on one date,
+    or split by an instalment plan whose first part is due then."""
 
     model_config = Strict
     academic_period_id: uuid.UUID = Field(alias="academicPeriodId")
     class_group_id: uuid.UUID | None = Field(default=None, alias="classGroupId")
     due_date: dt.date = Field(alias="dueDate")
+    instalment_plan_id: uuid.UUID | None = Field(default=None, alias="instalmentPlanId")
 
 
 class IssuedOut(BaseModel):
@@ -166,12 +172,22 @@ class VoidInvoice(BaseModel):
     reason: str = Field(min_length=3, max_length=300)
 
 
+class LineDiscountOut(BaseModel):
+    """One award's part of a line's discount, by the scheme's name."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    name: str
+    amount_minor: Money = Field(serialization_alias="amountMinor")
+
+
 class InvoiceLineOut(CamelModel):
     description: str
     category_name: str = Field(serialization_alias="categoryName")
     quantity: int
     unit_amount_minor: Money = Field(serialization_alias="unitAmountMinor")
+    gross_amount_minor: Money = Field(serialization_alias="grossAmountMinor")
     discount_minor: Money = Field(serialization_alias="discountMinor")
+    discounts: list[LineDiscountOut]
     net_amount_minor: Money = Field(serialization_alias="netAmountMinor")
     is_mandatory: bool = Field(serialization_alias="isMandatory")
     #: Charged: mandatory, or optional and opted into.
@@ -379,3 +395,214 @@ class ReconciliationOut(BaseModel):
     entries_checked: int = Field(serialization_alias="entriesChecked")
     #: Empty when every balance matches its entries and every hash chain holds.
     problems: list[str]
+
+
+# ── Discounts and scholarships (stage 2) ────────────────────────────────────
+
+Kind = Literal["DISCOUNT", "SCHOLARSHIP", "BURSARY", "SIBLING", "STAFF_CHILD", "WAIVER"]
+
+
+class DiscountSchemeOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    id: uuid.UUID
+    name: str
+    kind: str
+    calc_method: str = Field(serialization_alias="calcMethod")
+    percent_bp: int | None = Field(serialization_alias="percentBp")
+    fixed_amount_minor: Money | None = Field(serialization_alias="fixedAmountMinor")
+    max_amount_minor: Money | None = Field(serialization_alias="maxAmountMinor")
+    currency: str
+    sponsor_name: str | None = Field(serialization_alias="sponsorName")
+    is_active: bool = Field(serialization_alias="isActive")
+    #: Empty: every category.
+    fee_category_ids: list[uuid.UUID] = Field(serialization_alias="feeCategoryIds")
+
+
+class CreateDiscountScheme(BaseModel):
+    """A percentage of each line it covers (capped per bill by maxAmountMinor),
+    or a fixed amount per bill spread over those lines."""
+
+    model_config = Strict
+    name: str = Field(min_length=2, max_length=120)
+    kind: Kind
+    calc_method: Literal["PERCENT", "FIXED"] = Field(alias="calcMethod")
+    #: Basis points: 5000 is half.
+    percent_bp: int | None = Field(default=None, alias="percentBp", ge=1, le=10000)
+    fixed_amount_minor: Money | None = Field(default=None, alias="fixedAmountMinor", gt=0, le=100_000_000_00)
+    max_amount_minor: Money | None = Field(default=None, alias="maxAmountMinor", gt=0, le=100_000_000_00)
+    sponsor_name: str | None = Field(default=None, alias="sponsorName", max_length=120)
+    fee_category_ids: list[uuid.UUID] = Field(default_factory=list, alias="feeCategoryIds", max_length=30)
+
+    @model_validator(mode="after")
+    def _one_value(self) -> "CreateDiscountScheme":
+        if self.calc_method == "PERCENT":
+            if self.percent_bp is None or self.fixed_amount_minor is not None:
+                raise ValueError("A percentage discount needs its percentage, and no fixed amount.")
+        else:
+            if self.fixed_amount_minor is None or self.percent_bp is not None:
+                raise ValueError("A fixed discount needs its amount, and no percentage.")
+            if self.max_amount_minor is not None:
+                raise ValueError("A fixed discount is its own limit; leave the cap out.")
+        return self
+
+
+class UpdateDiscountScheme(BaseModel):
+    """Only its name, sponsor and whether it is offered: what it is worth is fixed."""
+
+    model_config = Strict
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    sponsor_name: str | None = Field(default=None, alias="sponsorName", max_length=120)
+    is_active: bool | None = Field(default=None, alias="isActive")
+
+    @model_validator(mode="after")
+    def _something(self) -> "UpdateDiscountScheme":
+        if not self.model_fields_set:
+            raise ValueError("Nothing to change.")
+        return self
+
+
+class AwardOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    id: uuid.UUID
+    student_id: uuid.UUID = Field(serialization_alias="studentId")
+    student_name: str = Field(serialization_alias="studentName")
+    admission_number: str = Field(serialization_alias="admissionNumber")
+    scheme_id: uuid.UUID = Field(serialization_alias="schemeId")
+    scheme_name: str = Field(serialization_alias="schemeName")
+    kind: str
+    calc_method: str = Field(serialization_alias="calcMethod")
+    #: What this award is worth: the scheme's value, or the award's own.
+    percent_bp: int | None = Field(serialization_alias="percentBp")
+    amount_minor: Money | None = Field(serialization_alias="amountMinor")
+    max_amount_minor: Money | None = Field(serialization_alias="maxAmountMinor")
+    valid_from_period_id: uuid.UUID = Field(serialization_alias="validFromPeriodId")
+    valid_from_name: str = Field(serialization_alias="validFromName")
+    valid_to_period_id: uuid.UUID | None = Field(serialization_alias="validToPeriodId")
+    valid_to_name: str | None = Field(serialization_alias="validToName")
+    reason: str
+    status: str
+    #: So a screen can leave Approve off the asker's own requests (the API refuses anyway).
+    requested_by_id: uuid.UUID = Field(serialization_alias="requestedById")
+    requested_by_name: str = Field(serialization_alias="requestedByName")
+    requested_at: dt.datetime = Field(serialization_alias="requestedAt")
+    approved_by_name: str | None = Field(serialization_alias="approvedByName")
+    approved_at: dt.datetime | None = Field(serialization_alias="approvedAt")
+    revoked_by_name: str | None = Field(serialization_alias="revokedByName")
+    revoked_at: dt.datetime | None = Field(serialization_alias="revokedAt")
+    revoke_reason: str | None = Field(serialization_alias="revokeReason")
+
+
+class RequestAward(BaseModel):
+    """Asked for by one person; somebody else approves it (A31)."""
+
+    model_config = Strict
+    student_id: uuid.UUID = Field(alias="studentId")
+    discount_scheme_id: uuid.UUID = Field(alias="discountSchemeId")
+    valid_from_period_id: uuid.UUID = Field(alias="validFromPeriodId")
+    #: Leave out for "until revoked".
+    valid_to_period_id: uuid.UUID | None = Field(default=None, alias="validToPeriodId")
+    #: This pupil's own value, instead of the scheme's (same kind of value).
+    override_percent_bp: int | None = Field(default=None, alias="overridePercentBp", ge=1, le=10000)
+    override_amount_minor: Money | None = Field(default=None, alias="overrideAmountMinor", gt=0, le=100_000_000_00)
+    reason: str = Field(min_length=3, max_length=300)
+
+    @model_validator(mode="after")
+    def _one_override(self) -> "RequestAward":
+        if self.override_percent_bp is not None and self.override_amount_minor is not None:
+            raise ValueError("Give this pupil a percentage or an amount, not both.")
+        return self
+
+
+class RevokeAward(BaseModel):
+    model_config = Strict
+    reason: str = Field(min_length=3, max_length=300)
+
+
+# ── Instalment plans (stage 2) ──────────────────────────────────────────────
+
+
+class Split(BaseModel):
+    model_config = Strict
+    percent_bp: int = Field(alias="percentBp", ge=1, le=10000)
+    #: Days after the bill's first due date. The first part is usually 0.
+    due_offset_days: int = Field(alias="dueOffsetDays", ge=0, le=3650)
+
+
+class SplitOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    percent_bp: int = Field(serialization_alias="percentBp")
+    due_offset_days: int = Field(serialization_alias="dueOffsetDays")
+
+
+def _check_splits(splits: list[Split]) -> list[Split]:
+    if sum(s.percent_bp for s in splits) != 10000:
+        raise ValueError("The parts must add up to 100%.")
+    offsets = [s.due_offset_days for s in splits]
+    if offsets != sorted(set(offsets)):
+        raise ValueError("Each part must be due after the one before.")
+    return splits
+
+
+class PlanOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    id: uuid.UUID
+    name: str
+    level_id: uuid.UUID | None = Field(serialization_alias="levelId")
+    splits: list[SplitOut]
+    is_active: bool = Field(serialization_alias="isActive")
+
+
+class CreatePlan(BaseModel):
+    model_config = Strict
+    name: str = Field(min_length=2, max_length=120)
+    level_id: uuid.UUID | None = Field(default=None, alias="levelId")
+    splits: list[Split] = Field(min_length=1, max_length=12)
+
+    @field_validator("splits")
+    @classmethod
+    def _valid(cls, splits: list[Split]) -> list[Split]:
+        return _check_splits(splits)
+
+
+class UpdatePlan(BaseModel):
+    model_config = Strict
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    is_active: bool | None = Field(default=None, alias="isActive")
+
+    @model_validator(mode="after")
+    def _something(self) -> "UpdatePlan":
+        if not self.model_fields_set:
+            raise ValueError("Nothing to change.")
+        return self
+
+
+class InstalmentIn(BaseModel):
+    model_config = Strict
+    due_date: dt.date = Field(alias="dueDate")
+    amount_minor: Money = Field(alias="amountMinor", gt=0, le=100_000_000_00)
+
+
+class Reschedule(BaseModel):
+    """A new schedule for a bill nothing has been paid on: a plan from its
+    first due date, or the parts themselves. They must add up to the bill."""
+
+    model_config = Strict
+    instalment_plan_id: uuid.UUID | None = Field(default=None, alias="instalmentPlanId")
+    first_due_date: dt.date | None = Field(default=None, alias="firstDueDate")
+    instalments: list[InstalmentIn] | None = Field(default=None, max_length=12)
+
+    @model_validator(mode="after")
+    def _one_way(self) -> "Reschedule":
+        by_plan = self.instalment_plan_id is not None
+        if by_plan == (self.instalments is not None):
+            raise ValueError("Give a plan and its first due date, or the instalments, not both.")
+        if by_plan and self.first_due_date is None:
+            raise ValueError("Give the date the first part is due.")
+        if self.instalments is not None:
+            dates = [i.due_date for i in self.instalments]
+            if not dates or dates != sorted(set(dates)):
+                raise ValueError("Each part must be due after the one before.")
+        return self
+
+
+PlannedLine.model_rebuild()

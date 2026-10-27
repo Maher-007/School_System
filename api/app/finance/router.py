@@ -1,9 +1,11 @@
-"""Fees — 02-api-surface.md §20, stage 1: the price list, bills, offline
-payments, accounts and the reports a bursar reads.
+"""Fees — 02-api-surface.md §20, stages 1 and 2: the price list, bills,
+discounts and scholarships, instalment plans, offline payments, accounts and
+the reports a bursar reads.
 
 Every staff permission here is FINANCIAL: its holder must have two-factor
-sign-in set up (enforced in ``require_permission``), and voiding a bill also
-needs a fresh step-up. Parents and pupils read their own fees through the
+sign-in set up (enforced in ``require_permission``). Voiding a bill and
+approving a discount also need a fresh step-up; a discount is approved by
+somebody other than whoever asked for it (A31). Parents and pupils read their own fees through the
 /me routes, by reference (E1).
 """
 
@@ -15,13 +17,13 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy import select
 
-from app.auth.dependencies import IdentityDep, SessionDep, require_permission
+from app.auth.dependencies import IdentityDep, SessionDep, has_fresh_step_up, require_permission
 from app.auth.scope import AccessScope
 from app.common import refs
 from app.common.problem import ProblemError
 from app.common.schemas import DataList
 from app.finance import schemas, service
-from app.models.enums import AccessCondition, InvoiceStatus
+from app.models.enums import AccessCondition, AwardStatus, InvoiceStatus
 from app.models.people import Student
 
 ANY = AccessCondition.ANY_IN_SCOPE
@@ -32,6 +34,7 @@ ItemsScope = Annotated[AccessScope, Depends(require_permission("fee_items.manage
 IssueScope = Annotated[AccessScope, Depends(require_permission("invoices.issue", ANY))]
 ReadScope = Annotated[AccessScope, Depends(require_permission("fees.read", ANY))]
 ReportScope = Annotated[AccessScope, Depends(require_permission("finance.reports.read", ANY))]
+DiscountScope = Annotated[AccessScope, Depends(require_permission("discounts.manage", ANY))]
 
 
 # ── The price list ──────────────────────────────────────────────────────────
@@ -125,6 +128,109 @@ async def void_invoice(
     scope: Annotated[AccessScope, Depends(require_permission("invoices.void", ANY))],
 ) -> schemas.InvoiceOut:
     return await service.void(session, scope, invoice_id, body.reason, identity.user_id)
+
+
+@router.post("/invoices/{invoice_id}/instalments")
+async def reschedule(
+    invoice_id: uuid.UUID, body: schemas.Reschedule, session: SessionDep, scope: IssueScope
+) -> schemas.InvoiceOut:
+    """New instalments for a bill nothing is paid on yet: by plan, or part by part."""
+    return await service.reschedule(session, scope, invoice_id, body)
+
+
+# ── Instalment plans ────────────────────────────────────────────────────────
+
+
+@router.get("/instalment-plans")
+async def list_plans(
+    session: SessionDep,
+    scope: IssueScope,
+    include_inactive: Annotated[bool, Query(alias="includeInactive")] = False,
+) -> DataList[schemas.PlanOut]:
+    return DataList(data=await service.list_plans(session, scope, include_inactive=include_inactive))
+
+
+@router.post("/instalment-plans", status_code=status.HTTP_201_CREATED)
+async def create_plan(
+    body: schemas.CreatePlan, session: SessionDep, identity: IdentityDep, scope: ItemsScope
+) -> schemas.PlanOut:
+    return await service.create_plan(session, scope, body, identity.user_id)
+
+
+@router.patch("/instalment-plans/{plan_id}")
+async def update_plan(
+    plan_id: uuid.UUID, body: schemas.UpdatePlan, session: SessionDep, scope: ItemsScope
+) -> schemas.PlanOut:
+    return await service.update_plan(session, scope, plan_id, body)
+
+
+# ── Discounts and scholarships ──────────────────────────────────────────────
+
+
+@router.get("/discount-schemes")
+async def list_schemes(
+    session: SessionDep,
+    scope: DiscountScope,
+    include_inactive: Annotated[bool, Query(alias="includeInactive")] = False,
+) -> DataList[schemas.DiscountSchemeOut]:
+    return DataList(data=await service.list_schemes(session, scope, include_inactive=include_inactive))
+
+
+@router.post("/discount-schemes", status_code=status.HTTP_201_CREATED)
+async def create_scheme(
+    body: schemas.CreateDiscountScheme, session: SessionDep, identity: IdentityDep, scope: DiscountScope
+) -> schemas.DiscountSchemeOut:
+    return await service.create_scheme(session, scope, body, identity.user_id)
+
+
+@router.patch("/discount-schemes/{scheme_id}")
+async def update_scheme(
+    scheme_id: uuid.UUID, body: schemas.UpdateDiscountScheme, session: SessionDep, scope: DiscountScope
+) -> schemas.DiscountSchemeOut:
+    return await service.update_scheme(session, scope, scheme_id, body)
+
+
+@router.get("/student-discount-awards")
+async def list_awards(
+    session: SessionDep,
+    scope: DiscountScope,
+    award_status: Annotated[
+        Literal["PENDING", "APPROVED", "REVOKED", "EXPIRED"] | None, Query(alias="status")
+    ] = None,
+    student_id: Annotated[uuid.UUID | None, Query(alias="studentId")] = None,
+) -> DataList[schemas.AwardOut]:
+    return DataList(
+        data=await service.list_awards(
+            session, scope, status=AwardStatus(award_status) if award_status else None, student_id=student_id
+        )
+    )
+
+
+@router.post("/student-discount-awards", status_code=status.HTTP_201_CREATED)
+async def request_award(
+    body: schemas.RequestAward, session: SessionDep, identity: IdentityDep, scope: DiscountScope
+) -> schemas.AwardOut:
+    """Waits for somebody else to approve it."""
+    return await service.request_award(session, scope, body, identity.user_id)
+
+
+@router.post("/student-discount-awards/{award_id}/approve")
+async def approve_award(
+    award_id: uuid.UUID, session: SessionDep, identity: IdentityDep, scope: DiscountScope
+) -> schemas.AwardOut:
+    """A second person, freshly confirmed (A31). Bills prepared from now on carry it."""
+    # Asked for on this action only: managing schemes does not need it.
+    if not has_fresh_step_up(identity.session):
+        raise ProblemError.step_up_required()
+    return await service.approve_award(session, scope, award_id, identity.user_id)
+
+
+@router.post("/student-discount-awards/{award_id}/revoke")
+async def revoke_award(
+    award_id: uuid.UUID, body: schemas.RevokeAward, session: SessionDep, identity: IdentityDep, scope: DiscountScope
+) -> schemas.AwardOut:
+    """Turns down a waiting award or ends an approved one. Issued bills keep theirs."""
+    return await service.revoke_award(session, scope, award_id, body.reason, identity.user_id)
 
 
 # ── Payments and accounts ───────────────────────────────────────────────────

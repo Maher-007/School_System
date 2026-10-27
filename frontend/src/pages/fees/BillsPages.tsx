@@ -31,6 +31,7 @@ import {
 import { formatDate } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
 import { useClasses } from '../admin/lookups';
+import { partsText, usePlans } from './PlansPage';
 import { BillStatus, TermFields, useTermChoice } from './shared';
 
 const STATUSES = [
@@ -80,6 +81,16 @@ export function FeesPage() {
             {can('finance.reports.read') && (
               <Link to="/fees/reports" className="rounded-md px-3.5 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">
                 Reports
+              </Link>
+            )}
+            {can('discounts.manage') && (
+              <Link to="/fees/discounts" className="rounded-md px-3.5 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">
+                Discounts
+              </Link>
+            )}
+            {can('invoices.issue') && (
+              <Link to="/fees/plans" className="rounded-md px-3.5 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">
+                Payment plans
               </Link>
             )}
             {can('fee_items.manage') && (
@@ -192,7 +203,11 @@ export function BillingPage() {
   const [classGroupId, setClassGroupId] = useState('');
   const [confirming, setConfirming] = useState(false);
   const [dueDate, setDueDate] = useState(inDays(30));
+  const [planId, setPlanId] = useState('');
   const [issued, setIssued] = useState<Schemas['IssuedOut'] | null>(null);
+  const plans = usePlans();
+  const offered = (plans.data?.data ?? []).filter((p) => !p.levelId || p.levelId === choice.period?.levelId);
+  const plan = offered.find((p) => p.id === planId);
   const classId = classes.some((c) => c.id === classGroupId) ? classGroupId : '';
   const target = { academicPeriodId: choice.periodId, classGroupId: classId || null };
 
@@ -204,7 +219,9 @@ export function BillingPage() {
     // Drafts first, exactly as previewed; then number and charge them.
     mutationFn: async () => {
       await call(() => api.POST('/api/v1/invoices/generate', { body: { ...target, dryRun: false } }));
-      return call(() => api.POST('/api/v1/invoices/issue', { body: { ...target, dueDate } }));
+      return call(() =>
+        api.POST('/api/v1/invoices/issue', { body: { ...target, dueDate, instalmentPlanId: plan?.id ?? null } }),
+      );
     },
     onSuccess: (result) => {
       setIssued(result);
@@ -213,7 +230,7 @@ export function BillingPage() {
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
     },
   });
-  const plan = preview.data;
+  const planned = preview.data;
   const forWhom = classId ? (classes.find((c) => c.id === classId)?.name ?? 'this class') : 'every class';
 
   return (
@@ -258,19 +275,19 @@ export function BillingPage() {
       )}
       <ErrorNotice error={preview.error} />
 
-      {plan && (
+      {planned && (
         <div className="space-y-6">
           <Card
-            title={`${plan.bills.length} ${plan.bills.length === 1 ? 'bill' : 'bills'} · ${formatMoney(plan.totalMinor, plan.currency)}`}
+            title={`${planned.bills.length} ${planned.bills.length === 1 ? 'bill' : 'bills'} · ${formatMoney(planned.totalMinor, planned.currency)}`}
             actions={
-              plan.bills.length > 0 && (
+              planned.bills.length > 0 && (
                 <Button onClick={() => setConfirming(true)}>
-                  Issue {plan.bills.length} {plan.bills.length === 1 ? 'bill' : 'bills'}
+                  Issue {planned.bills.length} {planned.bills.length === 1 ? 'bill' : 'bills'}
                 </Button>
               )
             }
           >
-            {plan.bills.length === 0 ? (
+            {planned.bills.length === 0 ? (
               <EmptyState title="Nothing to bill">
                 Every pupil here is billed for this term already, or no fee on the price list applies to them.
               </EmptyState>
@@ -280,11 +297,12 @@ export function BillingPage() {
                   <tr>
                     <th className={th}>Pupil</th>
                     <th className={th}>What for</th>
+                    <th className={`${th} text-right`}>Discounts</th>
                     <th className={`${th} text-right`}>Bill</th>
                   </tr>
                 }
               >
-                {plan.bills.map((b) => (
+                {planned.bills.map((b) => (
                   <tr key={b.studentId}>
                     <td className={td}>
                       <span className="font-medium text-slate-900">{b.studentName}</span>
@@ -296,21 +314,30 @@ export function BillingPage() {
                     <td className={`${td} text-xs text-slate-700`}>
                       {b.lines.map((l) => (
                         <span key={l.feeItemId} className={`mr-3 inline-block ${l.isMandatory ? '' : 'text-slate-400'}`}>
-                          {l.description} {formatMoney(l.amountMinor, plan.currency)}
+                          {l.description} {formatMoney(l.amountMinor, planned.currency)}
                           {!l.isMandatory && ' (optional)'}
+                          {l.discounts.map((d) => (
+                            <span key={d.name} className="text-emerald-800">
+                              {' '}
+                              − {d.name} {formatMoney(d.amountMinor, planned.currency)}
+                            </span>
+                          ))}
                         </span>
                       ))}
                     </td>
-                    <td className={`${td} text-right font-semibold tabular-nums`}>{formatMoney(b.totalMinor, plan.currency)}</td>
+                    <td className={`${td} text-right tabular-nums text-emerald-800`}>
+                      {b.discountMinor > 0 ? `−${formatMoney(b.discountMinor, planned.currency)}` : ''}
+                    </td>
+                    <td className={`${td} text-right font-semibold tabular-nums`}>{formatMoney(b.totalMinor, planned.currency)}</td>
                   </tr>
                 ))}
               </Table>
             )}
           </Card>
-          {plan.skipped.length > 0 && (
-            <Card title={`Not billed (${plan.skipped.length})`}>
+          {planned.skipped.length > 0 && (
+            <Card title={`Not billed (${planned.skipped.length})`}>
               <ul className="divide-y divide-slate-100 text-sm">
-                {plan.skipped.map((s) => (
+                {planned.skipped.map((s) => (
                   <li key={s.studentId} className="flex justify-between gap-4 py-2">
                     <span className="text-slate-900">{s.studentName}</span>
                     <span className="text-slate-600">{s.reason}</span>
@@ -331,11 +358,20 @@ export function BillingPage() {
           }}
         >
           <p className="text-sm text-slate-700">
-            {plan?.bills.length} bills for {forWhom}, {formatMoney(plan?.totalMinor ?? 0)} in all. Each is numbered and
+            {planned?.bills.length} bills for {forWhom}, {formatMoney(planned?.totalMinor ?? 0)} in all. Each is numbered and
             charged to the pupil’s account, and any credit they have pays it at once.
           </p>
+          <SelectInput label="Payment" value={plan?.id ?? ''} onChange={(e) => setPlanId(e.target.value)}>
+            <option value="">In full, by one date</option>
+            {offered.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </SelectInput>
+          {plan && <p className="text-xs text-slate-600">{partsText(plan)}.</p>}
           <TextInput
-            label="Pay by"
+            label={plan ? 'First part due' : 'Pay by'}
             type="date"
             required
             min={inDays(0)}

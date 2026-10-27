@@ -422,6 +422,157 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/invoices/{invoice_id}/instalments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reschedule
+         * @description New instalments for a bill nothing is paid on yet: by plan, or part by part.
+         */
+        post: operations["reschedule_api_v1_invoices__invoice_id__instalments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instalment-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Plans */
+        get: operations["list_plans_api_v1_instalment_plans_get"];
+        put?: never;
+        /** Create Plan */
+        post: operations["create_plan_api_v1_instalment_plans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instalment-plans/{plan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Plan */
+        patch: operations["update_plan_api_v1_instalment_plans__plan_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/discount-schemes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Schemes */
+        get: operations["list_schemes_api_v1_discount_schemes_get"];
+        put?: never;
+        /** Create Scheme */
+        post: operations["create_scheme_api_v1_discount_schemes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discount-schemes/{scheme_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Scheme */
+        patch: operations["update_scheme_api_v1_discount_schemes__scheme_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/student-discount-awards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Awards */
+        get: operations["list_awards_api_v1_student_discount_awards_get"];
+        put?: never;
+        /**
+         * Request Award
+         * @description Waits for somebody else to approve it.
+         */
+        post: operations["request_award_api_v1_student_discount_awards_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/student-discount-awards/{award_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Award
+         * @description A second person, freshly confirmed (A31). Bills prepared from now on carry it.
+         */
+        post: operations["approve_award_api_v1_student_discount_awards__award_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/student-discount-awards/{award_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Award
+         * @description Turns down a waiting award or ends an approved one. Issued bills keep theirs.
+         */
+        post: operations["revoke_award_api_v1_student_discount_awards__award_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/payments/offline": {
         parameters: {
             query?: never;
@@ -1672,6 +1823,77 @@ export interface components {
             /** Excusenote */
             excuseNote?: string | null;
         };
+        /** AwardOut */
+        AwardOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /**
+             * Schemeid
+             * Format: uuid
+             */
+            schemeId: string;
+            /** Schemename */
+            schemeName: string;
+            /** Kind */
+            kind: string;
+            /** Calcmethod */
+            calcMethod: string;
+            /** Percentbp */
+            percentBp: number | null;
+            /** Amountminor */
+            amountMinor: number | null;
+            /** Maxamountminor */
+            maxAmountMinor: number | null;
+            /**
+             * Validfromperiodid
+             * Format: uuid
+             */
+            validFromPeriodId: string;
+            /** Validfromname */
+            validFromName: string;
+            /** Validtoperiodid */
+            validToPeriodId: string | null;
+            /** Validtoname */
+            validToName: string | null;
+            /** Reason */
+            reason: string;
+            /** Status */
+            status: string;
+            /**
+             * Requestedbyid
+             * Format: uuid
+             */
+            requestedById: string;
+            /** Requestedbyname */
+            requestedByName: string;
+            /**
+             * Requestedat
+             * Format: date-time
+             */
+            requestedAt: string;
+            /** Approvedbyname */
+            approvedByName: string | null;
+            /** Approvedat */
+            approvedAt: string | null;
+            /** Revokedbyname */
+            revokedByName: string | null;
+            /** Revokedat */
+            revokedAt: string | null;
+            /** Revokereason */
+            revokeReason: string | null;
+        };
         /** BandIn */
         BandIn: {
             /** Minscore */
@@ -2183,6 +2405,35 @@ export interface components {
             sessionLength: number;
         };
         /**
+         * CreateDiscountScheme
+         * @description A percentage of each line it covers (capped per bill by maxAmountMinor),
+         *     or a fixed amount per bill spread over those lines.
+         */
+        CreateDiscountScheme: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "DISCOUNT" | "SCHOLARSHIP" | "BURSARY" | "SIBLING" | "STAFF_CHILD" | "WAIVER";
+            /**
+             * Calcmethod
+             * @enum {string}
+             */
+            calcMethod: "PERCENT" | "FIXED";
+            /** Percentbp */
+            percentBp?: number | null;
+            /** Fixedamountminor */
+            fixedAmountMinor?: number | null;
+            /** Maxamountminor */
+            maxAmountMinor?: number | null;
+            /** Sponsorname */
+            sponsorName?: string | null;
+            /** Feecategoryids */
+            feeCategoryIds?: string[];
+        };
+        /**
          * CreateFeeItem
          * @description Who it applies to: every field set must match the pupil; unset means any.
          */
@@ -2303,6 +2554,15 @@ export interface components {
             /** Maxenrollment */
             maxEnrollment?: number | null;
         };
+        /** CreatePlan */
+        CreatePlan: {
+            /** Name */
+            name: string;
+            /** Levelid */
+            levelId?: string | null;
+            /** Splits */
+            splits: components["schemas"]["Split"][];
+        };
         /** CreateScheme */
         CreateScheme: {
             /** Name */
@@ -2402,6 +2662,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["AmendmentOut"][];
         };
+        /** DataList[AwardOut] */
+        DataList_AwardOut_: {
+            /** Data */
+            data: components["schemas"]["AwardOut"][];
+        };
         /** DataList[BatchOut] */
         DataList_BatchOut_: {
             /** Data */
@@ -2447,6 +2712,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["DefaulterOut"][];
         };
+        /** DataList[DiscountSchemeOut] */
+        DataList_DiscountSchemeOut_: {
+            /** Data */
+            data: components["schemas"]["DiscountSchemeOut"][];
+        };
         /** DataList[FeeItemOut] */
         DataList_FeeItemOut_: {
             /** Data */
@@ -2481,6 +2751,11 @@ export interface components {
         DataList_OfferingSummaryOut_: {
             /** Data */
             data: components["schemas"]["OfferingSummaryOut"][];
+        };
+        /** DataList[PlanOut] */
+        DataList_PlanOut_: {
+            /** Data */
+            data: components["schemas"]["PlanOut"][];
         };
         /** DataList[PublicCardSummaryOut] */
         DataList_PublicCardSummaryOut_: {
@@ -2545,6 +2820,34 @@ export interface components {
             days61To90Minor: number;
             /** Daysover90Minor */
             daysOver90Minor: number;
+        };
+        /** DiscountSchemeOut */
+        DiscountSchemeOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Kind */
+            kind: string;
+            /** Calcmethod */
+            calcMethod: string;
+            /** Percentbp */
+            percentBp: number | null;
+            /** Fixedamountminor */
+            fixedAmountMinor: number | null;
+            /** Maxamountminor */
+            maxAmountMinor: number | null;
+            /** Currency */
+            currency: string;
+            /** Sponsorname */
+            sponsorName: string | null;
+            /** Isactive */
+            isActive: boolean;
+            /** Feecategoryids */
+            feeCategoryIds: string[];
         };
         /** DropEnrollment */
         DropEnrollment: {
@@ -2755,6 +3058,16 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** InstalmentIn */
+        InstalmentIn: {
+            /**
+             * Duedate
+             * Format: date
+             */
+            dueDate: string;
+            /** Amountminor */
+            amountMinor: number;
+        };
         /** InstalmentOut */
         InstalmentOut: {
             /** Sequence */
@@ -2817,8 +3130,12 @@ export interface components {
             quantity: number;
             /** Unitamountminor */
             unitAmountMinor: number;
+            /** Grossamountminor */
+            grossAmountMinor: number;
             /** Discountminor */
             discountMinor: number;
+            /** Discounts */
+            discounts: components["schemas"]["LineDiscountOut"][];
             /** Netamountminor */
             netAmountMinor: number;
             /** Ismandatory */
@@ -2878,7 +3195,8 @@ export interface components {
         };
         /**
          * IssueBills
-         * @description Issues every draft bill for the term (or one class), all due on one date.
+         * @description Issues every draft bill for the term (or one class), all due on one date,
+         *     or split by an instalment plan whose first part is due then.
          */
         IssueBills: {
             /**
@@ -2893,6 +3211,8 @@ export interface components {
              * Format: date
              */
             dueDate: string;
+            /** Instalmentplanid */
+            instalmentPlanId?: string | null;
         };
         /** IssuedOut */
         IssuedOut: {
@@ -2974,6 +3294,16 @@ export interface components {
             specialCode: string | null;
             /** Weightedscore */
             weightedScore: number | null;
+        };
+        /**
+         * LineDiscountOut
+         * @description One award's part of a line's discount, by the scheme's name.
+         */
+        LineDiscountOut: {
+            /** Name */
+            name: string;
+            /** Amountminor */
+            amountMinor: number;
         };
         /** LineOut */
         LineOut: {
@@ -3373,6 +3703,22 @@ export interface components {
              */
             status: "PLANNED" | "OPEN" | "MARKS_ENTRY_CLOSED" | "CLOSED";
         };
+        /** PlanOut */
+        PlanOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Levelid */
+            levelId: string | null;
+            /** Splits */
+            splits: components["schemas"]["SplitOut"][];
+            /** Isactive */
+            isActive: boolean;
+        };
         /** PlannedBill */
         PlannedBill: {
             /**
@@ -3388,6 +3734,10 @@ export interface components {
             className: string | null;
             /** Lines */
             lines: components["schemas"]["PlannedLine"][];
+            /** Subtotalminor */
+            subtotalMinor: number;
+            /** Discountminor */
+            discountMinor: number;
             /** Totalminor */
             totalMinor: number;
         };
@@ -3406,6 +3756,10 @@ export interface components {
             amountMinor: number;
             /** Ismandatory */
             isMandatory: boolean;
+            /** Discountminor */
+            discountMinor: number;
+            /** Discounts */
+            discounts: components["schemas"]["LineDiscountOut"][];
         };
         /** PublicCardSummaryOut */
         PublicCardSummaryOut: {
@@ -3919,6 +4273,53 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * RequestAward
+         * @description Asked for by one person; somebody else approves it (A31).
+         */
+        RequestAward: {
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /**
+             * Discountschemeid
+             * Format: uuid
+             */
+            discountSchemeId: string;
+            /**
+             * Validfromperiodid
+             * Format: uuid
+             */
+            validFromPeriodId: string;
+            /** Validtoperiodid */
+            validToPeriodId?: string | null;
+            /** Overridepercentbp */
+            overridePercentBp?: number | null;
+            /** Overrideamountminor */
+            overrideAmountMinor?: number | null;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * Reschedule
+         * @description A new schedule for a bill nothing has been paid on: a plan from its
+         *     first due date, or the parts themselves. They must add up to the bill.
+         */
+        Reschedule: {
+            /** Instalmentplanid */
+            instalmentPlanId?: string | null;
+            /** Firstduedate */
+            firstDueDate?: string | null;
+            /** Instalments */
+            instalments?: components["schemas"]["InstalmentIn"][] | null;
+        };
+        /** RevokeAward */
+        RevokeAward: {
+            /** Reason */
+            reason: string;
+        };
         /** SchemeOut */
         SchemeOut: {
             /**
@@ -3980,6 +4381,20 @@ export interface components {
             studentName: string;
             /** Reason */
             reason: string;
+        };
+        /** Split */
+        Split: {
+            /** Percentbp */
+            percentBp: number;
+            /** Dueoffsetdays */
+            dueOffsetDays: number;
+        };
+        /** SplitOut */
+        SplitOut: {
+            /** Percentbp */
+            percentBp: number;
+            /** Dueoffsetdays */
+            dueOffsetDays: number;
         };
         /** StaffMemberOut */
         StaffMemberOut: {
@@ -4262,6 +4677,18 @@ export interface components {
             /** Isactive */
             isActive?: boolean | null;
         };
+        /**
+         * UpdateDiscountScheme
+         * @description Only its name, sponsor and whether it is offered: what it is worth is fixed.
+         */
+        UpdateDiscountScheme: {
+            /** Name */
+            name?: string | null;
+            /** Sponsorname */
+            sponsorName?: string | null;
+            /** Isactive */
+            isActive?: boolean | null;
+        };
         /** UpdateFeeItem */
         UpdateFeeItem: {
             /** Name */
@@ -4286,6 +4713,13 @@ export interface components {
             name?: string | null;
             /** Sortorder */
             sortOrder?: number | null;
+        };
+        /** UpdatePlan */
+        UpdatePlan: {
+            /** Name */
+            name?: string | null;
+            /** Isactive */
+            isActive?: boolean | null;
         };
         /** UpdateStudent */
         UpdateStudent: {
@@ -5078,6 +5512,370 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InvoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reschedule_api_v1_invoices__invoice_id__instalments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reschedule"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvoiceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_plans_api_v1_instalment_plans_get: {
+        parameters: {
+            query?: {
+                includeInactive?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_PlanOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_plan_api_v1_instalment_plans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlan"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_plan_api_v1_instalment_plans__plan_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePlan"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_schemes_api_v1_discount_schemes_get: {
+        parameters: {
+            query?: {
+                includeInactive?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_DiscountSchemeOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_scheme_api_v1_discount_schemes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDiscountScheme"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountSchemeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_scheme_api_v1_discount_schemes__scheme_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scheme_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDiscountScheme"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscountSchemeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_awards_api_v1_student_discount_awards_get: {
+        parameters: {
+            query?: {
+                status?: ("PENDING" | "APPROVED" | "REVOKED" | "EXPIRED") | null;
+                studentId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_AwardOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_award_api_v1_student_discount_awards_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestAward"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_award_api_v1_student_discount_awards__award_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                award_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwardOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_award_api_v1_student_discount_awards__award_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                award_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeAward"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AwardOut"];
                 };
             };
             /** @description Validation Error */

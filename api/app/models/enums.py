@@ -397,3 +397,24 @@ class PaymentStatus(_Str):
     PARTIALLY_REFUNDED = "PARTIALLY_REFUNDED"
     REFUNDED = "REFUNDED"
     REVERSED = "REVERSED"
+
+
+class DiscountKind(_Str):
+    DISCOUNT = "DISCOUNT"
+    SCHOLARSHIP = "SCHOLARSHIP"
+    BURSARY = "BURSARY"
+    SIBLING = "SIBLING"
+    STAFF_CHILD = "STAFF_CHILD"
+    WAIVER = "WAIVER"
+
+
+class CalcMethod(_Str):
+    PERCENT = "PERCENT"
+    FIXED = "FIXED"
+
+
+class AwardStatus(_Str):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REVOKED = "REVOKED"
+    EXPIRED = "EXPIRED"

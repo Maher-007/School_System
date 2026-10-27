@@ -38,6 +38,7 @@ const lookups = {
   'GET /api/v1/levels': () => json(200, { data: [level] }),
   'GET /api/v1/class-groups': () => json(200, { data: [{ id: 'c1', levelId: 'l1', name: 'JHS 1A' }] }),
   'GET /api/v1/year-groups': () => json(200, { data: [] }),
+  'GET /api/v1/instalment-plans': () => json(200, { data: [] }),
 };
 
 const line = (description: string, amount: number, optedIn = true) => ({
@@ -45,7 +46,9 @@ const line = (description: string, amount: number, optedIn = true) => ({
   categoryName: description,
   quantity: 1,
   unitAmountMinor: amount,
+  grossAmountMinor: amount,
   discountMinor: 0,
+  discounts: [],
   netAmountMinor: amount,
   isMandatory: optedIn,
   optedIn,
@@ -148,10 +151,12 @@ describe('the bursar', () => {
           studentName: 'Ama Mensah',
           admissionNumber: 'DEMO-001',
           className: 'JHS 1A',
+          subtotalMinor: 150000,
+          discountMinor: 0,
           totalMinor: 150000,
           lines: [
-            { feeItemId: 'f1', description: 'Tuition', categoryName: 'Tuition', amountMinor: 150000, isMandatory: true },
-            { feeItemId: 'f4', description: 'Excursion', categoryName: 'Excursion', amountMinor: 5000, isMandatory: false },
+            { feeItemId: 'f1', description: 'Tuition', categoryName: 'Tuition', amountMinor: 150000, isMandatory: true, discountMinor: 0, discounts: [] },
+            { feeItemId: 'f4', description: 'Excursion', categoryName: 'Excursion', amountMinor: 5000, isMandatory: false, discountMinor: 0, discounts: [] },
           ],
         },
         {
@@ -159,8 +164,10 @@ describe('the bursar', () => {
           studentName: 'Kofi Boateng',
           admissionNumber: 'DEMO-002',
           className: 'JHS 1A',
+          subtotalMinor: 230000,
+          discountMinor: 0,
           totalMinor: 230000,
-          lines: [{ feeItemId: 'f1', description: 'Tuition', categoryName: 'Tuition', amountMinor: 150000, isMandatory: true }],
+          lines: [{ feeItemId: 'f1', description: 'Tuition', categoryName: 'Tuition', amountMinor: 150000, isMandatory: true, discountMinor: 0, discounts: [] }],
         },
       ],
       skipped: [{ studentId: 's3', studentName: 'Esi Owusu', reason: 'Already billed for this term' }],
@@ -197,6 +204,7 @@ describe('the bursar', () => {
       ['/api/v1/invoices/generate', false],
       ['/api/v1/invoices/issue', undefined],
     ]);
+    expect((writes[2]!.body as { instalmentPlanId: string | null }).instalmentPlanId).toBeNull();
     expect((writes[2]!.body as { dueDate: string }).dueDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
@@ -206,6 +214,7 @@ describe('the bursar', () => {
       'POST /api/v1/auth/refresh': tokens,
       'GET /api/v1/me': bursar,
       'GET /api/v1/fee-accounts/s1': [() => json(200, account()), () => json(200, account({ payments: [after, payment] }))],
+      'GET /api/v1/student-discount-awards': () => json(200, { data: [] }),
       'POST /api/v1/payments/offline': () => json(201, after),
     });
     const router = renderApp('/fees/pupils/s1');
@@ -238,6 +247,7 @@ describe('the bursar', () => {
       'POST /api/v1/auth/refresh': tokens,
       'GET /api/v1/me': bursar,
       'GET /api/v1/fee-accounts/s1': () => json(200, account()),
+      'GET /api/v1/student-discount-awards': () => json(200, { data: [] }),
       'POST /api/v1/invoices/i1/void': [
         () => problem(403, 'STEP_UP_REQUIRED', 'Confirm it is you first.'),
         () => json(200, { ...invoice, status: 'VOID', voidReason: 'Billed to the wrong class' }),

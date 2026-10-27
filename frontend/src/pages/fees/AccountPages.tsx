@@ -33,7 +33,10 @@ import {
 import { APP_NAME } from '../../config';
 import { formatDate, formatDateTime, humanise } from '../../lib/format';
 import { balanceText, formatMoney, parseMoney } from '../../lib/money';
-import { appliedTo, BillLines, BillStatus, BillTotals, Instalments, METHODS, methodName } from './shared';
+import { useAllPeriods, useYears } from '../admin/lookups';
+import { AwardsTable, EndAward, parsePercent, useAwards, useSchemes } from './DiscountsPage';
+import { partsText, usePlans } from './PlansPage';
+import { appliedTo, BillLines, BillStatus, BillTotals, Instalments, METHODS, methodName, worthText } from './shared';
 
 type Invoice = Schemas['InvoiceOut'];
 
@@ -53,6 +56,7 @@ export function AccountPage() {
   const account = useAccount(studentId);
   const [paying, setPaying] = useState(false);
   const [voiding, setVoiding] = useState<Invoice | null>(null);
+  const [rescheduling, setRescheduling] = useState<Invoice | null>(null);
   const [showLedger, setShowLedger] = useState(false);
 
   if (account.isPending) return <Loading />;
@@ -116,6 +120,11 @@ export function AccountPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <BillStatus status={i.status} overdue={i.overdue} />
+                    {can('invoices.issue') && i.status === 'ISSUED' && i.amountPaidMinor === 0 && (
+                      <Button variant="ghost" onClick={() => setRescheduling(i)} aria-label={`Change when ${i.invoiceNumber} is due`}>
+                        Change schedule
+                      </Button>
+                    )}
                     {can('invoices.void') && i.status !== 'VOID' && i.status !== 'DRAFT' && (
                       <Button variant="dangerGhost" onClick={() => setVoiding(i)} aria-label={`Void ${i.invoiceNumber}`}>
                         Void
@@ -162,6 +171,8 @@ export function AccountPage() {
         </Card>
       </div>
 
+      {can('discounts.manage') && <PupilDiscounts studentId={a.studentId} studentName={a.studentName} />}
+
       {can('finance.reports.read') && (
         <div className="mt-6">
           {showLedger ? (
@@ -185,6 +196,13 @@ export function AccountPage() {
       </Dialog>
       <Dialog open={voiding !== null} title={`Void bill ${voiding?.invoiceNumber ?? ''}?`} onClose={() => setVoiding(null)}>
         {voiding && <VoidBill invoice={voiding} onDone={() => setVoiding(null)} />}
+      </Dialog>
+      <Dialog
+        open={rescheduling !== null}
+        title={`When ${rescheduling?.invoiceNumber ?? 'this bill'} is due`}
+        onClose={() => setRescheduling(null)}
+      >
+        {rescheduling && <Reschedule invoice={rescheduling} onDone={() => setRescheduling(null)} />}
       </Dialog>
     </>
   );
@@ -402,6 +420,239 @@ function VoidBill({ invoice, onDone }: { invoice: Invoice; onDone: () => void })
         </Button>
         <Button type="submit" variant="danger" busy={voidIt.isPending} disabled={reason.trim().length < 3}>
           Void the bill
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Reschedule({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const plans = usePlans();
+  const [planId, setPlanId] = useState('');
+  const [first, setFirst] = useState(invoice.instalments[0]?.dueDate ?? today());
+  const plan = plans.data?.data.find((p) => p.id === planId);
+  const save = useMutation({
+    mutationFn: () =>
+      call(() =>
+        api.POST('/api/v1/invoices/{invoice_id}/instalments', {
+          params: { path: { invoice_id: invoice.id } },
+          body: plan
+            ? { instalmentPlanId: plan.id, firstDueDate: first }
+            : { instalments: [{ dueDate: first, amountMinor: invoice.totalMinor }] },
+        }),
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['fee-account', invoice.studentId] });
+      onDone();
+    },
+  });
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <p className="text-sm text-slate-700">
+        What the bill charges stays the same; only when it is due changes. This is possible while nothing has been paid on it.
+      </p>
+      <SelectInput label="Payment" value={planId} onChange={(e) => setPlanId(e.target.value)}>
+        <option value="">In full, by one date</option>
+        {plans.data?.data.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </SelectInput>
+      {plan && <p className="text-xs text-slate-600">{partsText(plan)}.</p>}
+      <TextInput
+        label={plan ? 'First part due' : 'Pay by'}
+        type="date"
+        required
+        min={today()}
+        value={first}
+        onChange={(e) => setFirst(e.target.value)}
+      />
+      <ErrorNotice error={save.error} />
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" busy={save.isPending}>
+          Save the schedule
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+// ── Discounts ───────────────────────────────────────────────────────────────
+
+function PupilDiscounts({ studentId, studentName }: { studentId: string; studentName: string }) {
+  const awards = useAwards({ studentId });
+  const [giving, setGiving] = useState(false);
+  const [ending, setEnding] = useState<Schemas['AwardOut'] | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  return (
+    <div className="mt-6">
+      <Card
+        title="Discounts and scholarships"
+        actions={
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setNotice(null);
+              setGiving(true);
+            }}
+          >
+            Give a discount
+          </Button>
+        }
+      >
+        {notice && (
+          <p className="mb-3 text-sm font-medium text-emerald-800" role="status">
+            {notice}
+          </p>
+        )}
+        {awards.isPending && <Loading />}
+        <ErrorNotice error={awards.error} onRetry={() => awards.refetch()} />
+        {awards.data && awards.data.data.length === 0 && (
+          <p className="text-sm text-slate-600">None. A discount given here waits for a second person to approve it.</p>
+        )}
+        {awards.data && awards.data.data.length > 0 && <AwardsTable awards={awards.data.data} onEnd={setEnding} />}
+      </Card>
+      <Dialog open={giving} title={`A discount for ${studentName}`} onClose={() => setGiving(false)} wide>
+        {giving && (
+          <GiveDiscount
+            studentId={studentId}
+            onDone={(message) => {
+              setGiving(false);
+              setNotice(message);
+            }}
+            onCancel={() => setGiving(false)}
+          />
+        )}
+      </Dialog>
+      <Dialog open={ending !== null} title={`End ${ending?.schemeName ?? 'this award'}?`} onClose={() => setEnding(null)}>
+        {ending && (
+          <EndAward
+            award={ending}
+            onDone={(message) => {
+              setEnding(null);
+              setNotice(message);
+            }}
+            onCancel={() => setEnding(null)}
+          />
+        )}
+      </Dialog>
+    </div>
+  );
+}
+
+function GiveDiscount({
+  studentId,
+  onDone,
+  onCancel,
+}: {
+  studentId: string;
+  onDone: (message: string) => void;
+  onCancel: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const schemes = useSchemes();
+  const periods = useAllPeriods();
+  const years = useYears();
+  const [form, setForm] = useState({ schemeId: '', fromId: '', toId: '', own: '', reason: '' });
+  const scheme = schemes.data?.data.find((s) => s.id === form.schemeId);
+  const percent = scheme?.calcMethod !== 'FIXED';
+  const ownBp = form.own.trim() && percent ? parsePercent(form.own) : null;
+  const ownAmount = form.own.trim() && !percent ? parseMoney(form.own) : null;
+  const ownOk = !form.own.trim() || (percent ? ownBp !== null : ownAmount !== null);
+  const yearName = (id: string) => years.data?.data.find((y) => y.id === id)?.name ?? '';
+  const terms = [...(periods.data?.data ?? [])].sort((x, y) => x.startDate.localeCompare(y.startDate));
+  const label = (p: (typeof terms)[number]) => `${p.name}, ${yearName(p.academicYearId)}`;
+  const give = useMutation({
+    mutationFn: () =>
+      call(() =>
+        api.POST('/api/v1/student-discount-awards', {
+          body: {
+            studentId,
+            discountSchemeId: form.schemeId,
+            validFromPeriodId: form.fromId,
+            validToPeriodId: form.toId || null,
+            overridePercentBp: ownBp,
+            overrideAmountMinor: ownAmount,
+            reason: form.reason.trim(),
+          },
+        }),
+      ),
+    onSuccess: (award) => {
+      void queryClient.invalidateQueries({ queryKey: ['discount-awards'] });
+      onDone(`${award.schemeName} is waiting for somebody else to approve it.`);
+    },
+  });
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
+    setForm((f) => ({ ...f, [key]: e.target.value, ...(key === 'schemeId' ? { own: '' } : {}) }));
+
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        give.mutate();
+      }}
+    >
+      <p className="text-sm text-slate-600">
+        Somebody else approves it before it counts. Once approved, it goes on every bill prepared for the terms it covers.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <SelectInput label="Scheme" required value={form.schemeId} onChange={set('schemeId')}>
+          <option value="">Choose…</option>
+          {schemes.data?.data.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name} ({worthText(s)})
+            </option>
+          ))}
+        </SelectInput>
+        <TextInput
+          label={percent ? 'Own percentage for this pupil (optional)' : 'Own amount for this pupil, GH₵ (optional)'}
+          inputMode="decimal"
+          value={form.own}
+          onChange={set('own')}
+          disabled={!scheme}
+          error={ownOk ? undefined : percent ? 'Give a percentage like 25' : 'Give an amount like 300'}
+        />
+        <SelectInput label="From" required value={form.fromId} onChange={set('fromId')}>
+          <option value="">Choose a term…</option>
+          {terms.map((p) => (
+            <option key={p.id} value={p.id}>
+              {label(p)}
+            </option>
+          ))}
+        </SelectInput>
+        <SelectInput label="Until" value={form.toId} onChange={set('toId')}>
+          <option value="">Until it is ended</option>
+          {terms.map((p) => (
+            <option key={p.id} value={p.id}>
+              {label(p)}
+            </option>
+          ))}
+        </SelectInput>
+      </div>
+      <TextArea label="Why" required rows={2} value={form.reason} onChange={set('reason')} hint="The approver reads this." />
+      <ErrorNotice error={give.error} shownFields={['reason']} />
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          busy={give.isPending}
+          disabled={!form.schemeId || !form.fromId || form.reason.trim().length < 3 || !ownOk}
+        >
+          Ask for approval
         </Button>
       </div>
     </form>

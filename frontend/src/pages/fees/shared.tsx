@@ -86,19 +86,31 @@ export function BillStatus({ status, overdue }: { status: string; overdue: boole
   );
 }
 
-/** What the bill is for, line by line. An optional item shows, marked, but is not charged. */
+/**
+ * What the bill is for, line by line: the full price, then whatever each
+ * discount or scholarship took off it. An optional item shows, marked, but
+ * is not charged.
+ */
 export function BillLines({ lines, currency }: { lines: Line[]; currency: string }) {
   return (
     <ul className="divide-y divide-slate-100 text-sm">
       {lines.map((line, i) => (
-        <li key={i} className="flex items-baseline justify-between gap-4 py-1.5">
-          <span className={line.optedIn ? 'text-slate-800' : 'text-slate-500'}>
-            {line.description}
-            {!line.optedIn && <span className="ml-2 text-xs">(optional, not charged)</span>}
-          </span>
-          <span className={`tabular-nums ${line.optedIn ? 'text-slate-900' : 'text-slate-400 line-through'}`}>
-            {formatMoney(line.netAmountMinor, currency)}
-          </span>
+        <li key={i} className="py-1.5">
+          <div className="flex items-baseline justify-between gap-4">
+            <span className={line.optedIn ? 'text-slate-800' : 'text-slate-500'}>
+              {line.description}
+              {!line.optedIn && <span className="ml-2 text-xs">(optional, not charged)</span>}
+            </span>
+            <span className={`tabular-nums ${line.optedIn ? 'text-slate-900' : 'text-slate-400 line-through'}`}>
+              {formatMoney(line.grossAmountMinor, currency)}
+            </span>
+          </div>
+          {line.discounts.map((d, j) => (
+            <div key={j} className="flex items-baseline justify-between gap-4 pl-4 text-xs text-emerald-800">
+              <span>{d.name}</span>
+              <span className="tabular-nums">−{formatMoney(d.amountMinor, currency)}</span>
+            </div>
+          ))}
         </li>
       ))}
     </ul>
@@ -108,10 +120,29 @@ export function BillLines({ lines, currency }: { lines: Line[]; currency: string
 export function BillTotals({
   bill,
 }: {
-  bill: { totalMinor: number; amountPaidMinor: number; balanceMinor: number; currency: string };
+  bill: {
+    subtotalMinor: number;
+    discountMinor: number;
+    totalMinor: number;
+    amountPaidMinor: number;
+    balanceMinor: number;
+    currency: string;
+  };
 }) {
   return (
     <dl className="mt-2 space-y-1 border-t border-slate-200 pt-2 text-sm">
+      {bill.discountMinor > 0 && (
+        <>
+          <div className="flex justify-between text-slate-700">
+            <dt>Before discounts</dt>
+            <dd className="tabular-nums">{formatMoney(bill.subtotalMinor, bill.currency)}</dd>
+          </div>
+          <div className="flex justify-between text-emerald-800">
+            <dt>Discounts</dt>
+            <dd className="tabular-nums">−{formatMoney(bill.discountMinor, bill.currency)}</dd>
+          </div>
+        </>
+      )}
       <div className="flex justify-between font-semibold">
         <dt>Total</dt>
         <dd className="tabular-nums">{formatMoney(bill.totalMinor, bill.currency)}</dd>
@@ -161,4 +192,39 @@ export function appliedTo(allocations: Schemas['AllocationOut'][], unallocatedMi
   const parts = allocations.map((a) => `${a.invoiceNumber ?? 'a bill'} (${formatMoney(a.amountMinor, currency)})`);
   if (unallocatedMinor > 0) parts.push(`${formatMoney(unallocatedMinor, currency)} kept as credit`);
   return parts.join(', ') || '—';
+}
+
+// ── Discounts ───────────────────────────────────────────────────────────────
+
+export const KINDS = [
+  ['SCHOLARSHIP', 'Scholarship'],
+  ['BURSARY', 'Bursary'],
+  ['DISCOUNT', 'Discount'],
+  ['SIBLING', 'Sibling discount'],
+  ['STAFF_CHILD', 'Staff child'],
+  ['WAIVER', 'Waiver'],
+] as const;
+
+export function kindName(kind: string): string {
+  return KINDS.find(([value]) => value === kind)?.[1] ?? humanise(kind);
+}
+
+/** 5000 basis points → "50%"; 1250 → "12.5%". */
+export function percentText(bp: number): string {
+  return `${(bp / 100).toString()}%`;
+}
+
+/** What a scheme or an award takes off, in words. */
+export function worthText(value: {
+  calcMethod: string;
+  percentBp: number | null;
+  maxAmountMinor: number | null;
+  currency?: string;
+} & ({ fixedAmountMinor: number | null } | { amountMinor: number | null })): string {
+  if (value.calcMethod === 'PERCENT') {
+    const cap = value.maxAmountMinor ? `, at most ${formatMoney(value.maxAmountMinor, value.currency)} a bill` : '';
+    return `${percentText(value.percentBp ?? 0)} off${cap}`;
+  }
+  const amount = 'fixedAmountMinor' in value ? value.fixedAmountMinor : value.amountMinor;
+  return `${formatMoney(amount ?? 0, value.currency)} off each bill`;
 }
