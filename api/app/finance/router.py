@@ -1,11 +1,12 @@
-"""Fees — 02-api-surface.md §20, stages 1 and 2: the price list, bills,
-discounts and scholarships, instalment plans, offline payments, accounts and
-the reports a bursar reads.
+"""Fees — 02-api-surface.md §20, stages 1 to 3a: the price list, bills,
+discounts and scholarships, instalment plans, offline payments, refunds,
+credits and write-offs, accounts and the reports a bursar reads.
 
 Every staff permission here is FINANCIAL: its holder must have two-factor
-sign-in set up (enforced in ``require_permission``). Voiding a bill and
-approving a discount also need a fresh step-up; a discount is approved by
-somebody other than whoever asked for it (A31). Parents and pupils read their own fees through the
+sign-in set up (enforced in ``require_permission``). Voiding a bill,
+reversing a payment and approving a discount, a refund or an adjustment also
+need a fresh step-up; each of those approvals is by somebody other than
+whoever asked (A31). Parents and pupils read their own fees through the
 /me routes, by reference (E1).
 """
 
@@ -23,7 +24,7 @@ from app.common import refs
 from app.common.problem import ProblemError
 from app.common.schemas import DataList
 from app.finance import schemas, service
-from app.models.enums import AccessCondition, AwardStatus, InvoiceStatus
+from app.models.enums import AccessCondition, ApprovalStatus, AwardStatus, InvoiceStatus, RefundStatus
 from app.models.people import Student
 
 ANY = AccessCondition.ANY_IN_SCOPE
@@ -245,6 +246,118 @@ async def record_offline(
 ) -> schemas.PaymentOut:
     """Cash, cheques, deposit slips. Credits the ledger once and pays the oldest bills first."""
     return await service.record_offline(session, scope, body, identity.user_id)
+
+
+@router.post("/payments/{payment_id}/reverse")
+async def reverse_payment(
+    payment_id: uuid.UUID,
+    body: schemas.ReversePayment,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("payments.record_offline", ANY))],
+) -> schemas.PaymentOut:
+    """A bounced cheque: the payment stays on record, REVERSED, and what it paid for is owed again."""
+    # Recording a payment needs no step-up; undoing one does.
+    if not has_fresh_step_up(identity.session):
+        raise ProblemError.step_up_required()
+    return await service.reverse_payment(session, scope, payment_id, body.reason, identity.user_id)
+
+
+# ── Refunds, credits and write-offs ─────────────────────────────────────────
+
+
+@router.get("/refunds")
+async def list_refunds(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("refunds.request", ANY))],
+    refund_status: Annotated[
+        Literal["REQUESTED", "APPROVED", "REJECTED", "PROCESSING", "COMPLETED", "FAILED"] | None, Query(alias="status")
+    ] = None,
+) -> DataList[schemas.RefundOut]:
+    return DataList(
+        data=await service.list_refunds(session, scope, status=RefundStatus(refund_status) if refund_status else None)
+    )
+
+
+@router.post("/refunds", status_code=status.HTTP_201_CREATED)
+async def request_refund(
+    body: schemas.RequestRefund,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("refunds.request", ANY))],
+) -> schemas.RefundOut:
+    """Waits for somebody else to approve it and hand the money back."""
+    return await service.request_refund(session, scope, body, identity.user_id)
+
+
+@router.post("/refunds/{refund_id}/approve")
+async def approve_refund(
+    refund_id: uuid.UUID,
+    body: schemas.ApproveRefund,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("refunds.approve", ANY))],
+) -> schemas.RefundOut:
+    """Approved and paid out in one step: a REFUND debit, and the payment pays for less."""
+    return await service.approve_refund(session, scope, refund_id, body, identity.user_id)
+
+
+@router.post("/refunds/{refund_id}/reject")
+async def reject_refund(
+    refund_id: uuid.UUID,
+    body: schemas.Decline,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("refunds.request", ANY))],
+) -> schemas.RefundOut:
+    """Turned down, or withdrawn by whoever asked. No money moves, so no step-up."""
+    return await service.reject_refund(session, scope, refund_id, body.reason, identity.user_id)
+
+
+@router.get("/account-adjustments")
+async def list_adjustments(
+    session: SessionDep,
+    scope: Annotated[AccessScope, Depends(require_permission("adjustments.request", ANY))],
+    adjustment_status: Annotated[Literal["PENDING", "APPROVED", "REJECTED"] | None, Query(alias="status")] = None,
+) -> DataList[schemas.AdjustmentOut]:
+    return DataList(
+        data=await service.list_adjustments(
+            session, scope, status=ApprovalStatus(adjustment_status) if adjustment_status else None
+        )
+    )
+
+
+@router.post("/account-adjustments", status_code=status.HTTP_201_CREATED)
+async def request_adjustment(
+    body: schemas.RequestAdjustment,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("adjustments.request", ANY))],
+) -> schemas.AdjustmentOut:
+    """A credit or a write-off, waiting for somebody else to approve it."""
+    return await service.request_adjustment(session, scope, body, identity.user_id)
+
+
+@router.post("/account-adjustments/{adjustment_id}/approve")
+async def approve_adjustment(
+    adjustment_id: uuid.UUID,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("adjustments.approve", ANY))],
+) -> schemas.AdjustmentOut:
+    return await service.approve_adjustment(session, scope, adjustment_id, identity.user_id)
+
+
+@router.post("/account-adjustments/{adjustment_id}/reject")
+async def reject_adjustment(
+    adjustment_id: uuid.UUID,
+    body: schemas.Decline,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: Annotated[AccessScope, Depends(require_permission("adjustments.request", ANY))],
+) -> schemas.AdjustmentOut:
+    """Turned down, or withdrawn by whoever asked. Nothing changes, so no step-up."""
+    return await service.reject_adjustment(session, scope, adjustment_id, body.reason, identity.user_id)
 
 
 @router.get("/fee-accounts/{student_id}")

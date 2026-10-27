@@ -268,6 +268,8 @@ class PaymentOut(BaseModel):
     student_name: str = Field(serialization_alias="studentName")
     admission_number: str = Field(serialization_alias="admissionNumber")
     payer_name: str = Field(serialization_alias="payerName")
+    #: OFFLINE (recorded at the school) or GATEWAY (paid online).
+    source: str
     method: str
     channel_detail: str | None = Field(serialization_alias="channelDetail")
     offline_reference: str | None = Field(serialization_alias="offlineReference")
@@ -281,6 +283,10 @@ class PaymentOut(BaseModel):
     unallocated_minor: Money = Field(serialization_alias="unallocatedMinor")
     #: The account balance after this payment, for the receipt.
     balance_after_minor: Money = Field(serialization_alias="balanceAfterMinor")
+    #: Handed back so far, by approved refunds.
+    refunded_minor: Money = Field(serialization_alias="refundedMinor")
+    reversed_at: dt.datetime | None = Field(serialization_alias="reversedAt")
+    reversal_reason: str | None = Field(serialization_alias="reversalReason")
 
 
 # ── Accounts ────────────────────────────────────────────────────────────────
@@ -308,6 +314,8 @@ class AccountOut(BaseModel):
     overdue_minor: Money = Field(serialization_alias="overdueMinor")
     invoices: list[InvoiceOut]
     payments: list[PaymentOut]
+    refunds: list[RefundOut]
+    adjustments: list[AdjustmentOut]
 
 
 class InvoiceForFamilyOut(BaseModel):
@@ -336,6 +344,9 @@ class ReceiptForFamilyOut(BaseModel):
     receipt_number: str = Field(serialization_alias="receiptNumber")
     payer_name: str = Field(serialization_alias="payerName")
     method: str
+    #: CONFIRMED, PARTIALLY_REFUNDED, REFUNDED or REVERSED (a bounced cheque).
+    status: str
+    refunded_minor: Money = Field(serialization_alias="refundedMinor")
     amount_minor: Money = Field(serialization_alias="amountMinor")
     currency: str
     paid_at: dt.datetime = Field(serialization_alias="paidAt")
@@ -362,7 +373,10 @@ class CollectionRow(BaseModel):
     class_name: str = Field(serialization_alias="className")
     pupils: int
     billed_minor: Money = Field(serialization_alias="billedMinor")
+    #: Money actually received against these bills.
     collected_minor: Money = Field(serialization_alias="collectedMinor")
+    #: Cleared by approved credits and write-offs: owed no longer, never received.
+    adjusted_minor: Money = Field(serialization_alias="adjustedMinor")
     outstanding_minor: Money = Field(serialization_alias="outstandingMinor")
 
 
@@ -372,6 +386,7 @@ class CollectionsOut(BaseModel):
     rows: list[CollectionRow]
     billed_minor: Money = Field(serialization_alias="billedMinor")
     collected_minor: Money = Field(serialization_alias="collectedMinor")
+    adjusted_minor: Money = Field(serialization_alias="adjustedMinor")
     outstanding_minor: Money = Field(serialization_alias="outstandingMinor")
 
 
@@ -605,4 +620,105 @@ class Reschedule(BaseModel):
         return self
 
 
+# ── Refunds, credits and write-offs, reversals (stage 3a) ───────────────────
+
+Method = Literal["CASH", "CHEQUE", "BANK_TRANSFER", "MOBILE_MONEY", "OTHER"]
+
+
+class RefundOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    id: uuid.UUID
+    refund_number: str = Field(serialization_alias="refundNumber")
+    payment_id: uuid.UUID = Field(serialization_alias="paymentId")
+    receipt_number: str = Field(serialization_alias="receiptNumber")
+    student_id: uuid.UUID = Field(serialization_alias="studentId")
+    student_name: str = Field(serialization_alias="studentName")
+    admission_number: str = Field(serialization_alias="admissionNumber")
+    amount_minor: Money = Field(serialization_alias="amountMinor")
+    currency: str
+    method: str
+    reason: str
+    status: str
+    requested_by_id: uuid.UUID = Field(serialization_alias="requestedById")
+    requested_by_name: str = Field(serialization_alias="requestedByName")
+    requested_at: dt.datetime = Field(serialization_alias="requestedAt")
+    approved_by_name: str | None = Field(serialization_alias="approvedByName")
+    approved_at: dt.datetime | None = Field(serialization_alias="approvedAt")
+    rejected_by_name: str | None = Field(serialization_alias="rejectedByName")
+    rejection_reason: str | None = Field(serialization_alias="rejectionReason")
+    paid_out_reference: str | None = Field(serialization_alias="paidOutReference")
+    processed_at: dt.datetime | None = Field(serialization_alias="processedAt")
+
+
+class RequestRefund(BaseModel):
+    """Part or all of an offline payment, handed back. Somebody else approves it (A31)."""
+
+    model_config = Strict
+    payment_id: uuid.UUID = Field(alias="paymentId")
+    amount_minor: Money = Field(alias="amountMinor", gt=0, le=100_000_000_00)
+    #: How it goes back to the payer.
+    method: Method
+    reason: str = Field(min_length=3, max_length=300)
+
+
+class ApproveRefund(BaseModel):
+    model_config = Strict
+    #: The transfer, mobile money or cheque number it went out as.
+    paid_out_reference: str | None = Field(default=None, alias="paidOutReference", max_length=80)
+
+
+class Decline(BaseModel):
+    model_config = Strict
+    reason: str = Field(min_length=3, max_length=300)
+
+
+class AdjustmentOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    id: uuid.UUID
+    adjustment_number: str = Field(serialization_alias="adjustmentNumber")
+    student_id: uuid.UUID = Field(serialization_alias="studentId")
+    student_name: str = Field(serialization_alias="studentName")
+    admission_number: str = Field(serialization_alias="admissionNumber")
+    invoice_number: str | None = Field(serialization_alias="invoiceNumber")
+    adjustment_type: str = Field(serialization_alias="adjustmentType")
+    amount_minor: Money = Field(serialization_alias="amountMinor")
+    currency: str
+    reason: str
+    status: str
+    requested_by_id: uuid.UUID = Field(serialization_alias="requestedById")
+    requested_by_name: str = Field(serialization_alias="requestedByName")
+    requested_at: dt.datetime = Field(serialization_alias="requestedAt")
+    approved_by_name: str | None = Field(serialization_alias="approvedByName")
+    approved_at: dt.datetime | None = Field(serialization_alias="approvedAt")
+    rejected_by_name: str | None = Field(serialization_alias="rejectedByName")
+    rejection_reason: str | None = Field(serialization_alias="rejectionReason")
+
+
+class RequestAdjustment(BaseModel):
+    """A credit (goodwill, a correction) or a write-off (a debt the school gives up).
+    A charge is never an adjustment: it goes on a bill."""
+
+    model_config = Strict
+    student_id: uuid.UUID = Field(alias="studentId")
+    adjustment_type: Literal["CREDIT", "WRITE_OFF"] = Field(alias="adjustmentType")
+    amount_minor: Money = Field(alias="amountMinor", gt=0, le=100_000_000_00)
+    #: The bill it is for; it pays that bill first. Needed for a write-off.
+    invoice_id: uuid.UUID | None = Field(default=None, alias="invoiceId")
+    reason: str = Field(min_length=3, max_length=300)
+
+    @model_validator(mode="after")
+    def _write_off_names_its_bill(self) -> "RequestAdjustment":
+        if self.adjustment_type == "WRITE_OFF" and self.invoice_id is None:
+            raise ValueError("Say which bill is being written off.")
+        return self
+
+
+class ReversePayment(BaseModel):
+    """A bounced cheque, or a slip that was never paid in."""
+
+    model_config = Strict
+    reason: str = Field(min_length=3, max_length=300)
+
+
 PlannedLine.model_rebuild()
+AccountOut.model_rebuild()

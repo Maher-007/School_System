@@ -593,6 +593,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/payments/{payment_id}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reverse Payment
+         * @description A bounced cheque: the payment stays on record, REVERSED, and what it paid for is owed again.
+         */
+        post: operations["reverse_payment_api_v1_payments__payment_id__reverse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Refunds */
+        get: operations["list_refunds_api_v1_refunds_get"];
+        put?: never;
+        /**
+         * Request Refund
+         * @description Waits for somebody else to approve it and hand the money back.
+         */
+        post: operations["request_refund_api_v1_refunds_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/refunds/{refund_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Refund
+         * @description Approved and paid out in one step: a REFUND debit, and the payment pays for less.
+         */
+        post: operations["approve_refund_api_v1_refunds__refund_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/refunds/{refund_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Refund
+         * @description Turned down, or withdrawn by whoever asked. No money moves, so no step-up.
+         */
+        post: operations["reject_refund_api_v1_refunds__refund_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account-adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Adjustments */
+        get: operations["list_adjustments_api_v1_account_adjustments_get"];
+        put?: never;
+        /**
+         * Request Adjustment
+         * @description A credit or a write-off, waiting for somebody else to approve it.
+         */
+        post: operations["request_adjustment_api_v1_account_adjustments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account-adjustments/{adjustment_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Adjustment */
+        post: operations["approve_adjustment_api_v1_account_adjustments__adjustment_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/account-adjustments/{adjustment_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject Adjustment
+         * @description Turned down, or withdrawn by whoever asked. Nothing changes, so no step-up.
+         */
+        post: operations["reject_adjustment_api_v1_account_adjustments__adjustment_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/fee-accounts/{student_id}": {
         parameters: {
             query?: never;
@@ -1651,6 +1790,10 @@ export interface components {
             invoices: components["schemas"]["InvoiceOut"][];
             /** Payments */
             payments: components["schemas"]["PaymentOut"][];
+            /** Refunds */
+            refunds: components["schemas"]["RefundOut"][];
+            /** Adjustments */
+            adjustments: components["schemas"]["AdjustmentOut"][];
         };
         /** ActiveRole */
         ActiveRole: {
@@ -1676,6 +1819,57 @@ export interface components {
             studentIds: string[];
             /** Startdate */
             startDate?: string | null;
+        };
+        /** AdjustmentOut */
+        AdjustmentOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Adjustmentnumber */
+            adjustmentNumber: string;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Invoicenumber */
+            invoiceNumber: string | null;
+            /** Adjustmenttype */
+            adjustmentType: string;
+            /** Amountminor */
+            amountMinor: number;
+            /** Currency */
+            currency: string;
+            /** Reason */
+            reason: string;
+            /** Status */
+            status: string;
+            /**
+             * Requestedbyid
+             * Format: uuid
+             */
+            requestedById: string;
+            /** Requestedbyname */
+            requestedByName: string;
+            /**
+             * Requestedat
+             * Format: date-time
+             */
+            requestedAt: string;
+            /** Approvedbyname */
+            approvedByName: string | null;
+            /** Approvedat */
+            approvedAt: string | null;
+            /** Rejectedbyname */
+            rejectedByName: string | null;
+            /** Rejectionreason */
+            rejectionReason: string | null;
         };
         /** AllocationOut */
         AllocationOut: {
@@ -1753,6 +1947,11 @@ export interface components {
             rejectionReason: string | null;
             /** Reportcardversion */
             reportCardVersion: number | null;
+        };
+        /** ApproveRefund */
+        ApproveRefund: {
+            /** Paidoutreference */
+            paidOutReference?: string | null;
         };
         /** AssignTeacher */
         AssignTeacher: {
@@ -2137,6 +2336,8 @@ export interface components {
             billedMinor: number;
             /** Collectedminor */
             collectedMinor: number;
+            /** Adjustedminor */
+            adjustedMinor: number;
             /** Outstandingminor */
             outstandingMinor: number;
         };
@@ -2150,6 +2351,8 @@ export interface components {
             billedMinor: number;
             /** Collectedminor */
             collectedMinor: number;
+            /** Adjustedminor */
+            adjustedMinor: number;
             /** Outstandingminor */
             outstandingMinor: number;
         };
@@ -2657,6 +2860,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["AcademicYearOut"][];
         };
+        /** DataList[AdjustmentOut] */
+        DataList_AdjustmentOut_: {
+            /** Data */
+            data: components["schemas"]["AdjustmentOut"][];
+        };
         /** DataList[AmendmentOut] */
         DataList_AmendmentOut_: {
             /** Data */
@@ -2762,6 +2970,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["PublicCardSummaryOut"][];
         };
+        /** DataList[RefundOut] */
+        DataList_RefundOut_: {
+            /** Data */
+            data: components["schemas"]["RefundOut"][];
+        };
         /** DataList[ReportCardSummaryOut] */
         DataList_ReportCardSummaryOut_: {
             /** Data */
@@ -2796,6 +3009,11 @@ export interface components {
         DataList_YearGroupOut_: {
             /** Data */
             data: components["schemas"]["YearGroupOut"][];
+        };
+        /** Decline */
+        Decline: {
+            /** Reason */
+            reason: string;
         };
         /** DefaulterOut */
         DefaulterOut: {
@@ -3663,6 +3881,8 @@ export interface components {
             admissionNumber: string;
             /** Payername */
             payerName: string;
+            /** Source */
+            source: string;
             /** Method */
             method: string;
             /** Channeldetail */
@@ -3688,6 +3908,12 @@ export interface components {
             unallocatedMinor: number;
             /** Balanceafterminor */
             balanceAfterMinor: number;
+            /** Refundedminor */
+            refundedMinor: number;
+            /** Reversedat */
+            reversedAt: string | null;
+            /** Reversalreason */
+            reversalReason: string | null;
         };
         /**
          * PeriodStatusChange
@@ -3944,6 +4170,10 @@ export interface components {
             payerName: string;
             /** Method */
             method: string;
+            /** Status */
+            status: string;
+            /** Refundedminor */
+            refundedMinor: number;
             /** Amountminor */
             amountMinor: number;
             /** Currency */
@@ -3997,6 +4227,66 @@ export interface components {
         RecoveryCodesOut: {
             /** Recoverycodes */
             recoveryCodes: string[];
+        };
+        /** RefundOut */
+        RefundOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Refundnumber */
+            refundNumber: string;
+            /**
+             * Paymentid
+             * Format: uuid
+             */
+            paymentId: string;
+            /** Receiptnumber */
+            receiptNumber: string;
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /** Studentname */
+            studentName: string;
+            /** Admissionnumber */
+            admissionNumber: string;
+            /** Amountminor */
+            amountMinor: number;
+            /** Currency */
+            currency: string;
+            /** Method */
+            method: string;
+            /** Reason */
+            reason: string;
+            /** Status */
+            status: string;
+            /**
+             * Requestedbyid
+             * Format: uuid
+             */
+            requestedById: string;
+            /** Requestedbyname */
+            requestedByName: string;
+            /**
+             * Requestedat
+             * Format: date-time
+             */
+            requestedAt: string;
+            /** Approvedbyname */
+            approvedByName: string | null;
+            /** Approvedat */
+            approvedAt: string | null;
+            /** Rejectedbyname */
+            rejectedByName: string | null;
+            /** Rejectionreason */
+            rejectionReason: string | null;
+            /** Paidoutreference */
+            paidOutReference: string | null;
+            /** Processedat */
+            processedAt: string | null;
         };
         /**
          * RegisterEntryOut
@@ -4247,6 +4537,29 @@ export interface components {
             publishedAt: string | null;
         };
         /**
+         * RequestAdjustment
+         * @description A credit (goodwill, a correction) or a write-off (a debt the school gives up).
+         *     A charge is never an adjustment: it goes on a bill.
+         */
+        RequestAdjustment: {
+            /**
+             * Studentid
+             * Format: uuid
+             */
+            studentId: string;
+            /**
+             * Adjustmenttype
+             * @enum {string}
+             */
+            adjustmentType: "CREDIT" | "WRITE_OFF";
+            /** Amountminor */
+            amountMinor: number;
+            /** Invoiceid */
+            invoiceId?: string | null;
+            /** Reason */
+            reason: string;
+        };
+        /**
          * RequestAmendment
          * @description One mark, after publication: a new score or a code, and why.
          */
@@ -4303,6 +4616,26 @@ export interface components {
             reason: string;
         };
         /**
+         * RequestRefund
+         * @description Part or all of an offline payment, handed back. Somebody else approves it (A31).
+         */
+        RequestRefund: {
+            /**
+             * Paymentid
+             * Format: uuid
+             */
+            paymentId: string;
+            /** Amountminor */
+            amountMinor: number;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "CASH" | "CHEQUE" | "BANK_TRANSFER" | "MOBILE_MONEY" | "OTHER";
+            /** Reason */
+            reason: string;
+        };
+        /**
          * Reschedule
          * @description A new schedule for a bill nothing has been paid on: a plan from its
          *     first due date, or the parts themselves. They must add up to the bill.
@@ -4314,6 +4647,14 @@ export interface components {
             firstDueDate?: string | null;
             /** Instalments */
             instalments?: components["schemas"]["InstalmentIn"][] | null;
+        };
+        /**
+         * ReversePayment
+         * @description A bounced cheque, or a slip that was never paid in.
+         */
+        ReversePayment: {
+            /** Reason */
+            reason: string;
         };
         /** RevokeAward */
         RevokeAward: {
@@ -5909,6 +6250,305 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaymentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reverse_payment_api_v1_payments__payment_id__reverse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReversePayment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_refunds_api_v1_refunds_get: {
+        parameters: {
+            query?: {
+                status?: ("REQUESTED" | "APPROVED" | "REJECTED" | "PROCESSING" | "COMPLETED" | "FAILED") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_RefundOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_refund_api_v1_refunds_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestRefund"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_refund_api_v1_refunds__refund_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRefund"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_refund_api_v1_refunds__refund_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Decline"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefundOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_adjustments_api_v1_account_adjustments_get: {
+        parameters: {
+            query?: {
+                status?: ("PENDING" | "APPROVED" | "REJECTED") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_AdjustmentOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_adjustment_api_v1_account_adjustments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestAdjustment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdjustmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_adjustment_api_v1_account_adjustments__adjustment_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                adjustment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdjustmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_adjustment_api_v1_account_adjustments__adjustment_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                adjustment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Decline"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdjustmentOut"];
                 };
             };
             /** @description Validation Error */

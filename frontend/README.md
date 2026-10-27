@@ -42,7 +42,9 @@ the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 to match
   collections by class, who owes and for how long, and a check that the books add up.
   Discounts and scholarships too: schemes (a percentage or a fixed amount, on chosen fees),
   awards asked for on a pupil's account and approved by somebody else, after a fresh check;
-  and payment plans that split a term's bills into dated parts.
+  and payment plans that split a term's bills into dated parts. Refunds, credits and
+  write-offs are asked for on a pupil's account and approved (and a refund paid out) by
+  somebody else on the Approvals page; a bounced cheque is reversed, after a fresh check.
   Administrators can read bills and accounts, but not take money or change them.
 - **Teachers** take registers and enter marks for the subjects they are assigned. Once a
   subject's report cards are published its marks lock; a teacher can then request a change,
@@ -72,8 +74,8 @@ e2e/            Playwright journeys
 
 ## End-to-end tests
 
-They write to the database (a lesson, a register, a new `E2E-…` subject and a GH₵ 1.00 cash
-payment each run; the demo class's Term 1 bills, a payment plan, a bursary scheme and a
+They write to the database (a lesson, a register, a new `E2E-…` subject, a GH₵ 1.00 cash
+payment and a GH₵ 2.00 cheque, reversed, each run; the demo class's Term 1 bills, a payment plan, a bursary scheme and a
 waiting award the first time), so
 run them against the LOCAL one. The dev superadmin and admin sign in with a code, which the
 journeys work out from the published dev secret (`e2e/totp.ts`); give those accounts their

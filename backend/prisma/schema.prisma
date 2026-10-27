@@ -234,6 +234,13 @@ model User {
   discountAwardsApproved      StudentDiscountAward[]    @relation("AwardApprovedBy")
   discountAwardsRevoked       StudentDiscountAward[]    @relation("AwardRevokedBy")
   instalmentPlansCreated      InstalmentPlanTemplate[]  @relation("InstalmentPlanCreatedBy")
+  paymentsReversed            Payment[]                 @relation("PaymentReversedBy")
+  refundsRequested            Refund[]                  @relation("RefundRequestedBy")
+  refundsApproved             Refund[]                  @relation("RefundApprovedBy")
+  refundsRejected             Refund[]                  @relation("RefundRejectedBy")
+  adjustmentsRequested        AccountAdjustment[]       @relation("AdjustmentRequestedBy")
+  adjustmentsApproved         AccountAdjustment[]       @relation("AdjustmentApprovedBy")
+  adjustmentsRejected         AccountAdjustment[]       @relation("AdjustmentRejectedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -2539,6 +2546,33 @@ enum AwardStatus {
   @@map("award_status")
 }
 
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PROCESSING
+  COMPLETED
+  FAILED
+
+  @@map("refund_status")
+}
+
+enum AdjustmentType {
+  DEBIT
+  CREDIT
+  WRITE_OFF
+
+  @@map("adjustment_type")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("approval_status")
+}
+
 /// Tuition, PTA dues, feeding... Seeded; administrators may add more.
 model FeeCategory {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -2622,6 +2656,8 @@ model FeeAccount {
   invoices Invoice[]
   entries  LedgerEntry[]
   payments Payment[]
+  refunds     Refund[]
+  adjustments AccountAdjustment[]
 
   @@map("fee_accounts")
 }
@@ -2663,6 +2699,7 @@ model Invoice {
   instalments    InvoiceInstalment[]
   entries        LedgerEntry[]
   allocations    PaymentAllocation[]
+  adjustments    AccountAdjustment[]
 
   @@index([status, dueDate])
   @@index([feeAccountId, createdAt(sort: Desc)])
@@ -2748,6 +2785,8 @@ model LedgerEntry {
   invoice     Invoice?     @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   invoiceLine InvoiceLine? @relation(fields: [invoiceLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   payment     Payment?     @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  refund      Refund?      @relation(fields: [refundId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  adjustment  AccountAdjustment? @relation(fields: [adjustmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   reverses    LedgerEntry? @relation("LedgerReversal", fields: [reversesEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   reversedBy  LedgerEntry? @relation("LedgerReversal")
   createdBy   User?        @relation("LedgerEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -2784,27 +2823,36 @@ model Payment {
   status                PaymentStatus @default(CONFIRMED)
   receiptFileId         String?       @map("receipt_file_id") @db.Uuid
   notes                 String?
+  /// A bounced cheque or a slip that was never paid in: the payment stands
+  /// on record, REVERSED, with a PAYMENT_REVERSAL debit.
+  reversedById          String?       @map("reversed_by") @db.Uuid
+  reversedAt            DateTime?     @map("reversed_at") @db.Timestamptz(6)
+  reversalReason        String?       @map("reversal_reason")
 
   feeAccount  FeeAccount          @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   student     Student             @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   payer       User?               @relation("PaymentPayer", fields: [payerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   recordedBy  User?               @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reversedBy  User?               @relation("PaymentReversedBy", fields: [reversedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   allocations PaymentAllocation[]
   entries     LedgerEntry[]
+  refunds     Refund[]
 
   @@index([feeAccountId, paidAt(sort: Desc)])
   @@index([paidAt])
   @@map("payments")
 }
 
-/// Which invoice (and instalment) a payment covered. The ledger says how
-/// much is owed; this says what was paid for.
+/// Which invoice (and instalment) a payment covered, or an approved credit
+/// or write-off: exactly one of the two. The ledger says how much is owed;
+/// this says what was paid for.
 model PaymentAllocation {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  paymentId     String    @map("payment_id") @db.Uuid
+  paymentId     String?   @map("payment_id") @db.Uuid
+  adjustmentId  String?   @map("adjustment_id") @db.Uuid
   invoiceId     String    @map("invoice_id") @db.Uuid
   instalmentId  String?   @map("instalment_id") @db.Uuid
   amountMinor   BigInt    @map("amount_minor")
@@ -2813,12 +2861,14 @@ model PaymentAllocation {
   releasedAt    DateTime? @map("released_at") @db.Timestamptz(6)
   releaseReason String?   @map("release_reason")
 
-  payment     Payment            @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payment     Payment?           @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  adjustment  AccountAdjustment? @relation(fields: [adjustmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   invoice     Invoice            @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   instalment  InvoiceInstalment? @relation(fields: [instalmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   allocatedBy User?              @relation("AllocationMadeBy", fields: [allocatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([paymentId])
+  @@index([adjustmentId])
   @@index([invoiceId])
   @@map("payment_allocations")
 }
@@ -2946,4 +2996,88 @@ model InstalmentPlanTemplate {
   createdBy User   @relation("InstalmentPlanCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@map("instalment_plan_templates")
+}
+
+// ── Refunds and adjustments (schema §19, stage 3a) ──────────────────────────
+//
+// Money going back, and corrections to what is owed. Two people every time
+// (A31): whoever asks cannot approve, and the approver confirms it is them.
+
+/// Money handed back from a payment. Never more than the payment, less what
+/// was refunded before (trigger). An offline refund is paid out when approved.
+model Refund {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// Gap-free RFD-2026-000001, given when asked for.
+  refundNumber            String         @unique @map("refund_number")
+  paymentId               String         @map("payment_id") @db.Uuid
+  feeAccountId            String         @map("fee_account_id") @db.Uuid
+  amountMinor             BigInt         @map("amount_minor")
+  currency                String         @db.Char(3)
+  reason                  String
+  /// How the money goes back: cash, a transfer, mobile money, a cheque.
+  method                  PaymentMethod
+  status                  RefundStatus   @default(REQUESTED)
+  requestedById           String         @map("requested_by") @db.Uuid
+  approvedById            String?        @map("approved_by") @db.Uuid
+  approvedAt              DateTime?      @map("approved_at") @db.Timestamptz(6)
+  rejectedById            String?        @map("rejected_by") @db.Uuid
+  rejectedAt              DateTime?      @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason         String?        @map("rejection_reason")
+  /// The transfer, mobile money or cheque number it went out as.
+  paidOutReference        String?        @map("paid_out_reference")
+  providerRefundReference String?        @map("provider_refund_reference")
+  processedAt             DateTime?      @map("processed_at") @db.Timestamptz(6)
+  failureReason           String?        @map("failure_reason")
+
+  payment     Payment       @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  feeAccount  FeeAccount    @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User          @relation("RefundRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy  User?         @relation("RefundApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  rejectedBy  User?         @relation("RefundRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries     LedgerEntry[]
+
+  @@index([status, createdAt])
+  @@index([paymentId])
+  @@map("refunds")
+}
+
+/// A credit or a write-off on a pupil's account. Once approved it pays bills
+/// the way money does, so what it clears is no longer owed or overdue. A
+/// charge is never an adjustment: it goes on a bill.
+model AccountAdjustment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// Gap-free ADJ-2026-000001, given when asked for.
+  adjustmentNumber String         @unique @map("adjustment_number")
+  feeAccountId     String         @map("fee_account_id") @db.Uuid
+  /// The bill it is for, when it is for one: it pays that bill first.
+  invoiceId        String?        @map("invoice_id") @db.Uuid
+  adjustmentType   AdjustmentType @map("adjustment_type")
+  amountMinor      BigInt         @map("amount_minor")
+  currency         String         @db.Char(3)
+  reason           String
+  status           ApprovalStatus @default(PENDING)
+  requestedById    String         @map("requested_by") @db.Uuid
+  approvedById     String?        @map("approved_by") @db.Uuid
+  approvedAt       DateTime?      @map("approved_at") @db.Timestamptz(6)
+  rejectedById     String?        @map("rejected_by") @db.Uuid
+  rejectedAt       DateTime?      @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason  String?        @map("rejection_reason")
+
+  feeAccount  FeeAccount          @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoice     Invoice?            @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User                @relation("AdjustmentRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  approvedBy  User?               @relation("AdjustmentApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  rejectedBy  User?               @relation("AdjustmentRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  allocations PaymentAllocation[]
+  entries     LedgerEntry[]
+
+  @@index([status, createdAt])
+  @@index([feeAccountId])
+  @@map("account_adjustments")
 }

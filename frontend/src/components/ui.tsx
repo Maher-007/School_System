@@ -293,7 +293,8 @@ const STATUS_TONE: Record<string, keyof typeof TONES> = {
   ISSUED: 'blue',
   VOID: 'red',
   OVERDUE: 'red',
-  // Discount awards
+  REVERSED: 'red',
+  // Discount awards, refunds, adjustments
   PENDING: 'amber',
   APPROVED: 'green',
   REVOKED: 'red',

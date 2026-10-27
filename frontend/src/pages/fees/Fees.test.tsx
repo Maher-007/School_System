@@ -83,6 +83,7 @@ const payment = {
   studentName: 'Ama Mensah',
   admissionNumber: 'DEMO-001',
   payerName: 'Efua Mensah',
+  source: 'OFFLINE',
   method: 'BANK_TRANSFER',
   channelDetail: 'GCB Accra',
   offlineReference: 'SLIP-77',
@@ -94,6 +95,9 @@ const payment = {
   allocations: [{ invoiceNumber: 'INV-2026-000001', amountMinor: 50000 }],
   unallocatedMinor: 0,
   balanceAfterMinor: 100000,
+  refundedMinor: 0,
+  reversedAt: null,
+  reversalReason: null,
 };
 
 const account = (extra = {}) => ({
@@ -105,6 +109,8 @@ const account = (extra = {}) => ({
   overdueMinor: 0,
   invoices: [invoice],
   payments: [payment],
+  refunds: [],
+  adjustments: [],
   ...extra,
 });
 
@@ -361,6 +367,8 @@ describe('a parent', () => {
               receiptNumber: 'RCT-2026-000007',
               payerName: 'Efua Mensah',
               method: 'MOBILE_MONEY',
+              status: 'CONFIRMED',
+              refundedMinor: 0,
               amountMinor: 60000,
               currency: 'GHS',
               paidAt: '2026-10-20T09:00:00Z',

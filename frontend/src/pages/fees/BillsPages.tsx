@@ -83,6 +83,11 @@ export function FeesPage() {
                 Reports
               </Link>
             )}
+            {(can('refunds.approve') || can('adjustments.approve')) && (
+              <Link to="/fees/approvals" className="rounded-md px-3.5 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">
+                Approvals
+              </Link>
+            )}
             {can('discounts.manage') && (
               <Link to="/fees/discounts" className="rounded-md px-3.5 py-2 text-sm font-semibold text-brand-700 hover:bg-brand-50">
                 Discounts

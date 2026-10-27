@@ -13,6 +13,7 @@ import { SubjectPage, SubjectsPage } from './pages/admin/SubjectsPages';
 import { BatchPage, ReportCardsPage } from './pages/admin/ReportCardsAdminPages';
 import { StudentDetailPage, StudentsPage } from './pages/admin/StudentsPages';
 import { AccountPage, ReceiptPage } from './pages/fees/AccountPages';
+import { ApprovalsPage } from './pages/fees/ApprovalsPage';
 import { BillingPage, FeesPage } from './pages/fees/BillsPages';
 import { DiscountsPage } from './pages/fees/DiscountsPage';
 import { ChildFeesPage, MyFeesPage } from './pages/fees/FamilyFeesPages';
@@ -38,7 +39,7 @@ function only(roles: BaseRole[], page: ReactNode) {
 }
 
 /** A staff page that one permission opens. */
-function staff(code: string, page: ReactNode) {
+function staff(code: string | string[], page: ReactNode) {
   return only(ADMIN_ROLES, <PermissionGate code={code}>{page}</PermissionGate>);
 }
 
@@ -86,6 +87,7 @@ export const routes: RouteObject[] = [
       { path: 'fees/reports', element: staff('finance.reports.read', <FinanceReportsPage />) },
       { path: 'fees/discounts', element: staff('discounts.manage', <DiscountsPage />) },
       { path: 'fees/plans', element: staff('invoices.issue', <PlansPage />) },
+      { path: 'fees/approvals', element: staff(['refunds.approve', 'adjustments.approve'], <ApprovalsPage />) },
       { path: 'fees/pupils/:studentId', element: staff('fees.read', <AccountPage />) },
       { path: 'fees/pupils/:studentId/receipts/:paymentId', element: staff('fees.read', <ReceiptPage />) },
 

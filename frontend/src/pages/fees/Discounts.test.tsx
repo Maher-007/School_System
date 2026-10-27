@@ -115,6 +115,8 @@ describe('two people for every award', () => {
           overdueMinor: 0,
           invoices: [],
           payments: [],
+          refunds: [],
+          adjustments: [],
         }),
       'GET /api/v1/student-discount-awards': () => json(200, { data: [] }),
       'GET /api/v1/discount-schemes': () =>

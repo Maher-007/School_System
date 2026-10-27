@@ -36,7 +36,10 @@ export function FinanceReportsPage() {
       <Link to="/fees" className="mb-4 inline-block text-sm font-semibold text-brand-700">
         ← Fees
       </Link>
-      <PageHeader title="Fees reports" description="Collections by class, who owes and for how long, and a check of the books." />
+      <PageHeader
+        title="Fees reports"
+        description="Collections by class, who owes and for how long, and a check of the books. Collected is money received; credits and write-offs are counted apart."
+      />
 
       <div className="space-y-6">
         <Card title="Collections">
@@ -54,6 +57,7 @@ export function FinanceReportsPage() {
                   <th className={`${th} text-right`}>Pupils</th>
                   <th className={`${th} text-right`}>Billed</th>
                   <th className={`${th} text-right`}>Collected</th>
+                  <th className={`${th} text-right`}>Credited or written off</th>
                   <th className={`${th} text-right`}>Outstanding</th>
                   <th className={`${th} text-right`}>Collected %</th>
                 </tr>
@@ -65,6 +69,7 @@ export function FinanceReportsPage() {
                   <td className={`${td} text-right tabular-nums`}>{r.pupils}</td>
                   <td className={`${td} text-right tabular-nums`}>{formatMoney(r.billedMinor, c.currency)}</td>
                   <td className={`${td} text-right tabular-nums`}>{formatMoney(r.collectedMinor, c.currency)}</td>
+                  <td className={`${td} text-right tabular-nums`}>{formatMoney(r.adjustedMinor, c.currency)}</td>
                   <td className={`${td} text-right tabular-nums`}>{formatMoney(r.outstandingMinor, c.currency)}</td>
                   <td className={`${td} text-right tabular-nums`}>{share(r.collectedMinor, r.billedMinor)}</td>
                 </tr>
@@ -74,6 +79,7 @@ export function FinanceReportsPage() {
                 <td className={`${td} text-right tabular-nums`}>{c.rows.reduce((n, r) => n + r.pupils, 0)}</td>
                 <td className={`${td} text-right tabular-nums`}>{formatMoney(c.billedMinor, c.currency)}</td>
                 <td className={`${td} text-right tabular-nums`}>{formatMoney(c.collectedMinor, c.currency)}</td>
+                <td className={`${td} text-right tabular-nums`}>{formatMoney(c.adjustedMinor, c.currency)}</td>
                 <td className={`${td} text-right tabular-nums`}>{formatMoney(c.outstandingMinor, c.currency)}</td>
                 <td className={`${td} text-right tabular-nums`}>{share(c.collectedMinor, c.billedMinor)}</td>
               </tr>

@@ -1,4 +1,4 @@
-"""Fees, bills, the ledger and offline payments — schema §19, API §20, stages 1 and 2.
+"""Fees, bills, the ledger and offline payments — schema §19, API §20, stages 1 to 3a.
 
 Who may do what is decided by the routes; this module keeps the books:
 
@@ -17,6 +17,10 @@ Who may do what is decided by the routes; this module keeps the books:
 * DISCOUNTS are schemes (what they are worth) given to a pupil as awards,
   asked for by one person and approved by another (A31). They stack per
   line, capped at the line (A30).
+* REFUNDS, CREDITS and WRITE-OFFS are two-person too. A refund is a REFUND
+  debit and the payment then pays for less; an approved credit or write-off
+  pays bills the way money does. A bounced cheque is REVERSED: the payment
+  stays on record and pays for nothing.
 
 The database numbers ledger entries, keeps balances and chains hashes; it
 recomputes what every invoice has been paid. Nothing here can make those
@@ -29,7 +33,7 @@ import datetime as dt
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +47,8 @@ from app.finance import schemas
 from app.models.academic import AcademicPeriod, AcademicYear, ClassGroup, ClassGroupEnrollment
 from app.models.enums import (
     AccessCondition,
+    AdjustmentType,
+    ApprovalStatus,
     AwardStatus,
     CalcMethod,
     ClassEnrollmentStatus,
@@ -54,9 +60,11 @@ from app.models.enums import (
     LedgerEntryType,
     PaymentSource,
     PaymentStatus,
+    RefundStatus,
     StudentStatus,
 )
 from app.models.finance import (
+    AccountAdjustment,
     DiscountScheme,
     DiscountSchemeCategory,
     FeeAccount,
@@ -70,6 +78,7 @@ from app.models.finance import (
     LedgerEntry,
     Payment,
     PaymentAllocation,
+    Refund,
     StudentDiscountAward,
 )
 from app.models.identity import User
@@ -89,7 +98,7 @@ def _require_any(scope: AccessScope, action: str) -> None:
 
 async def _number(session: AsyncSession, kind: str, year: int) -> str:
     """INV-2026-000001: gap-free, the counter locked until this transaction ends."""
-    prefix = {"INVOICE": "INV", "RECEIPT": "RCT"}[kind]
+    prefix = {"INVOICE": "INV", "RECEIPT": "RCT", "REFUND": "RFD", "ADJUSTMENT": "ADJ"}[kind]
     return await session.scalar(
         text("SELECT next_document_number(:key, :prefix)"),
         {"key": f"{kind}:{year}", "prefix": f"{prefix}-{year}-"},
@@ -119,6 +128,8 @@ async def _post(
     invoice_id: uuid.UUID | None = None,
     invoice_line_id: uuid.UUID | None = None,
     payment_id: uuid.UUID | None = None,
+    refund_id: uuid.UUID | None = None,
+    adjustment_id: uuid.UUID | None = None,
     reverses: uuid.UUID | None = None,
 ) -> LedgerEntry:
     """One ledger entry. The trigger numbers it, balances it and chains its hash."""
@@ -137,6 +148,8 @@ async def _post(
         invoice_id=invoice_id,
         invoice_line_id=invoice_line_id,
         payment_id=payment_id,
+        refund_id=refund_id,
+        adjustment_id=adjustment_id,
         reverses_entry_id=reverses,
         description=description,
         effective_date=_today(),
@@ -830,34 +843,86 @@ async def record_offline(
     return (await _payment_views(session, [payment]))[0]
 
 
-async def auto_allocate(session: AsyncSession, account_id: uuid.UUID) -> None:
-    """Unallocated money to the oldest unpaid instalments, payment by payment."""
+#: Refunds that take money out of what a payment can pay for.
+LIVE_REFUNDS = (RefundStatus.APPROVED, RefundStatus.PROCESSING, RefundStatus.COMPLETED)
+
+
+@dataclass
+class _Source:
+    """Something that can pay a bill: a payment, or an approved credit or write-off."""
+
+    when: dt.datetime
+    free: int
+    payment_id: uuid.UUID | None = None
+    adjustment_id: uuid.UUID | None = None
+
+
+async def _refunded(session: AsyncSession, payment_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    if not payment_ids:
+        return {}
+    rows = await session.execute(
+        select(Refund.payment_id, func.sum(Refund.amount_minor))
+        .where(Refund.payment_id.in_(payment_ids), Refund.status.in_(LIVE_REFUNDS))
+        .group_by(Refund.payment_id)
+    )
+    return {payment_id: int(total) for payment_id, total in rows.all()}
+
+
+async def _sources(session: AsyncSession, account_id: uuid.UUID) -> list[_Source]:
+    """What is free to pay bills: each payment less its refunds and what it already
+    pays for, then each approved credit likewise, in the order they came."""
     payments = list(
         (
             await session.scalars(
                 select(Payment)
-                .where(Payment.fee_account_id == account_id, Payment.status == PaymentStatus.CONFIRMED)
+                .where(
+                    Payment.fee_account_id == account_id,
+                    Payment.status.in_([PaymentStatus.CONFIRMED, PaymentStatus.PARTIALLY_REFUNDED]),
+                )
                 .order_by(Payment.paid_at, Payment.created_at)
                 .execution_options(populate_existing=True)
             )
         ).all()
     )
-    if not payments:
-        return
-    used = dict(
+    credits = list(
         (
-            await session.execute(
-                select(PaymentAllocation.payment_id, func.sum(PaymentAllocation.amount_minor))
-                .where(
-                    PaymentAllocation.payment_id.in_([p.id for p in payments]),
-                    PaymentAllocation.released_at.is_(None),
-                )
-                .group_by(PaymentAllocation.payment_id)
+            await session.scalars(
+                select(AccountAdjustment)
+                .where(AccountAdjustment.fee_account_id == account_id, AccountAdjustment.status == ApprovalStatus.APPROVED)
+                .order_by(AccountAdjustment.approved_at)
             )
         ).all()
     )
-    free = {p.id: p.amount_minor - int(used.get(p.id, 0)) for p in payments}
-    if not any(amount > 0 for amount in free.values()):
+    used = dict(
+        (
+            await session.execute(
+                select(func.coalesce(PaymentAllocation.payment_id, PaymentAllocation.adjustment_id), func.sum(PaymentAllocation.amount_minor))
+                .where(
+                    or_(
+                        PaymentAllocation.payment_id.in_([p.id for p in payments]),
+                        PaymentAllocation.adjustment_id.in_([c.id for c in credits]),
+                    ),
+                    PaymentAllocation.released_at.is_(None),
+                )
+                .group_by(func.coalesce(PaymentAllocation.payment_id, PaymentAllocation.adjustment_id))
+            )
+        ).all()
+    )
+    refunded = await _refunded(session, [p.id for p in payments])
+    sources = [
+        _Source(p.paid_at, p.amount_minor - refunded.get(p.id, 0) - int(used.get(p.id, 0)), payment_id=p.id)
+        for p in payments
+    ] + [
+        _Source(c.approved_at or c.created_at, c.amount_minor - int(used.get(c.id, 0)), adjustment_id=c.id)
+        for c in credits
+    ]
+    return sorted((x for x in sources if x.free > 0), key=lambda x: x.when)
+
+
+async def auto_allocate(session: AsyncSession, account_id: uuid.UUID, *, first: uuid.UUID | None = None) -> None:
+    """What is free, to the oldest unpaid instalments; `first` (a bill) before the rest."""
+    sources = await _sources(session, account_id)
+    if not sources:
         return
 
     open_rows = (
@@ -875,25 +940,41 @@ async def auto_allocate(session: AsyncSession, account_id: uuid.UUID) -> None:
             .execution_options(populate_existing=True)
         )
     ).all()
+    if first is not None:
+        open_rows = sorted(open_rows, key=lambda row: row[1].id != first)  # stable: that bill's parts first
     # What each instalment still lacks, counted here as allocations are made,
     # since the trigger's recomputation is not visible on these objects.
     lacking = {inst.id: inst.amount_minor - inst.amount_paid_minor for inst, _ in open_rows}
 
-    for payment in payments:
+    for source in sources:
         for inst, invoice in open_rows:
-            if free[payment.id] <= 0:
+            if source.free <= 0:
                 break
-            amount = min(free[payment.id], lacking[inst.id])
+            amount = min(source.free, lacking[inst.id])
             if amount <= 0:
                 continue
             session.add(
                 PaymentAllocation(
-                    payment_id=payment.id, invoice_id=invoice.id, instalment_id=inst.id, amount_minor=amount
+                    payment_id=source.payment_id,
+                    adjustment_id=source.adjustment_id,
+                    invoice_id=invoice.id,
+                    instalment_id=inst.id,
+                    amount_minor=amount,
                 )
             )
             await session.flush()
-            free[payment.id] -= amount
+            source.free -= amount
             lacking[inst.id] -= amount
+
+
+async def _release(session: AsyncSession, *, reason: str, payment_id: uuid.UUID) -> None:
+    """What a payment paid for becomes unpaid again (the bills' figures follow, by trigger)."""
+    await session.execute(
+        update(PaymentAllocation)
+        .where(PaymentAllocation.payment_id == payment_id, PaymentAllocation.released_at.is_(None))
+        .values(released_at=dt.datetime.now(dt.UTC), release_reason=reason)
+    )
+    await session.flush()
 
 
 # ── Reading ─────────────────────────────────────────────────────────────────
@@ -1028,6 +1109,7 @@ async def _payment_views(session: AsyncSession, payments: list[Payment]) -> list
             )
         )).all()
     )
+    refunded = await _refunded(session, ids)
     views = []
     for p in payments:
         name, number = names.get(p.student_id, ("", ""))
@@ -1040,6 +1122,7 @@ async def _payment_views(session: AsyncSession, payments: list[Payment]) -> list
                 student_name=name,
                 admission_number=number,
                 payer_name=p.payer_name,
+                source=str(p.source),
                 method=str(p.method),
                 channel_detail=p.channel_detail,
                 offline_reference=p.offline_reference,
@@ -1049,8 +1132,12 @@ async def _payment_views(session: AsyncSession, payments: list[Payment]) -> list
                 recorded_by_name=recorders.get(p.recorded_by),
                 status=str(p.status),
                 allocations=allocations.get(p.id, []),
-                unallocated_minor=p.amount_minor - allocated,
+                # A reversed payment pays for nothing and is owed nothing back.
+                unallocated_minor=0 if p.status == PaymentStatus.REVERSED else p.amount_minor - allocated - refunded.get(p.id, 0),
                 balance_after_minor=int(balances.get(p.id, 0)),
+                refunded_minor=refunded.get(p.id, 0),
+                reversed_at=p.reversed_at,
+                reversal_reason=p.reversal_reason,
             )
         )
     return views
@@ -1113,6 +1200,15 @@ async def account(session: AsyncSession, scope: AccessScope, student_id: uuid.UU
         (await session.scalars(select(Payment).where(Payment.fee_account_id == fee_account.id).order_by(Payment.paid_at.desc()))).all()
     )
     name, number = (await _names(session, {student.id}))[student.id]
+    refunds = list(
+        (await session.scalars(select(Refund).where(Refund.fee_account_id == fee_account.id).order_by(Refund.created_at.desc()))).all()
+    )
+    adjustments = list(
+        (await session.scalars(
+            select(AccountAdjustment).where(AccountAdjustment.fee_account_id == fee_account.id)
+            .order_by(AccountAdjustment.created_at.desc())
+        )).all()
+    )
     return schemas.AccountOut(
         student_id=student.id,
         student_name=name,
@@ -1122,6 +1218,8 @@ async def account(session: AsyncSession, scope: AccessScope, student_id: uuid.UU
         overdue_minor=await _overdue(session, fee_account.id),
         invoices=await _invoice_views(session, invoices),
         payments=await _payment_views(session, payments),
+        refunds=await _refund_views(session, refunds),
+        adjustments=await _adjustment_views(session, adjustments),
     )
 
 
@@ -1179,6 +1277,17 @@ async def collections(session: AsyncSession, scope: AccessScope, academic_period
     period = await session.get(AcademicPeriod, academic_period_id)
     if period is None:
         raise ProblemError.not_found("That term")
+    # What paid each bill: money, or approved credits and write-offs.
+    paid = (
+        select(
+            PaymentAllocation.invoice_id,
+            func.sum(case((PaymentAllocation.payment_id.is_not(None), PaymentAllocation.amount_minor), else_=0)).label("money"),
+            func.sum(case((PaymentAllocation.adjustment_id.is_not(None), PaymentAllocation.amount_minor), else_=0)).label("credit"),
+        )
+        .where(PaymentAllocation.released_at.is_(None))
+        .group_by(PaymentAllocation.invoice_id)
+        .subquery()
+    )
     rows = (
         await session.execute(
             select(
@@ -1186,9 +1295,11 @@ async def collections(session: AsyncSession, scope: AccessScope, academic_period
                 ClassGroup.name,
                 func.count(func.distinct(Invoice.student_id)),
                 func.coalesce(func.sum(Invoice.total_minor), 0),
-                func.coalesce(func.sum(Invoice.amount_paid_minor), 0),
+                func.coalesce(func.sum(paid.c.money), 0),
+                func.coalesce(func.sum(paid.c.credit), 0),
             )
             .select_from(Invoice)
+            .join(paid, paid.c.invoice_id == Invoice.id, isouter=True)
             .join(
                 ClassGroupEnrollment,
                 (ClassGroupEnrollment.student_id == Invoice.student_id)
@@ -1211,16 +1322,18 @@ async def collections(session: AsyncSession, scope: AccessScope, academic_period
             class_name=name or "No class",
             pupils=pupils,
             billed_minor=int(billed),
-            collected_minor=int(paid),
-            outstanding_minor=int(billed) - int(paid),
+            collected_minor=int(money),
+            adjusted_minor=int(credit),
+            outstanding_minor=int(billed) - int(money) - int(credit),
         )
-        for gid, name, pupils, billed, paid in rows
+        for gid, name, pupils, billed, money, credit in rows
     ]
     return schemas.CollectionsOut(
         currency=CURRENCY,
         rows=out,
         billed_minor=sum(r.billed_minor for r in out),
         collected_minor=sum(r.collected_minor for r in out),
+        adjusted_minor=sum(r.adjusted_minor for r in out),
         outstanding_minor=sum(r.outstanding_minor for r in out),
     )
 
@@ -1629,3 +1742,337 @@ async def update_plan(
         template.is_active = body.is_active
     await session.flush()
     return _plan_view(template)
+
+
+# ── Refunds, credits and write-offs, reversals (stage 3a) ───────────────────
+
+
+async def _people(session: AsyncSession, ids: set[uuid.UUID | None]) -> dict[uuid.UUID, str]:
+    wanted = {i for i in ids if i}
+    if not wanted:
+        return {}
+    rows = await session.execute(
+        select(User.id, func.concat(User.first_name, " ", User.last_name)).where(User.id.in_(wanted))
+    )
+    return dict(rows.all())
+
+
+async def _account_pupils(session: AsyncSession, account_ids: set[uuid.UUID]) -> dict[uuid.UUID, tuple[uuid.UUID, str, str]]:
+    """Fee account → (pupil, name, admission number)."""
+    rows = (await session.execute(select(FeeAccount.id, FeeAccount.student_id).where(FeeAccount.id.in_(account_ids)))).all()
+    names = await _names(session, {student for _, student in rows})
+    return {account: (student, *names.get(student, ("", ""))) for account, student in rows}
+
+
+async def _refund_views(session: AsyncSession, refunds: list[Refund]) -> list[schemas.RefundOut]:
+    if not refunds:
+        return []
+    pupils = await _account_pupils(session, {r.fee_account_id for r in refunds})
+    receipts = dict(
+        (await session.execute(select(Payment.id, Payment.receipt_number).where(Payment.id.in_({r.payment_id for r in refunds})))).all()
+    )
+    people = await _people(session, {x for r in refunds for x in (r.requested_by, r.approved_by, r.rejected_by)})
+    views = []
+    for r in refunds:
+        student_id, name, number = pupils[r.fee_account_id]
+        views.append(
+            schemas.RefundOut(
+                id=r.id,
+                refund_number=r.refund_number,
+                payment_id=r.payment_id,
+                receipt_number=receipts.get(r.payment_id, ""),
+                student_id=student_id,
+                student_name=name,
+                admission_number=number,
+                amount_minor=r.amount_minor,
+                currency=r.currency,
+                method=str(r.method),
+                reason=r.reason,
+                status=str(r.status),
+                requested_by_id=r.requested_by,
+                requested_by_name=people.get(r.requested_by, "Someone"),
+                requested_at=r.created_at,
+                approved_by_name=people.get(r.approved_by) if r.approved_by else None,
+                approved_at=r.approved_at,
+                rejected_by_name=people.get(r.rejected_by) if r.rejected_by else None,
+                rejection_reason=r.rejection_reason,
+                paid_out_reference=r.paid_out_reference,
+                processed_at=r.processed_at,
+            )
+        )
+    return views
+
+
+async def _adjustment_views(session: AsyncSession, adjustments: list[AccountAdjustment]) -> list[schemas.AdjustmentOut]:
+    if not adjustments:
+        return []
+    pupils = await _account_pupils(session, {a.fee_account_id for a in adjustments})
+    bills = dict(
+        (await session.execute(
+            select(Invoice.id, Invoice.invoice_number).where(Invoice.id.in_({a.invoice_id for a in adjustments if a.invoice_id}))
+        )).all()
+    )
+    people = await _people(session, {x for a in adjustments for x in (a.requested_by, a.approved_by, a.rejected_by)})
+    views = []
+    for a in adjustments:
+        student_id, name, number = pupils[a.fee_account_id]
+        views.append(
+            schemas.AdjustmentOut(
+                id=a.id,
+                adjustment_number=a.adjustment_number,
+                student_id=student_id,
+                student_name=name,
+                admission_number=number,
+                invoice_number=bills.get(a.invoice_id) if a.invoice_id else None,
+                adjustment_type=str(a.adjustment_type),
+                amount_minor=a.amount_minor,
+                currency=a.currency,
+                reason=a.reason,
+                status=str(a.status),
+                requested_by_id=a.requested_by,
+                requested_by_name=people.get(a.requested_by, "Someone"),
+                requested_at=a.created_at,
+                approved_by_name=people.get(a.approved_by) if a.approved_by else None,
+                approved_at=a.approved_at,
+                rejected_by_name=people.get(a.rejected_by) if a.rejected_by else None,
+                rejection_reason=a.rejection_reason,
+            )
+        )
+    return views
+
+
+def _not_the_asker(asked_by: uuid.UUID, deciding: uuid.UUID, what: str) -> None:
+    # The database refuses this too (CHECK). Said here in a sentence.
+    if asked_by == deciding:
+        raise ProblemError("PERMISSION_DENIED", f"{what} you asked for must be approved by somebody else.")
+
+
+async def list_refunds(session: AsyncSession, scope: AccessScope, *, status: RefundStatus | None) -> list[schemas.RefundOut]:
+    _require_any(scope, "see refunds")
+    stmt = select(Refund)
+    if status:
+        stmt = stmt.where(Refund.status == status)
+    rows = list((await session.scalars(stmt.order_by(Refund.created_at.desc()).limit(500))).all())
+    return await _refund_views(session, rows)
+
+
+async def request_refund(
+    session: AsyncSession, scope: AccessScope, body: schemas.RequestRefund, requested_by: uuid.UUID
+) -> schemas.RefundOut:
+    _require_any(scope, "ask for refunds")
+    payment = await session.get(Payment, body.payment_id)
+    if payment is None:
+        raise ProblemError.not_found("That payment")
+    if payment.source != PaymentSource.OFFLINE:
+        raise ProblemError(
+            "STATE_INVALID", "An online payment is refunded through the payment gateway, which is not connected yet."
+        )
+    if payment.status not in (PaymentStatus.CONFIRMED, PaymentStatus.PARTIALLY_REFUNDED):
+        raise ProblemError("STATE_INVALID", f"Payment {payment.receipt_number} cannot be refunded: it is {str(payment.status).lower().replace('_', ' ')}.")
+    asked = await session.scalar(
+        select(func.coalesce(func.sum(Refund.amount_minor), 0)).where(
+            Refund.payment_id == payment.id, Refund.status.not_in([RefundStatus.REJECTED, RefundStatus.FAILED])
+        )
+    )
+    left = payment.amount_minor - int(asked or 0)
+    if body.amount_minor > left:
+        raise ProblemError(
+            "UNPROCESSABLE", f"At most {_cedis(left)} of payment {payment.receipt_number} can still be refunded."
+        )
+    refund = Refund(
+        refund_number=await _number(session, "REFUND", _today().year),
+        payment_id=payment.id,
+        fee_account_id=payment.fee_account_id,
+        amount_minor=body.amount_minor,
+        currency=payment.currency,
+        reason=body.reason.strip(),
+        method=body.method,
+        status=RefundStatus.REQUESTED,
+        requested_by=requested_by,
+    )
+    session.add(refund)
+    await session.flush()
+    await session.refresh(refund)
+    return (await _refund_views(session, [refund]))[0]
+
+
+async def approve_refund(
+    session: AsyncSession, scope: AccessScope, refund_id: uuid.UUID, body: schemas.ApproveRefund, approved_by: uuid.UUID
+) -> schemas.RefundOut:
+    """The second person, who hands the money back: approved and paid out at once."""
+    _require_any(scope, "approve refunds")
+    refund = await session.get(Refund, refund_id)
+    if refund is None:
+        raise ProblemError.not_found("That refund")
+    if refund.status != RefundStatus.REQUESTED:
+        raise ProblemError("STATE_INVALID", "That refund has already been decided.")
+    _not_the_asker(refund.requested_by, approved_by, "A refund")
+    payment = await session.get(Payment, refund.payment_id)
+    assert payment is not None
+
+    # What the payment paid for is let go first; what is left of it pays again below.
+    await _release(session, reason=f"Refund {refund.refund_number}", payment_id=payment.id)
+    now = dt.datetime.now(dt.UTC)
+    refund.status = RefundStatus.COMPLETED
+    refund.approved_by = approved_by
+    refund.approved_at = now
+    refund.processed_at = now
+    refund.paid_out_reference = (body.paid_out_reference or "").strip() or None
+    await session.flush()
+    refunded = (await _refunded(session, [payment.id])).get(payment.id, 0)
+    payment.status = PaymentStatus.REFUNDED if refunded >= payment.amount_minor else PaymentStatus.PARTIALLY_REFUNDED
+    await session.flush()
+
+    account = await session.get(FeeAccount, payment.fee_account_id)
+    assert account is not None
+    await _post(
+        session, account, LedgerEntryType.REFUND, refund.amount_minor,
+        f"{refund.refund_number}: refund of {payment.receipt_number}, {str(refund.method).replace('_', ' ').lower()}",
+        by=approved_by, payment_id=payment.id, refund_id=refund.id,
+    )
+    await auto_allocate(session, account.id)
+    return (await _refund_views(session, [refund]))[0]
+
+
+async def reject_refund(
+    session: AsyncSession, scope: AccessScope, refund_id: uuid.UUID, reason: str, rejected_by: uuid.UUID
+) -> schemas.RefundOut:
+    _require_any(scope, "turn down refunds")
+    refund = await session.get(Refund, refund_id)
+    if refund is None:
+        raise ProblemError.not_found("That refund")
+    if refund.status != RefundStatus.REQUESTED:
+        raise ProblemError("STATE_INVALID", "That refund has already been decided.")
+    refund.status = RefundStatus.REJECTED
+    refund.rejected_by = rejected_by
+    refund.rejected_at = dt.datetime.now(dt.UTC)
+    refund.rejection_reason = reason.strip()
+    await session.flush()
+    return (await _refund_views(session, [refund]))[0]
+
+
+async def list_adjustments(
+    session: AsyncSession, scope: AccessScope, *, status: ApprovalStatus | None
+) -> list[schemas.AdjustmentOut]:
+    _require_any(scope, "see adjustments")
+    stmt = select(AccountAdjustment)
+    if status:
+        stmt = stmt.where(AccountAdjustment.status == status)
+    rows = list((await session.scalars(stmt.order_by(AccountAdjustment.created_at.desc()).limit(500))).all())
+    return await _adjustment_views(session, rows)
+
+
+async def request_adjustment(
+    session: AsyncSession, scope: AccessScope, body: schemas.RequestAdjustment, requested_by: uuid.UUID
+) -> schemas.AdjustmentOut:
+    _require_any(scope, "ask for adjustments")
+    student = await session.get(Student, body.student_id)
+    if student is None or student.deleted_at is not None:
+        raise ProblemError.not_found("That pupil")
+    account = await account_for(session, student.id)
+    if body.invoice_id:
+        invoice = await session.get(Invoice, body.invoice_id)
+        if invoice is None or invoice.fee_account_id != account.id:
+            raise ProblemError.not_found("That bill")
+        if invoice.status not in (InvoiceStatus.ISSUED, InvoiceStatus.PARTIALLY_PAID):
+            raise ProblemError("STATE_INVALID", f"Bill {invoice.invoice_number} has nothing left to pay.")
+        owed = invoice.total_minor - invoice.amount_paid_minor
+        if body.amount_minor > owed:
+            raise ProblemError("UNPROCESSABLE", f"At most {_cedis(owed)} is still owed on bill {invoice.invoice_number}.")
+    adjustment = AccountAdjustment(
+        adjustment_number=await _number(session, "ADJUSTMENT", _today().year),
+        fee_account_id=account.id,
+        invoice_id=body.invoice_id,
+        adjustment_type=AdjustmentType(body.adjustment_type),
+        amount_minor=body.amount_minor,
+        currency=account.currency,
+        reason=body.reason.strip(),
+        status=ApprovalStatus.PENDING,
+        requested_by=requested_by,
+    )
+    session.add(adjustment)
+    await session.flush()
+    await session.refresh(adjustment)
+    return (await _adjustment_views(session, [adjustment]))[0]
+
+
+async def approve_adjustment(
+    session: AsyncSession, scope: AccessScope, adjustment_id: uuid.UUID, approved_by: uuid.UUID
+) -> schemas.AdjustmentOut:
+    """The second person. The credit goes on the ledger and pays its bill first."""
+    _require_any(scope, "approve adjustments")
+    adjustment = await session.get(AccountAdjustment, adjustment_id)
+    if adjustment is None:
+        raise ProblemError.not_found("That adjustment")
+    if adjustment.status != ApprovalStatus.PENDING:
+        raise ProblemError("STATE_INVALID", "That adjustment has already been decided.")
+    _not_the_asker(adjustment.requested_by, approved_by, "An adjustment")
+    adjustment.status = ApprovalStatus.APPROVED
+    adjustment.approved_by = approved_by
+    adjustment.approved_at = dt.datetime.now(dt.UTC)
+    await session.flush()
+
+    account = await session.get(FeeAccount, adjustment.fee_account_id)
+    assert account is not None
+    write_off = adjustment.adjustment_type == AdjustmentType.WRITE_OFF
+    number = await session.scalar(select(Invoice.invoice_number).where(Invoice.id == adjustment.invoice_id)) if adjustment.invoice_id else None
+    await _post(
+        session, account, LedgerEntryType.WRITE_OFF if write_off else LedgerEntryType.ADJUSTMENT_CREDIT, adjustment.amount_minor,
+        f"{adjustment.adjustment_number}: {'written off' if write_off else 'credit'}{f' on {number}' if number else ''}: {adjustment.reason}",
+        by=approved_by, invoice_id=adjustment.invoice_id, adjustment_id=adjustment.id,
+    )
+    await auto_allocate(session, account.id, first=adjustment.invoice_id)
+    return (await _adjustment_views(session, [adjustment]))[0]
+
+
+async def reject_adjustment(
+    session: AsyncSession, scope: AccessScope, adjustment_id: uuid.UUID, reason: str, rejected_by: uuid.UUID
+) -> schemas.AdjustmentOut:
+    _require_any(scope, "turn down adjustments")
+    adjustment = await session.get(AccountAdjustment, adjustment_id)
+    if adjustment is None:
+        raise ProblemError.not_found("That adjustment")
+    if adjustment.status != ApprovalStatus.PENDING:
+        raise ProblemError("STATE_INVALID", "That adjustment has already been decided.")
+    adjustment.status = ApprovalStatus.REJECTED
+    adjustment.rejected_by = rejected_by
+    adjustment.rejected_at = dt.datetime.now(dt.UTC)
+    adjustment.rejection_reason = reason.strip()
+    await session.flush()
+    return (await _adjustment_views(session, [adjustment]))[0]
+
+
+async def reverse_payment(
+    session: AsyncSession, scope: AccessScope, payment_id: uuid.UUID, reason: str, reversed_by: uuid.UUID
+) -> schemas.PaymentOut:
+    """A bounced cheque, or a slip never paid in. The payment stays on record and
+    pays for nothing; what it paid for is owed again."""
+    _require_any(scope, "reverse payments")
+    payment = await session.get(Payment, payment_id)
+    if payment is None:
+        raise ProblemError.not_found("That payment")
+    if payment.source != PaymentSource.OFFLINE:
+        raise ProblemError("STATE_INVALID", "Only a payment recorded at the school can be reversed here.")
+    if payment.status != PaymentStatus.CONFIRMED:
+        raise ProblemError("STATE_INVALID", f"Payment {payment.receipt_number} is {str(payment.status).lower().replace('_', ' ')}, so it cannot be reversed.")
+    open_refunds = await session.scalar(
+        select(func.count()).where(Refund.payment_id == payment.id, Refund.status.not_in([RefundStatus.REJECTED, RefundStatus.FAILED]))
+    )
+    if open_refunds:
+        raise ProblemError("STATE_INVALID", "This payment has a refund asked for or made, so it cannot be reversed.")
+
+    await _release(session, reason=f"Payment reversed: {reason.strip()}", payment_id=payment.id)
+    payment.status = PaymentStatus.REVERSED
+    payment.reversed_by = reversed_by
+    payment.reversed_at = dt.datetime.now(dt.UTC)
+    payment.reversal_reason = reason.strip()
+    await session.flush()
+    account = await session.get(FeeAccount, payment.fee_account_id)
+    assert account is not None
+    await _post(
+        session, account, LedgerEntryType.PAYMENT_REVERSAL, payment.amount_minor,
+        f"{payment.receipt_number} reversed: {reason.strip()}",
+        by=reversed_by, payment_id=payment.id,
+    )
+    await auto_allocate(session, account.id)
+    return (await _payment_views(session, [payment]))[0]

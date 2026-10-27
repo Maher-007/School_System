@@ -17,6 +17,7 @@ import { useCan } from '../../auth/AuthProvider';
 import { Dialog } from '../../components/Dialog';
 import { StepUpPrompt, needsStepUp } from '../../components/StepUp';
 import {
+  Badge,
   Button,
   Card,
   EmptyState,
@@ -24,6 +25,7 @@ import {
   Loading,
   PageHeader,
   SelectInput,
+  SuccessNotice,
   Table,
   TextArea,
   TextInput,
@@ -32,13 +34,24 @@ import {
 } from '../../components/ui';
 import { APP_NAME } from '../../config';
 import { formatDate, formatDateTime, humanise } from '../../lib/format';
-import { balanceText, formatMoney, parseMoney } from '../../lib/money';
+import { balanceText, formatMoney, moneyInput, parseMoney } from '../../lib/money';
 import { useAllPeriods, useYears } from '../admin/lookups';
+import { adjustmentName, DecisionBadge } from './ApprovalsPage';
 import { AwardsTable, EndAward, parsePercent, useAwards, useSchemes } from './DiscountsPage';
 import { partsText, usePlans } from './PlansPage';
 import { appliedTo, BillLines, BillStatus, BillTotals, Instalments, METHODS, methodName, worthText } from './shared';
 
 type Invoice = Schemas['InvoiceOut'];
+type Payment = Schemas['PaymentOut'];
+
+/** What can still be handed back from a payment recorded at the school. */
+function refundable(p: Payment, refunds: Schemas['RefundOut'][]): number {
+  if (p.source !== 'OFFLINE' || !['CONFIRMED', 'PARTIALLY_REFUNDED'].includes(p.status)) return 0;
+  const asked = refunds
+    .filter((r) => r.paymentId === p.id && r.status !== 'REJECTED' && r.status !== 'FAILED')
+    .reduce((sum, r) => sum + r.amountMinor, 0);
+  return p.amountMinor - asked;
+}
 
 function useAccount(studentId: string) {
   return useQuery({
@@ -57,6 +70,10 @@ export function AccountPage() {
   const [paying, setPaying] = useState(false);
   const [voiding, setVoiding] = useState<Invoice | null>(null);
   const [rescheduling, setRescheduling] = useState<Invoice | null>(null);
+  const [refunding, setRefunding] = useState<Payment | null>(null);
+  const [reversing, setReversing] = useState<Payment | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [showLedger, setShowLedger] = useState(false);
 
   if (account.isPending) return <Loading />;
@@ -87,9 +104,23 @@ export function AccountPage() {
             </Link>
           </>
         }
-        actions={can('payments.record_offline') && <Button onClick={() => setPaying(true)}>Record a payment</Button>}
+        actions={
+          <>
+            {can('adjustments.request') && (
+              <Button variant="secondary" onClick={() => setAdjusting(true)}>
+                Credit or write off
+              </Button>
+            )}
+            {can('payments.record_offline') && <Button onClick={() => setPaying(true)}>Record a payment</Button>}
+          </>
+        }
       />
 
+      {notice && (
+        <div className="mb-4">
+          <SuccessNotice>{notice}</SuccessNotice>
+        </div>
+      )}
       <div className="mb-6 grid gap-4 sm:grid-cols-2">
         <div className="rounded-lg bg-white p-4 shadow-sm ring-1 ring-slate-200">
           <p className="text-xs uppercase tracking-wide text-slate-500">Balance</p>
@@ -150,26 +181,51 @@ export function AccountPage() {
               <li key={p.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
                 <div className="min-w-0">
                   <p className="font-medium text-slate-900">
-                    {formatMoney(p.amountMinor, p.currency)}{' '}
-                    <span className="font-normal text-slate-600">· {methodName(p.method)}</span>
+                    <span className={p.status === 'REVERSED' ? 'line-through' : ''}>{formatMoney(p.amountMinor, p.currency)}</span>{' '}
+                    <span className="font-normal text-slate-600">· {methodName(p.method)}</span>{' '}
+                    <PaymentState payment={p} />
                   </p>
                   <p className="text-xs text-slate-600">
                     {formatDateTime(p.paidAt)} · from {p.payerName}
                     {p.offlineReference ? ` · ref ${p.offlineReference}` : ''}
                   </p>
-                  <p className="text-xs text-slate-500">Paid {appliedTo(p.allocations, p.unallocatedMinor, p.currency)}</p>
+                  {p.status === 'REVERSED' ? (
+                    <p className="text-xs text-red-700">Reversed: {p.reversalReason}</p>
+                  ) : (
+                    <p className="text-xs text-slate-500">Paid {appliedTo(p.allocations, p.unallocatedMinor, p.currency)}</p>
+                  )}
+                  {p.refundedMinor > 0 && (
+                    <p className="text-xs text-slate-500">{formatMoney(p.refundedMinor, p.currency)} handed back</p>
+                  )}
                 </div>
-                <Link
-                  to={`/fees/pupils/${a.studentId}/receipts/${p.id}`}
-                  className="text-sm font-semibold text-brand-700"
-                >
-                  Receipt {p.receiptNumber}
-                </Link>
+                <div className="flex flex-col items-end gap-1">
+                  <Link
+                    to={`/fees/pupils/${a.studentId}/receipts/${p.id}`}
+                    className="text-sm font-semibold text-brand-700"
+                  >
+                    Receipt {p.receiptNumber}
+                  </Link>
+                  <div className="flex gap-1">
+                    {can('refunds.request') && refundable(p, a.refunds) > 0 && (
+                      <Button variant="ghost" onClick={() => setRefunding(p)} aria-label={`Refund from ${p.receiptNumber}`}>
+                        Refund
+                      </Button>
+                    )}
+                    {can('payments.record_offline') && p.source === 'OFFLINE' && p.status === 'CONFIRMED' &&
+                      refundable(p, a.refunds) === p.amountMinor && (
+                        <Button variant="dangerGhost" onClick={() => setReversing(p)} aria-label={`Reverse ${p.receiptNumber}`}>
+                          Reverse
+                        </Button>
+                      )}
+                  </div>
+                </div>
               </li>
             ))}
           </ul>
         </Card>
       </div>
+
+      {(a.refunds.length > 0 || a.adjustments.length > 0) && <Corrections account={a} />}
 
       {can('discounts.manage') && <PupilDiscounts studentId={a.studentId} studentName={a.studentName} />}
 
@@ -196,6 +252,42 @@ export function AccountPage() {
       </Dialog>
       <Dialog open={voiding !== null} title={`Void bill ${voiding?.invoiceNumber ?? ''}?`} onClose={() => setVoiding(null)}>
         {voiding && <VoidBill invoice={voiding} onDone={() => setVoiding(null)} />}
+      </Dialog>
+      <Dialog open={refunding !== null} title={`Refund from ${refunding?.receiptNumber ?? 'a payment'}`} onClose={() => setRefunding(null)}>
+        {refunding && (
+          <AskRefund
+            payment={refunding}
+            most={refundable(refunding, a.refunds)}
+            onDone={(message) => {
+              setRefunding(null);
+              setNotice(message);
+            }}
+            onCancel={() => setRefunding(null)}
+          />
+        )}
+      </Dialog>
+      <Dialog open={reversing !== null} title={`Reverse ${reversing?.receiptNumber ?? 'this payment'}?`} onClose={() => setReversing(null)}>
+        {reversing && (
+          <Reverse
+            payment={reversing}
+            onDone={(message) => {
+              setReversing(null);
+              setNotice(message);
+            }}
+          />
+        )}
+      </Dialog>
+      <Dialog open={adjusting} title={`Credit or write off for ${a.studentName}`} onClose={() => setAdjusting(false)}>
+        {adjusting && (
+          <AskAdjustment
+            account={a}
+            onDone={(message) => {
+              setAdjusting(false);
+              setNotice(message);
+            }}
+            onCancel={() => setAdjusting(false)}
+          />
+        )}
       </Dialog>
       <Dialog
         open={rescheduling !== null}
@@ -488,6 +580,283 @@ function Reschedule({ invoice, onDone }: { invoice: Invoice; onDone: () => void 
   );
 }
 
+// ── Refunds, credits and write-offs, reversals ──────────────────────────────
+
+function PaymentState({ payment: p }: { payment: Payment }) {
+  if (p.status === 'REVERSED') return <Badge status="REVERSED">Reversed</Badge>;
+  if (p.status === 'REFUNDED') return <Badge status="REVOKED">Refunded</Badge>;
+  if (p.status === 'PARTIALLY_REFUNDED') return <Badge status="PENDING">Part refunded</Badge>;
+  return null;
+}
+
+function Corrections({ account: a }: { account: Schemas['AccountOut'] }) {
+  return (
+    <div className="mt-6">
+      <Card title="Refunds and adjustments">
+        <ul className="divide-y divide-slate-100 text-sm">
+          {a.refunds.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
+              <div>
+                <p className="font-medium text-slate-900">
+                  Refund {formatMoney(r.amountMinor, r.currency)}{' '}
+                  <span className="font-normal text-slate-600">· from {r.receiptNumber} · {methodName(r.method).toLowerCase()}</span>
+                </p>
+                <p className="text-xs text-slate-600">
+                  {r.refundNumber} · {r.reason} · asked by {r.requestedByName}
+                  {r.approvedByName ? `, approved by ${r.approvedByName}` : ''}
+                  {r.rejectionReason ? `, turned down: ${r.rejectionReason}` : ''}
+                </p>
+              </div>
+              <DecisionBadge status={r.status} />
+            </li>
+          ))}
+          {a.adjustments.map((x) => (
+            <li key={x.id} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
+              <div>
+                <p className="font-medium text-slate-900">
+                  {adjustmentName(x.adjustmentType)} {formatMoney(x.amountMinor, x.currency)}
+                  {x.invoiceNumber && <span className="font-normal text-slate-600"> · on {x.invoiceNumber}</span>}
+                </p>
+                <p className="text-xs text-slate-600">
+                  {x.adjustmentNumber} · {x.reason} · asked by {x.requestedByName}
+                  {x.approvedByName ? `, approved by ${x.approvedByName}` : ''}
+                  {x.rejectionReason ? `, turned down: ${x.rejectionReason}` : ''}
+                </p>
+              </div>
+              <DecisionBadge status={x.status} />
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
+}
+
+function AskRefund({
+  payment,
+  most,
+  onDone,
+  onCancel,
+}: {
+  payment: Payment;
+  most: number;
+  onDone: (message: string) => void;
+  onCancel: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [amount, setAmount] = useState(moneyInput(Math.min(most, payment.unallocatedMinor > 0 ? payment.unallocatedMinor : most)));
+  const [method, setMethod] = useState<Schemas['RequestRefund']['method']>('CASH');
+  const [reason, setReason] = useState('');
+  const amountMinor = parseMoney(amount);
+  const ask = useMutation({
+    mutationFn: () =>
+      call(() =>
+        api.POST('/api/v1/refunds', {
+          body: { paymentId: payment.id, amountMinor: amountMinor ?? 0, method, reason: reason.trim() },
+        }),
+      ),
+    onSuccess: (refund) => {
+      void queryClient.invalidateQueries({ queryKey: ['fee-account', payment.studentId] });
+      void queryClient.invalidateQueries({ queryKey: ['refunds'] });
+      onDone(`Refund ${refund.refundNumber} is waiting for somebody else to approve it and pay it out.`);
+    },
+  });
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        ask.mutate();
+      }}
+    >
+      <p className="text-sm text-slate-700">
+        Up to {formatMoney(most, payment.currency)} of this payment can be handed back
+        {payment.unallocatedMinor > 0 ? `; ${formatMoney(payment.unallocatedMinor, payment.currency)} of it is unused credit` : ''}.
+        Money that paid a bill reopens that bill. Somebody else approves the refund and pays it out.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextInput
+          label="Amount (GH₵)"
+          required
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          error={amountMinor === null ? 'Give an amount like 500' : amountMinor > most ? `At most ${formatMoney(most)}` : undefined}
+        />
+        <SelectInput label="Paid back by" value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
+          {METHODS.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </SelectInput>
+      </div>
+      <TextArea label="Why" required rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <ErrorNotice error={ask.error} shownFields={['reason']} />
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          busy={ask.isPending}
+          disabled={amountMinor === null || amountMinor > most || reason.trim().length < 3}
+        >
+          Ask for approval
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Reverse({ payment, onDone }: { payment: Payment; onDone: (message: string) => void }) {
+  const queryClient = useQueryClient();
+  const [reason, setReason] = useState(payment.method === 'CHEQUE' ? 'The cheque bounced' : '');
+  const [confirmFirst, setConfirmFirst] = useState(false);
+  const reverse = useMutation({
+    mutationFn: () =>
+      call(() =>
+        api.POST('/api/v1/payments/{payment_id}/reverse', {
+          params: { path: { payment_id: payment.id } },
+          body: { reason: reason.trim() },
+        }),
+      ),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['fee-account', payment.studentId] });
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      onDone(`Payment ${payment.receiptNumber} is reversed. What it paid for is owed again.`);
+    },
+    onError: (error) => setConfirmFirst(needsStepUp(error)),
+  });
+  if (confirmFirst) {
+    return (
+      <StepUpPrompt
+        reason="Reversing a payment puts money back on what a pupil owes, so it checks it is really you."
+        onConfirmed={() => {
+          setConfirmFirst(false);
+          reverse.mutate();
+        }}
+      />
+    );
+  }
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        reverse.mutate();
+      }}
+    >
+      <p className="text-sm text-slate-700">
+        For money that never arrived: a bounced cheque, a slip that was never paid in. The payment stays on record,
+        marked reversed, and the {formatMoney(payment.amountMinor, payment.currency)} it paid is owed again.
+      </p>
+      <TextArea label="Why" required rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <ErrorNotice error={needsStepUp(reverse.error) ? null : reverse.error} shownFields={['reason']} />
+      <div className="flex justify-end">
+        <Button type="submit" variant="danger" busy={reverse.isPending} disabled={reason.trim().length < 3}>
+          Reverse the payment
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function AskAdjustment({
+  account: a,
+  onDone,
+  onCancel,
+}: {
+  account: Schemas['AccountOut'];
+  onDone: (message: string) => void;
+  onCancel: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const unpaid = a.invoices.filter((i) => i.status === 'ISSUED' || i.status === 'PARTIALLY_PAID');
+  const [type, setType] = useState<'CREDIT' | 'WRITE_OFF'>('CREDIT');
+  const [invoiceId, setInvoiceId] = useState('');
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const bill = unpaid.find((i) => i.id === invoiceId);
+  const amountMinor = parseMoney(amount);
+  const tooMuch = bill !== undefined && amountMinor !== null && amountMinor > bill.balanceMinor;
+  const ask = useMutation({
+    mutationFn: () =>
+      call(() =>
+        api.POST('/api/v1/account-adjustments', {
+          body: {
+            studentId: a.studentId,
+            adjustmentType: type,
+            amountMinor: amountMinor ?? 0,
+            invoiceId: invoiceId || null,
+            reason: reason.trim(),
+          },
+        }),
+      ),
+    onSuccess: (made) => {
+      void queryClient.invalidateQueries({ queryKey: ['fee-account', a.studentId] });
+      void queryClient.invalidateQueries({ queryKey: ['account-adjustments'] });
+      onDone(`${adjustmentName(made.adjustmentType)} ${made.adjustmentNumber} is waiting for somebody else to approve it.`);
+    },
+  });
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        ask.mutate();
+      }}
+    >
+      <p className="text-sm text-slate-700">
+        Takes money off what is owed, without any being received: a credit for a correction or goodwill, a write-off for a
+        debt the school will not collect. Somebody else approves it. To charge more, put it on a bill.
+      </p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <SelectInput label="Kind" value={type} onChange={(e) => setType(e.target.value as typeof type)}>
+          <option value="CREDIT">Credit</option>
+          <option value="WRITE_OFF">Write-off</option>
+        </SelectInput>
+        <SelectInput label="Bill" value={invoiceId} onChange={(e) => setInvoiceId(e.target.value)} required={type === 'WRITE_OFF'}>
+          <option value="">{type === 'WRITE_OFF' ? 'Choose the bill…' : 'The oldest unpaid bill'}</option>
+          {unpaid.map((i) => (
+            <option key={i.id} value={i.id}>
+              {i.invoiceNumber} · {formatMoney(i.balanceMinor, i.currency)} to pay
+            </option>
+          ))}
+        </SelectInput>
+        <TextInput
+          label="Amount (GH₵)"
+          required
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          error={
+            amount && amountMinor === null
+              ? 'Give an amount like 500'
+              : tooMuch
+                ? `At most ${formatMoney(bill!.balanceMinor)} is owed on that bill`
+                : undefined
+          }
+        />
+      </div>
+      <TextArea label="Why" required rows={2} value={reason} onChange={(e) => setReason(e.target.value)} hint="The approver reads this." />
+      <ErrorNotice error={ask.error} shownFields={['reason']} />
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          busy={ask.isPending}
+          disabled={amountMinor === null || tooMuch || reason.trim().length < 3 || (type === 'WRITE_OFF' && !invoiceId)}
+        >
+          Ask for approval
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 // ── Discounts ───────────────────────────────────────────────────────────────
 
 function PupilDiscounts({ studentId, studentName }: { studentId: string; studentName: string }) {
@@ -710,6 +1079,16 @@ function Receipt({ payment: p }: { payment: Schemas['PaymentOut'] }) {
         <p className="font-mono text-sm text-slate-700">{p.receiptNumber}</p>
       </div>
       <p className="my-5 text-3xl font-semibold tabular-nums text-slate-900">{formatMoney(p.amountMinor, p.currency)}</p>
+      {p.status === 'REVERSED' && (
+        <p role="status" className="mb-4 rounded-md bg-red-50 p-3 text-sm font-semibold text-red-800">
+          Reversed: {p.reversalReason}. This payment pays for nothing.
+        </p>
+      )}
+      {p.refundedMinor > 0 && (
+        <p role="status" className="mb-4 rounded-md bg-amber-50 p-3 text-sm font-medium text-amber-900">
+          {formatMoney(p.refundedMinor, p.currency)} of this payment has been handed back.
+        </p>
+      )}
       <dl className="space-y-2 text-sm">
         {rows.map(([label, value]) => (
           <div key={label} className="grid grid-cols-[10rem_1fr] gap-3">

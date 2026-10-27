@@ -58,6 +58,7 @@ from app.models.enums import (
     UserStatus,
 )
 from app.models.finance import (
+    AccountAdjustment,
     FeeAccount,
     FeeItem,
     InstalmentPlanTemplate,
@@ -68,6 +69,7 @@ from app.models.finance import (
     LedgerEntry,
     Payment,
     PaymentAllocation,
+    Refund,
     StudentDiscountAward,
 )
 from app.models.identity import User
@@ -532,8 +534,11 @@ class World:
             )
             if account_ids:
                 for table, trigger, model, column in (
-                    ("payment_allocations", "payment_allocations_no_delete", PaymentAllocation, PaymentAllocation.payment_id.in_(select(Payment.id).where(Payment.fee_account_id.in_(account_ids)))),
+                    # By bill: allocations from payments and from credits alike.
+                    ("payment_allocations", "payment_allocations_no_delete", PaymentAllocation, PaymentAllocation.invoice_id.in_(select(Invoice.id).where(Invoice.fee_account_id.in_(account_ids)))),
                     ("ledger_entries", "ledger_entries_append_only", LedgerEntry, LedgerEntry.fee_account_id.in_(account_ids)),
+                    ("refunds", "refunds_rules", Refund, Refund.fee_account_id.in_(account_ids)),
+                    ("account_adjustments", "account_adjustments_rules", AccountAdjustment, AccountAdjustment.fee_account_id.in_(account_ids)),
                     ("payments", "payments_are_records", Payment, Payment.fee_account_id.in_(account_ids)),
                     ("invoice_lines", "invoice_lines_only_while_draft", InvoiceLine, InvoiceLine.invoice_id.in_(select(Invoice.id).where(Invoice.fee_account_id.in_(account_ids)))),
                 ):

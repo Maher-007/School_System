@@ -113,9 +113,15 @@ function FeesScreen({
             {f.payments.map((p) => (
               <li key={p.receiptNumber} className="py-3">
                 <p className="flex justify-between gap-3 font-medium text-slate-900">
-                  <span>{formatMoney(p.amountMinor, p.currency)}</span>
+                  <span className={p.status === 'REVERSED' ? 'line-through' : ''}>{formatMoney(p.amountMinor, p.currency)}</span>
                   <span className="font-mono text-xs font-normal text-slate-500">{p.receiptNumber}</span>
                 </p>
+                {p.status === 'REVERSED' && (
+                  <p className="text-xs font-medium text-red-700">Reversed: the money did not reach the school.</p>
+                )}
+                {p.refundedMinor > 0 && (
+                  <p className="text-xs text-slate-600">{formatMoney(p.refundedMinor, p.currency)} of it was handed back.</p>
+                )}
                 <p className="text-xs text-slate-600">
                   {formatDateTime(p.paidAt)} · {methodName(p.method)} · from {p.payerName}
                 </p>

@@ -46,9 +46,9 @@ export function RoleGate({ roles, children }: { roles: BaseRole[]; children: Rea
   return <>{children}</>;
 }
 
-/** For pages that one permission opens, whichever role holds it. */
-export function PermissionGate({ code, children }: { code: string; children: ReactNode }) {
+/** For pages a permission opens (any one of several), whichever role holds it. */
+export function PermissionGate({ code, children }: { code: string | string[]; children: ReactNode }) {
   const can = useCan();
-  if (!can(code)) return <Navigate to="/" replace />;
+  if (!(Array.isArray(code) ? code : [code]).some(can)) return <Navigate to="/" replace />;
   return <>{children}</>;
 }

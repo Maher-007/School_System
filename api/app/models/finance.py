@@ -1,4 +1,4 @@
-"""Fees, invoices, the ledger and payments — schema §19, stages 1 and 2.
+"""Fees, invoices, the ledger and payments — schema §19, stages 1 to 3a.
 
 MONEY IS INTEGER MINOR UNITS (pesewas) PLUS A CURRENCY. No float is anywhere
 near a balance.
@@ -25,6 +25,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 from app.models.base import created_at_column, pg_enum, updated_at_column, uuid_pk
 from app.models.enums import (
+    AdjustmentType,
+    ApprovalStatus,
     AwardStatus,
     BoardingApplicability,
     CalcMethod,
@@ -38,6 +40,7 @@ from app.models.enums import (
     PaymentMethod,
     PaymentSource,
     PaymentStatus,
+    RefundStatus,
 )
 
 
@@ -241,6 +244,10 @@ class Payment(Base):
     )
     receipt_file_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
     notes: Mapped[str | None] = mapped_column(Text)
+    #: A bounced cheque: the payment stays on record, REVERSED (final, by trigger).
+    reversed_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    reversed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    reversal_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class PaymentAllocation(Base):
@@ -250,7 +257,9 @@ class PaymentAllocation(Base):
     created_at: Mapped[dt.datetime] = created_at_column()
     updated_at: Mapped[dt.datetime] = updated_at_column()
 
-    payment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("payments.id"))
+    #: Exactly one of these two (CHECK): money, or an approved credit or write-off.
+    payment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("payments.id"))
+    adjustment_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
     invoice_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("invoices.id"))
     instalment_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
     amount_minor: Mapped[int] = mapped_column(BigInteger)
@@ -345,3 +354,60 @@ class InstalmentPlanTemplate(Base):
     splits: Mapped[list] = mapped_column(JSONB)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+
+
+# ── Stage 3a: refunds, credits and write-offs ───────────────────────────────
+
+
+class Refund(Base):
+    """Money handed back from a payment. Two people (A31); never more than was paid (trigger)."""
+
+    __tablename__ = "refunds"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    refund_number: Mapped[str] = mapped_column(Text)
+    payment_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("payments.id"))
+    fee_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("fee_accounts.id"))
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    method: Mapped[PaymentMethod] = mapped_column(pg_enum(PaymentMethod, "payment_method"))
+    status: Mapped[RefundStatus] = mapped_column(pg_enum(RefundStatus, "refund_status"), default=RefundStatus.REQUESTED)
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    rejected_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    rejected_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
+    paid_out_reference: Mapped[str | None] = mapped_column(Text)
+    provider_refund_reference: Mapped[str | None] = mapped_column(Text)
+    processed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class AccountAdjustment(Base):
+    """A credit or write-off. Once approved it pays bills the way money does."""
+
+    __tablename__ = "account_adjustments"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    adjustment_number: Mapped[str] = mapped_column(Text)
+    fee_account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("fee_accounts.id"))
+    invoice_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("invoices.id"))
+    adjustment_type: Mapped[AdjustmentType] = mapped_column(pg_enum(AdjustmentType, "adjustment_type"))
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[ApprovalStatus] = mapped_column(pg_enum(ApprovalStatus, "approval_status"), default=ApprovalStatus.PENDING)
+    requested_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    approved_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    rejected_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    rejected_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)

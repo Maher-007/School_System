@@ -287,7 +287,7 @@ class TestTheDatabaseKeepsTheBooks:
                 text(
                     "INSERT INTO ledger_entries (fee_account_id, entry_number, entry_type, direction, amount_minor, "
                     "currency, balance_after_minor, description, effective_date, entry_hash) "
-                    "VALUES (:a, 999, 'PAYMENT', 'CREDIT', 100, 'GHS', -12345, 'test', current_date, '\\x00')"
+                    "VALUES (:a, 999, 'INVOICE_VOID', 'CREDIT', 100, 'GHS', -12345, 'test', current_date, '\\x00')"
                 ),
                 {"a": account_row.id},
             )

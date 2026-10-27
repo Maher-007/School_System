@@ -273,7 +273,7 @@ async function chooseDemoTerm(page: Page) {
   await page.getByLabel('Class').selectOption({ label: 'JHS 2B' });
 }
 
-test('a bursar bills a class, takes a payment, sets up plans and discounts, and the books still add up', async ({ page }) => {
+test('a bursar bills a class, takes payments, reverses a bounced cheque, sets up plans and discounts, and the books still add up', async ({ page }) => {
   await signIn(page, 'superadmin');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Fees' }).click();
 
@@ -320,6 +320,25 @@ test('a bursar bills a class, takes a payment, sets up plans and discounts, and 
   const receipt = page.getByRole('region', { name: /^Receipt RCT-\d{4}-\d{6}$/ });
   await expect(receipt).toBeVisible();
   await expect(receipt.getByText('GH₵ 1.00', { exact: true })).toBeVisible();
+
+  // A cheque that bounces: recorded, then reversed. Reversing needs a fresh
+  // check, and the code given at sign-in a moment ago is one.
+  await page.getByRole('link', { name: '← Ama Mensah' }).click();
+  await page.getByRole('button', { name: 'Record a payment' }).click();
+  const cheque = page.getByRole('dialog');
+  await cheque.getByLabel('Amount (GH₵)').fill('2');
+  await cheque.getByLabel('Paid by').selectOption('CHEQUE');
+  await cheque.getByLabel('Slip, cheque or transaction number').fill(`E2E-${Date.now()}`);
+  await cheque.getByLabel('Paid in by').fill('Efua Mensah');
+  await cheque.getByRole('button', { name: 'Record GH₵ 2.00' }).click();
+  const chequeReceipt = page.getByRole('region', { name: /^Receipt RCT-\d{4}-\d{6}$/ });
+  await expect(chequeReceipt).toBeVisible();
+  const number = (await chequeReceipt.getAttribute('aria-label'))!.replace('Receipt ', '');
+  await page.getByRole('link', { name: '← Ama Mensah' }).click();
+  await page.getByRole('button', { name: `Reverse ${number}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Reverse the payment' }).click();
+  await expect(page.getByText(`Payment ${number} is reversed. What it paid for is owed again.`)).toBeVisible();
+  await expect(page.getByText('Reversed: The cheque bounced').first()).toBeVisible();
 
   // A payment plan and a bursary scheme, made the first time through.
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Fees' }).click();

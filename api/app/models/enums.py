@@ -418,3 +418,24 @@ class AwardStatus(_Str):
     APPROVED = "APPROVED"
     REVOKED = "REVOKED"
     EXPIRED = "EXPIRED"
+
+
+class RefundStatus(_Str):
+    REQUESTED = "REQUESTED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    PROCESSING = "PROCESSING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class AdjustmentType(_Str):
+    DEBIT = "DEBIT"
+    CREDIT = "CREDIT"
+    WRITE_OFF = "WRITE_OFF"
+
+
+class ApprovalStatus(_Str):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
