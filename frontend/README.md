@@ -50,7 +50,10 @@ the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 to match
   subject's report cards are published its marks lock; a teacher can then request a change,
   with a reason, for an administrator to approve.
 - **Parents** read their children's published report cards and fees (what each bill is for,
-  what is owed, what was received); **students** read their own.
+  what is owed, what was received), and a parent the school has marked "may pay online" (on
+  the pupil's page) pays through the payment service's own checkout, by mobile money or
+  card, and comes back to a page that waits for the school's server to confirm it.
+  **Students** read their own fees and report cards.
 
 **Everyone** has a Security page: two-factor sign-in with an authenticator app (scan a QR
 code, confirm a code, save ten recovery codes), the browsers allowed to skip the code for 30

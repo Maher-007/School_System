@@ -20,10 +20,11 @@ from app.auth.dependencies import IdentityDep, SessionDep, require_permission
 from app.auth.scope import AccessScope
 from app.common import refs
 from app.common.schemas import DataList
+from app.config import get_settings
 from app.models.academic import AcademicPeriod, Course, CourseEnrollment, CourseOffering, Level
-from app.models.enums import AccessCondition, CourseEnrollmentStatus
+from app.models.enums import AccessCondition, CourseEnrollmentStatus, GuardianLinkStatus
 from app.models.identity import Permission, RolePermission, User
-from app.models.people import Student
+from app.models.people import Student, StudentGuardian
 
 router = APIRouter(tags=["me"])
 
@@ -146,6 +147,9 @@ class ChildOut(BaseModel):
     status: str
     boarding_status: str = Field(serialization_alias="boardingStatus")
     level: LevelRef
+    #: This parent may pay the child's fees online: the school flagged them
+    #: (decision E4) and online payment is set up.
+    can_pay_online: bool = Field(serialization_alias="canPayOnline")
 
 
 @router.get("/me/children")
@@ -171,6 +175,19 @@ async def my_children(
         .where(Student.id.in_(scope.linked_student_ids), Student.deleted_at.is_(None))
         .order_by(Student.admission_number)
     )
+    online = bool(get_settings().paystack_secret_key)
+    payers = set(
+        (
+            await session.scalars(
+                select(StudentGuardian.student_id).where(
+                    StudentGuardian.guardian_user_id == scope.user_id,
+                    StudentGuardian.student_id.in_(scope.linked_student_ids),
+                    StudentGuardian.status == GuardianLinkStatus.ACTIVE,
+                    StudentGuardian.can_make_payments.is_(True),
+                )
+            )
+        ).all()
+    )
     return DataList(
         data=[
             ChildOut(
@@ -182,6 +199,7 @@ async def my_children(
                 status=str(student.status),
                 boarding_status=str(student.boarding_status),
                 level=LevelRef(code=level.code, name=level.name),
+                can_pay_online=online and student.id in payers,
             )
             for student, user, level in rows.all()
         ]

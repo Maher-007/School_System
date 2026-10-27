@@ -24,6 +24,7 @@ from app.common import refs
 from app.common.problem import ProblemError
 from app.common.schemas import DataList
 from app.finance import schemas, service
+from app.finance.gateway import get_gateway_factory
 from app.models.enums import AccessCondition, ApprovalStatus, AwardStatus, InvoiceStatus, RefundStatus
 from app.models.people import Student
 
@@ -297,9 +298,12 @@ async def approve_refund(
     session: SessionDep,
     identity: IdentityDep,
     scope: Annotated[AccessScope, Depends(require_permission("refunds.approve", ANY))],
+    gateway: Annotated[service.Callable[[], service.PaymentGateway], Depends(get_gateway_factory)],
 ) -> schemas.RefundOut:
-    """Approved and paid out in one step: a REFUND debit, and the payment pays for less."""
-    return await service.approve_refund(session, scope, refund_id, body, identity.user_id)
+    """Offline: approved and paid out in one step. Online: sent back through the
+    gateway, completing when it confirms. Either way a REFUND debit, and the
+    payment pays for less."""
+    return await service.approve_refund(session, scope, refund_id, body, identity.user_id, gateway)
 
 
 @router.post("/refunds/{refund_id}/reject")

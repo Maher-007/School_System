@@ -1,4 +1,4 @@
-"""Fees, bills, the ledger and offline payments — schema §19, API §20, stages 1 to 3a.
+"""Fees, bills, the ledger and offline payments — schema §19, API §20, stages 1 to 3b.
 
 Who may do what is decided by the routes; this module keeps the books:
 
@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy import case, delete, func, or_, select, text, update
@@ -44,6 +45,7 @@ from app.auth.scope import AccessScope
 from app.common import refs
 from app.common.problem import ProblemError
 from app.finance import schemas
+from app.finance.gateway import GatewayError, PaymentGateway
 from app.models.academic import AcademicPeriod, AcademicYear, ClassGroup, ClassGroupEnrollment
 from app.models.enums import (
     AccessCondition,
@@ -62,6 +64,7 @@ from app.models.enums import (
     PaymentStatus,
     RefundStatus,
     StudentStatus,
+    TxnStatus,
 )
 from app.models.finance import (
     AccountAdjustment,
@@ -78,6 +81,7 @@ from app.models.finance import (
     LedgerEntry,
     Payment,
     PaymentAllocation,
+    PaymentTransaction,
     Refund,
     StudentDiscountAward,
 )
@@ -1768,9 +1772,14 @@ async def _refund_views(session: AsyncSession, refunds: list[Refund]) -> list[sc
     if not refunds:
         return []
     pupils = await _account_pupils(session, {r.fee_account_id for r in refunds})
-    receipts = dict(
-        (await session.execute(select(Payment.id, Payment.receipt_number).where(Payment.id.in_({r.payment_id for r in refunds})))).all()
-    )
+    paid = {
+        pid: (number, source)
+        for pid, number, source in (
+            await session.execute(
+                select(Payment.id, Payment.receipt_number, Payment.source).where(Payment.id.in_({r.payment_id for r in refunds}))
+            )
+        ).all()
+    }
     people = await _people(session, {x for r in refunds for x in (r.requested_by, r.approved_by, r.rejected_by)})
     views = []
     for r in refunds:
@@ -1780,7 +1789,8 @@ async def _refund_views(session: AsyncSession, refunds: list[Refund]) -> list[sc
                 id=r.id,
                 refund_number=r.refund_number,
                 payment_id=r.payment_id,
-                receipt_number=receipts.get(r.payment_id, ""),
+                receipt_number=paid[r.payment_id][0],
+                source=str(paid[r.payment_id][1]),
                 student_id=student_id,
                 student_name=name,
                 admission_number=number,
@@ -1788,6 +1798,7 @@ async def _refund_views(session: AsyncSession, refunds: list[Refund]) -> list[sc
                 currency=r.currency,
                 method=str(r.method),
                 reason=r.reason,
+                failure_reason=r.failure_reason,
                 status=str(r.status),
                 requested_by_id=r.requested_by,
                 requested_by_name=people.get(r.requested_by, "Someone"),
@@ -1863,10 +1874,6 @@ async def request_refund(
     payment = await session.get(Payment, body.payment_id)
     if payment is None:
         raise ProblemError.not_found("That payment")
-    if payment.source != PaymentSource.OFFLINE:
-        raise ProblemError(
-            "STATE_INVALID", "An online payment is refunded through the payment gateway, which is not connected yet."
-        )
     if payment.status not in (PaymentStatus.CONFIRMED, PaymentStatus.PARTIALLY_REFUNDED):
         raise ProblemError("STATE_INVALID", f"Payment {payment.receipt_number} cannot be refunded: it is {str(payment.status).lower().replace('_', ' ')}.")
     asked = await session.scalar(
@@ -1886,7 +1893,8 @@ async def request_refund(
         amount_minor=body.amount_minor,
         currency=payment.currency,
         reason=body.reason.strip(),
-        method=body.method,
+        # Money paid online goes back the way it came, through the gateway.
+        method=payment.method if payment.source == PaymentSource.GATEWAY else body.method,
         status=RefundStatus.REQUESTED,
         requested_by=requested_by,
     )
@@ -1897,9 +1905,16 @@ async def request_refund(
 
 
 async def approve_refund(
-    session: AsyncSession, scope: AccessScope, refund_id: uuid.UUID, body: schemas.ApproveRefund, approved_by: uuid.UUID
+    session: AsyncSession,
+    scope: AccessScope,
+    refund_id: uuid.UUID,
+    body: schemas.ApproveRefund,
+    approved_by: uuid.UUID,
+    gateway: Callable[[], PaymentGateway],
 ) -> schemas.RefundOut:
-    """The second person, who hands the money back: approved and paid out at once."""
+    """The second person. An offline refund is handed over and paid out at
+    once; an online one is sent back through the gateway, and completes when
+    the gateway says it has gone (its webhook, or the sweep asking)."""
     _require_any(scope, "approve refunds")
     refund = await session.get(Refund, refund_id)
     if refund is None:
@@ -1909,18 +1924,73 @@ async def approve_refund(
     _not_the_asker(refund.requested_by, approved_by, "A refund")
     payment = await session.get(Payment, refund.payment_id)
     assert payment is not None
-
-    # What the payment paid for is let go first; what is left of it pays again below.
-    await _release(session, reason=f"Refund {refund.refund_number}", payment_id=payment.id)
     now = dt.datetime.now(dt.UTC)
-    refund.status = RefundStatus.COMPLETED
     refund.approved_by = approved_by
     refund.approved_at = now
-    refund.processed_at = now
     refund.paid_out_reference = (body.paid_out_reference or "").strip() or None
+
+    if payment.source == PaymentSource.OFFLINE:
+        await _complete_refund(session, refund, payment, by=approved_by)
+        return (await _refund_views(session, [refund]))[0]
+
+    txn = await session.get(PaymentTransaction, payment.payment_transaction_id)
+    assert txn is not None
+    send = gateway()  # no gateway set up: refused before anything changes
+    refund.status = RefundStatus.APPROVED
+    await session.flush()
+    try:
+        result = await send.refund(
+            reference=txn.reference, amount_minor=refund.amount_minor, currency=refund.currency, note=refund.reason[:200]
+        )
+    except GatewayError as error:
+        refund.status = RefundStatus.FAILED
+        refund.failure_reason = str(error)[:300]
+        await session.flush()
+        return (await _refund_views(session, [refund]))[0]
+    refund.provider_refund_reference = result.provider_refund_id
+    refund.status = RefundStatus.PROCESSING
+    await session.flush()
+    await _act_on_gateway_refund(session, refund, payment, result.status)
+    return (await _refund_views(session, [refund]))[0]
+
+
+async def _act_on_gateway_refund(session: AsyncSession, refund: Refund, payment: Payment, status: str) -> bool:
+    """processed: done. failed: failed. Anything else: still with the gateway."""
+    if status == "processed":
+        await _complete_refund(session, refund, payment, by=refund.approved_by)
+        return True
+    if status == "failed":
+        refund.status = RefundStatus.FAILED
+        refund.failure_reason = "The payment service could not send the money back."
+        await session.flush()
+        return True
+    return False
+
+
+async def settle_refund(session: AsyncSession, gateway: Callable[[], PaymentGateway], refund: Refund) -> bool:
+    """Asks the gateway about a refund it is still handling. True once it is settled."""
+    if refund.status != RefundStatus.PROCESSING or not refund.provider_refund_reference:
+        return False
+    result = await gateway().fetch_refund(refund.provider_refund_reference)
+    payment = await session.get(Payment, refund.payment_id)
+    assert payment is not None
+    return await _act_on_gateway_refund(session, refund, payment, result.status)
+
+
+async def _complete_refund(session: AsyncSession, refund: Refund, payment: Payment, *, by: uuid.UUID | None) -> None:
+    """The money has gone back: the ledger says so, and the payment pays for less."""
+    # What the payment paid for is let go first; what is left of it pays again below.
+    await _release(session, reason=f"Refund {refund.refund_number}", payment_id=payment.id)
+    refund.status = RefundStatus.COMPLETED
+    refund.processed_at = dt.datetime.now(dt.UTC)
     await session.flush()
     refunded = (await _refunded(session, [payment.id])).get(payment.id, 0)
-    payment.status = PaymentStatus.REFUNDED if refunded >= payment.amount_minor else PaymentStatus.PARTIALLY_REFUNDED
+    whole = refunded >= payment.amount_minor
+    payment.status = PaymentStatus.REFUNDED if whole else PaymentStatus.PARTIALLY_REFUNDED
+    if payment.payment_transaction_id:
+        txn = await session.get(PaymentTransaction, payment.payment_transaction_id)
+        if txn is not None and txn.status in (TxnStatus.SUCCEEDED, TxnStatus.PARTIALLY_REFUNDED):
+            txn.status = TxnStatus.REFUNDED if whole else TxnStatus.PARTIALLY_REFUNDED
     await session.flush()
 
     account = await session.get(FeeAccount, payment.fee_account_id)
@@ -1928,10 +1998,9 @@ async def approve_refund(
     await _post(
         session, account, LedgerEntryType.REFUND, refund.amount_minor,
         f"{refund.refund_number}: refund of {payment.receipt_number}, {str(refund.method).replace('_', ' ').lower()}",
-        by=approved_by, payment_id=payment.id, refund_id=refund.id,
+        by=by, payment_id=payment.id, refund_id=refund.id,
     )
     await auto_allocate(session, account.id)
-    return (await _refund_views(session, [refund]))[0]
 
 
 async def reject_refund(

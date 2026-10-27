@@ -241,6 +241,8 @@ model User {
   adjustmentsRequested        AccountAdjustment[]       @relation("AdjustmentRequestedBy")
   adjustmentsApproved         AccountAdjustment[]       @relation("AdjustmentApprovedBy")
   adjustmentsRejected         AccountAdjustment[]       @relation("AdjustmentRejectedBy")
+  paymentTransactions         PaymentTransaction[]      @relation("TransactionInitiatedBy")
+  transactionEvents           PaymentTransactionEvent[] @relation("TransactionEventActor")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -1092,6 +1094,7 @@ model Student {
   feeAccount        FeeAccount?
   invoices          Invoice[]
   discountAwards    StudentDiscountAward[]
+  paymentTransactions PaymentTransaction[]
   payments          Payment[]
 
   @@index([currentLevelId, status])
@@ -1114,7 +1117,8 @@ model StudentGuardian {
   receivesFinancialNotifications Boolean @default(true) @map("receives_financial_notifications")
   /// Decision E4: only flagged guardians may pay. Separated parents are common,
   /// and one paying party is often the agreed arrangement.
-  canMakePayments                Boolean @default(true) @map("can_make_payments")
+  /// E4: only a guardian the school has flagged may pay online. Off unless set.
+  canMakePayments                Boolean @default(false) @map("can_make_payments")
 
   status    GuardianLinkStatus
   linkedVia GuardianLinkMethod @map("linked_via")
@@ -2573,6 +2577,57 @@ enum ApprovalStatus {
   @@map("approval_status")
 }
 
+enum PaymentPurpose {
+  FEES
+  ADMISSION_APPLICATION_FEE
+
+  @@map("payment_purpose")
+}
+
+enum RequestedChannel {
+  CARD
+  MOBILE_MONEY
+  ANY
+
+  @@map("requested_channel")
+}
+
+enum TxnStatus {
+  INITIATED
+  PENDING
+  SUCCEEDED
+  FAILED
+  ABANDONED
+  CANCELLED
+  AMOUNT_MISMATCH
+  REVERSED
+  REFUNDED
+  PARTIALLY_REFUNDED
+
+  @@map("txn_status")
+}
+
+enum TxnEventSource {
+  INITIATION
+  WEBHOOK
+  VERIFY_API
+  BROWSER_RETURN
+  RECONCILIATION_JOB
+  ADMIN
+
+  @@map("txn_event_source")
+}
+
+enum WebhookProcessingStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED_DUPLICATE
+  REJECTED_BAD_SIGNATURE
+  FAILED
+
+  @@map("webhook_processing_status")
+}
+
 /// Tuition, PTA dues, feeding... Seeded; administrators may add more.
 model FeeCategory {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -2658,6 +2713,7 @@ model FeeAccount {
   payments Payment[]
   refunds     Refund[]
   adjustments AccountAdjustment[]
+  transactions PaymentTransaction[]
 
   @@map("fee_accounts")
 }
@@ -2815,7 +2871,7 @@ model Payment {
   amountMinor           BigInt        @map("amount_minor")
   currency              String        @db.Char(3)
   paidAt                DateTime      @map("paid_at") @db.Timestamptz(6)
-  /// The gateway transaction, once gateways exist; its key then.
+  /// The gateway transaction an online payment came from: one payment per transaction.
   paymentTransactionId  String?       @unique @map("payment_transaction_id") @db.Uuid
   offlineReference      String?       @map("offline_reference")
   offlineEvidenceFileId String?       @map("offline_evidence_file_id") @db.Uuid
@@ -2834,6 +2890,7 @@ model Payment {
   payer       User?               @relation("PaymentPayer", fields: [payerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   recordedBy  User?               @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   reversedBy  User?               @relation("PaymentReversedBy", fields: [reversedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  transaction PaymentTransaction? @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   allocations PaymentAllocation[]
   entries     LedgerEntry[]
   refunds     Refund[]
@@ -3080,4 +3137,112 @@ model AccountAdjustment {
   @@index([status, createdAt])
   @@index([feeAccountId])
   @@map("account_adjustments")
+}
+
+// ── Online payments (schema §19, stage 3b) ──────────────────────────────────
+//
+// THE BROWSER NEVER COMPLETES A PAYMENT. A transaction is opened here, paid on
+// the gateway's hosted page, and settled only by our own call to the gateway's
+// verify API, prompted by a signed webhook, a poll or the sweep. No card
+// number, CVV, PIN or expiry has a column anywhere.
+
+/// One checkout attempt with the gateway.
+model PaymentTransaction {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// Ours, sent to the gateway: PAY- and random.
+  reference             String           @unique
+  /// The client's key: a double-tap opens one transaction, not two.
+  idempotencyKey        String           @map("idempotency_key")
+  initiatedByUserId     String           @map("initiated_by_user_id") @db.Uuid
+  /// PAYSTACK. Its credentials come from the environment until gateway
+  /// settings are editable in the app.
+  provider              String           @default("PAYSTACK")
+  purpose               PaymentPurpose   @default(FEES)
+  feeAccountId          String?          @map("fee_account_id") @db.Uuid
+  studentId             String?          @map("student_id") @db.Uuid
+  /// What we expect. The gateway's amount and currency are compared to it.
+  amountMinor           BigInt           @map("amount_minor")
+  currency              String           @db.Char(3)
+  channelRequested      RequestedChannel @default(ANY) @map("channel_requested")
+  status                TxnStatus        @default(INITIATED)
+  providerTransactionId String?          @map("provider_transaction_id")
+  authorizationUrl      String?          @map("authorization_url")
+  accessCode            String?          @map("access_code")
+  channelUsed           String?          @map("channel_used")
+  cardBrand             String?          @map("card_brand")
+  /// The only card data stored.
+  cardLast4             String?          @map("card_last4") @db.Char(4)
+  momoProvider          String?          @map("momo_provider")
+  momoNumberMasked      String?          @map("momo_number_masked")
+  gatewayFeeMinor       BigInt?          @map("gateway_fee_minor")
+  gatewayMessage        String?          @map("gateway_message")
+  failureReason         String?          @map("failure_reason")
+  expiresAt             DateTime         @map("expires_at") @db.Timestamptz(6)
+  verifiedAt            DateTime?        @map("verified_at") @db.Timestamptz(6)
+  succeededAt           DateTime?        @map("succeeded_at") @db.Timestamptz(6)
+  clientIp              String?          @map("client_ip") @db.Inet
+  userAgent             String?          @map("user_agent")
+
+  initiatedBy User                      @relation("TransactionInitiatedBy", fields: [initiatedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  feeAccount  FeeAccount?               @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  student     Student?                  @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  events      PaymentTransactionEvent[]
+  payment     Payment?
+
+  @@unique([initiatedByUserId, idempotencyKey])
+  @@index([feeAccountId, createdAt(sort: Desc)])
+  @@index([initiatedByUserId, createdAt(sort: Desc)])
+  @@map("payment_transactions")
+}
+
+/// APPEND-ONLY. Every status change, and what caused it.
+model PaymentTransactionEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  paymentTransactionId String         @map("payment_transaction_id") @db.Uuid
+  fromStatus           TxnStatus?     @map("from_status")
+  toStatus             TxnStatus      @map("to_status")
+  source               TxnEventSource
+  webhookEventId       String?        @map("webhook_event_id") @db.Uuid
+  actorUserId          String?        @map("actor_user_id") @db.Uuid
+  /// Sanitised: never a card number or a secret.
+  detail               Json?
+
+  transaction  PaymentTransaction @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  webhookEvent WebhookEvent?      @relation(fields: [webhookEventId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor        User?              @relation("TransactionEventActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([paymentTransactionId, createdAt])
+  @@map("payment_transaction_events")
+}
+
+/// Every inbound webhook, stored before it is processed. A bad signature is
+/// kept, for alerting, and never processed.
+model WebhookEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  provider         String
+  /// A hash of the raw body: the same delivery twice is one row.
+  dedupeKey        String                  @map("dedupe_key")
+  eventType        String?                 @map("event_type")
+  signatureValid   Boolean                 @map("signature_valid")
+  sourceIp         String?                 @map("source_ip") @db.Inet
+  headers          Json?
+  payload          Json?
+  processingStatus WebhookProcessingStatus @default(RECEIVED) @map("processing_status")
+  attempts         Int                     @default(0) @db.SmallInt
+  processedAt      DateTime?               @map("processed_at") @db.Timestamptz(6)
+  processingError  String?                 @map("processing_error")
+
+  transactionEvents PaymentTransactionEvent[]
+
+  @@unique([provider, dedupeKey])
+  @@index([processingStatus, createdAt])
+  @@map("webhook_events")
 }

@@ -1,6 +1,6 @@
 /**
  * A stand-in for the network: answers by "METHOD /path" and records what it
- * was asked, including the Authorization header each request carried.
+ * was asked, including the Authorization and Idempotency-Key headers.
  */
 
 import { vi } from 'vitest';
@@ -11,6 +11,7 @@ export interface Sent {
   method: string;
   path: string;
   authorization: string | null;
+  idempotencyKey: string | null;
   body: unknown;
 }
 
@@ -43,6 +44,7 @@ export function fakeApi(routes: Record<string, Handler | Handler[]>): Sent[] {
         method: request.method,
         path: url.pathname,
         authorization: request.headers.get('Authorization'),
+        idempotencyKey: request.headers.get('Idempotency-Key'),
         body: text ? JSON.parse(text) : undefined,
       });
 

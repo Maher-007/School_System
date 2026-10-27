@@ -9,6 +9,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   EmptyState,
   ErrorNotice,
   Loading,
@@ -390,7 +391,71 @@ export function StudentDetailPage() {
           </form>
         </Card>
       </div>
+
+      <Guardians studentId={s.id} />
     </>
+  );
+}
+
+/**
+ * Who is linked to the pupil, and which of them may pay online (decision E4:
+ * only the guardians the school flags). Linking parents comes with sign-up.
+ */
+function Guardians({ studentId }: { studentId: string }) {
+  const can = useCan();
+  const queryClient = useQueryClient();
+  const guardians = useQuery({
+    queryKey: ['students', studentId, 'guardians'],
+    queryFn: () =>
+      call(() => api.GET('/api/v1/students/{student_id}/guardians', { params: { path: { student_id: studentId } } })),
+  });
+  const change = useMutation({
+    mutationFn: (g: { id: string; canMakePayments: boolean }) =>
+      call(() =>
+        api.PATCH('/api/v1/student-guardians/{link_id}', {
+          params: { path: { link_id: g.id } },
+          body: { canMakePayments: g.canMakePayments },
+        }),
+      ),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['students', studentId, 'guardians'] }),
+  });
+  return (
+    <div className="mt-6">
+      <Card title="Guardians">
+        {guardians.isPending && <Loading />}
+        <ErrorNotice error={guardians.error ?? change.error} onRetry={() => guardians.refetch()} />
+        {guardians.data && guardians.data.data.length === 0 && (
+          <p className="text-sm text-slate-600">No guardian is linked to this pupil yet.</p>
+        )}
+        <ul className="divide-y divide-slate-100">
+          {guardians.data?.data.map((g) => (
+            <li key={g.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+              <div>
+                <p className="text-sm font-medium text-slate-900">
+                  {g.firstName} {g.lastName}{' '}
+                  <span className="font-normal text-slate-600">
+                    · {humanise(g.relationship)}
+                    {g.isPrimary ? ' · primary' : ''}
+                  </span>{' '}
+                  {g.status !== 'ACTIVE' && <Badge status={g.status} />}
+                </p>
+                <p className="text-xs text-slate-600">{[g.mobileE164, g.email].filter(Boolean).join(' · ')}</p>
+              </div>
+              {can('guardian_links.approve') ? (
+                <Checkbox
+                  label="May pay online"
+                  checked={g.canMakePayments}
+                  disabled={change.isPending}
+                  onChange={(e) => change.mutate({ id: g.id, canMakePayments: e.target.checked })}
+                />
+              ) : (
+                <span className="text-xs text-slate-600">{g.canMakePayments ? 'May pay online' : 'Does not pay online'}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
   );
 }
 

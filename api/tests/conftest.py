@@ -89,7 +89,7 @@ from app.config import get_settings  # noqa: E402
 get_settings.cache_clear()
 
 from app.auth import hashing  # noqa: E402
-from app.db import Base, get_session  # noqa: E402
+from app.db import Base, get_session, get_session_factory  # noqa: E402
 from app.main import app as fastapi_app  # noqa: E402
 from app.models.enums import ScopeType, UserStatus  # noqa: E402
 from app.models.finance import DiscountScheme, DiscountSchemeCategory, InstalmentPlanTemplate  # noqa: E402
@@ -145,6 +145,9 @@ async def client() -> AsyncIterator[AsyncClient]:
                 raise
 
     fastapi_app.dependency_overrides[get_session] = override
+    # Work that outlives a request (a webhook processed after its reply) uses
+    # the test database too.
+    fastapi_app.dependency_overrides[get_session_factory] = lambda: _factory
     transport = ASGITransport(app=fastapi_app)
     async with AsyncClient(transport=transport, base_url="http://test") as http:
         yield http

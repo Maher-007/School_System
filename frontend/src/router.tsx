@@ -17,6 +17,7 @@ import { ApprovalsPage } from './pages/fees/ApprovalsPage';
 import { BillingPage, FeesPage } from './pages/fees/BillsPages';
 import { DiscountsPage } from './pages/fees/DiscountsPage';
 import { ChildFeesPage, MyFeesPage } from './pages/fees/FamilyFeesPages';
+import { PaymentResultPage } from './pages/fees/PayOnlinePages';
 import { PlansPage } from './pages/fees/PlansPage';
 import { PriceListPage } from './pages/fees/PriceListPage';
 import { FinanceReportsPage } from './pages/fees/ReportsPage';
@@ -99,6 +100,7 @@ export const routes: RouteObject[] = [
       { path: 'children/:childRef', element: only(['PARENT'], <ChildReportCardsPage />) },
       { path: 'children/report-cards/:cardRef', element: only(['PARENT'], <ChildReportCardPage />) },
       { path: 'children/:childRef/fees', element: only(['PARENT'], <ChildFeesPage />) },
+      { path: 'payments/result', element: only(['PARENT'], <PaymentResultPage />) },
 
       { path: 'my-report-cards', element: only(['STUDENT'], <MyReportCardsPage />) },
       { path: 'my-report-cards/:cardRef', element: only(['STUDENT'], <MyReportCardPage />) },

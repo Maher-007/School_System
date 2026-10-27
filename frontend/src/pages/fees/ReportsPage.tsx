@@ -129,6 +129,8 @@ export function FinanceReportsPage() {
           )}
         </Card>
 
+        <OnlinePayments />
+
         <Card title="Check the books" actions={<Button variant="secondary" busy={check.isPending} onClick={() => check.mutate()}>Run the check</Button>}>
           <p className="text-sm text-slate-600">
             Adds up every account from its entries and confirms no entry has been altered since it was written.
@@ -157,5 +159,62 @@ export function FinanceReportsPage() {
         </Card>
       </div>
     </>
+  );
+}
+
+/**
+ * Online payments a person must look at: the payment service reported a
+ * different amount from the one expected, so nothing was credited. And a
+ * button to ask the payment service about anything still open now, which a
+ * scheduled job also does every few minutes.
+ */
+function OnlinePayments() {
+  const parked = useQuery({
+    queryKey: ['payment-transactions', 'AMOUNT_MISMATCH'],
+    queryFn: () => call(() => api.GET('/api/v1/payment-transactions', { params: { query: { status: 'AMOUNT_MISMATCH' } } })),
+  });
+  const sweep = useMutation({
+    mutationFn: () => call(() => api.POST('/api/v1/finance/payments/sweep')),
+    onSuccess: () => void parked.refetch(),
+  });
+  return (
+    <Card
+      title="Online payments to check"
+      actions={
+        <Button variant="secondary" busy={sweep.isPending} onClick={() => sweep.mutate()}>
+          Check with the payment service now
+        </Button>
+      }
+    >
+      <p className="mb-3 text-sm text-slate-600">
+        A payment whose amount does not match its bill is never counted automatically. It waits here for a person.
+      </p>
+      <ErrorNotice error={parked.error ?? sweep.error} />
+      {sweep.data && (
+        <div className="mb-3">
+          <SuccessNotice>
+            {sweep.data.checked} open payments checked: {sweep.data.settled} paid, {sweep.data.abandoned} closed unpaid
+            {sweep.data.refunds ? `, ${sweep.data.refunds} refunds settled` : ''}.
+          </SuccessNotice>
+        </div>
+      )}
+      {parked.isPending && <Loading />}
+      {parked.data && parked.data.data.length === 0 && <p className="text-sm text-slate-700">None waiting.</p>}
+      {parked.data && parked.data.data.length > 0 && (
+        <ul className="divide-y divide-slate-100 text-sm">
+          {parked.data.data.map((t) => (
+            <li key={t.id} className="py-2.5">
+              <p className="font-medium text-slate-900">
+                {t.studentName} · {formatMoney(t.amountMinor, t.currency)} expected{' '}
+                <span className="font-mono text-xs text-slate-500">{t.reference}</span>
+              </p>
+              <p className="text-xs text-slate-600">
+                Paid by {t.initiatedByName}. {t.failureReason}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }

@@ -491,6 +491,9 @@ class TestProductionStartup:
 OPEN = {
     ("GET", "/healthz"), ("GET", "/readyz"),
     ("POST", "/auth/login"), ("POST", "/auth/login/mfa"), ("POST", "/auth/refresh"),
+    # Online payments (§4.6): the browser coming back from the gateway, and the
+    # gateway's signed notice. Neither credits anything; only a verify does.
+    ("GET", "/payments/return"), ("POST", "/webhooks/paystack"),
 }
 SIGNED_IN_ONLY = {
     ("POST", "/auth/logout"), ("POST", "/auth/logout-all"), ("POST", "/auth/step-up"),

@@ -69,8 +69,11 @@ from app.models.finance import (
     LedgerEntry,
     Payment,
     PaymentAllocation,
+    PaymentTransaction,
+    PaymentTransactionEvent,
     Refund,
     StudentDiscountAward,
+    WebhookEvent,
 )
 from app.models.identity import User
 from app.models.people import StaffProfile, Student, StudentGuardian
@@ -543,6 +546,22 @@ class World:
                     ("invoice_lines", "invoice_lines_only_while_draft", InvoiceLine, InvoiceLine.invoice_id.in_(select(Invoice.id).where(Invoice.fee_account_id.in_(account_ids)))),
                 ):
                     await self._with_trigger_off(table, trigger, delete(model).where(column))
+                # Online payments: their events, the webhooks that named them, then
+                # the transactions (after the payments, which point at them).
+                transactions = select(PaymentTransaction.id).where(PaymentTransaction.fee_account_id.in_(account_ids))
+                references = select(PaymentTransaction.reference).where(PaymentTransaction.fee_account_id.in_(account_ids))
+                await self._with_trigger_off(
+                    "payment_transaction_events", "payment_transaction_events_append_only",
+                    delete(PaymentTransactionEvent).where(PaymentTransactionEvent.payment_transaction_id.in_(transactions)),
+                )
+                await self._with_trigger_off(
+                    "webhook_events", "webhook_events_rules",
+                    delete(WebhookEvent).where(WebhookEvent.payload["data"]["reference"].astext.in_(references)),
+                )
+                await self._with_trigger_off(
+                    "payment_transactions", "payment_transactions_rules",
+                    delete(PaymentTransaction).where(PaymentTransaction.fee_account_id.in_(account_ids)),
+                )
                 await db.execute(delete(InvoiceInstalment).where(InvoiceInstalment.invoice_id.in_(select(Invoice.id).where(Invoice.fee_account_id.in_(account_ids)))))
                 await self._with_trigger_off(
                     "invoices", "invoices_frozen_once_issued", delete(Invoice).where(Invoice.fee_account_id.in_(account_ids))

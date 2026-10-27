@@ -182,7 +182,11 @@ export function AccountPage() {
                 <div className="min-w-0">
                   <p className="font-medium text-slate-900">
                     <span className={p.status === 'REVERSED' ? 'line-through' : ''}>{formatMoney(p.amountMinor, p.currency)}</span>{' '}
-                    <span className="font-normal text-slate-600">· {methodName(p.method)}</span>{' '}
+                    <span className="font-normal text-slate-600">
+                      · {p.source === 'GATEWAY' ? 'Online, ' : ''}
+                      {methodName(p.method).toLowerCase()}
+                      {p.channelDetail ? ` (${p.channelDetail})` : ''}
+                    </span>{' '}
                     <PaymentState payment={p} />
                   </p>
                   <p className="text-xs text-slate-600">
@@ -605,6 +609,7 @@ function Corrections({ account: a }: { account: Schemas['AccountOut'] }) {
                   {r.refundNumber} · {r.reason} · asked by {r.requestedByName}
                   {r.approvedByName ? `, approved by ${r.approvedByName}` : ''}
                   {r.rejectionReason ? `, turned down: ${r.rejectionReason}` : ''}
+                  {r.failureReason ? ` · failed: ${r.failureReason}` : ''}
                 </p>
               </div>
               <DecisionBadge status={r.status} />
@@ -672,7 +677,10 @@ function AskRefund({
       <p className="text-sm text-slate-700">
         Up to {formatMoney(most, payment.currency)} of this payment can be handed back
         {payment.unallocatedMinor > 0 ? `; ${formatMoney(payment.unallocatedMinor, payment.currency)} of it is unused credit` : ''}.
-        Money that paid a bill reopens that bill. Somebody else approves the refund and pays it out.
+        Money that paid a bill reopens that bill. Somebody else approves the refund
+        {payment.source === 'GATEWAY'
+          ? ', and it goes back through the payment service to the card or mobile money it came from.'
+          : ' and pays it out.'}
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
         <TextInput
@@ -683,13 +691,15 @@ function AskRefund({
           onChange={(e) => setAmount(e.target.value)}
           error={amountMinor === null ? 'Give an amount like 500' : amountMinor > most ? `At most ${formatMoney(most)}` : undefined}
         />
-        <SelectInput label="Paid back by" value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
-          {METHODS.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </SelectInput>
+        {payment.source !== 'GATEWAY' && (
+          <SelectInput label="Paid back by" value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
+            {METHODS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </SelectInput>
+        )}
       </div>
       <TextArea label="Why" required rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
       <ErrorNotice error={ask.error} shownFields={['reason']} />
@@ -1064,7 +1074,7 @@ function Receipt({ payment: p }: { payment: Schemas['PaymentOut'] }) {
     ['On', formatDateTime(p.paidAt)],
     ['Paid towards', appliedTo(p.allocations, p.unallocatedMinor, p.currency)],
     ['Balance after this payment', balanceText(p.balanceAfterMinor, p.currency)],
-    ['Received by', p.recordedByName ?? '—'],
+    ['Received by', p.source === 'GATEWAY' ? 'Paid online, through the payment service' : (p.recordedByName ?? '—')],
   ];
   return (
     <section

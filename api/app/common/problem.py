@@ -31,6 +31,8 @@ ProblemCode = Literal[
     "PAYLOAD_TOO_LARGE",
     "LENGTH_REQUIRED",
     "REFRESH_IN_PROGRESS",
+    "IDEMPOTENCY_KEY_REUSED",
+    "GATEWAY_UNAVAILABLE",
     "INTERNAL_ERROR",
 ]
 
@@ -50,6 +52,8 @@ PROBLEM_STATUS: dict[str, int] = {
     "PAYLOAD_TOO_LARGE": 413,
     "LENGTH_REQUIRED": 411,
     "REFRESH_IN_PROGRESS": 409,
+    "IDEMPOTENCY_KEY_REUSED": 422,
+    "GATEWAY_UNAVAILABLE": 503,
     "INTERNAL_ERROR": 500,
 }
 
@@ -69,6 +73,8 @@ PROBLEM_TITLE: dict[str, str] = {
     "PAYLOAD_TOO_LARGE": "That request is too large",
     "LENGTH_REQUIRED": "That request must say how large it is",
     "REFRESH_IN_PROGRESS": "Already refreshed",
+    "IDEMPOTENCY_KEY_REUSED": "That request was already made differently",
+    "GATEWAY_UNAVAILABLE": "The payment service did not answer",
     "INTERNAL_ERROR": "Something went wrong",
 }
 

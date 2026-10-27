@@ -46,6 +46,7 @@ class Books:
     class_id: str
     pupils: dict[str, str]
     categories: dict[str, str]
+    mother_phone: str = ""
 
 
 async def _finance_user(make_user, sign_in) -> dict[str, str]:
@@ -101,6 +102,7 @@ async def books(client, make_user, sign_in, world) -> Books:
         class_id=str(class_id),
         pupils={k: str(v) for k, v in pupils.items()},
         categories=categories,
+        mother_phone=mother_phone,
     )
 
 

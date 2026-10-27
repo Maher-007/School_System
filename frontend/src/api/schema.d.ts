@@ -645,7 +645,9 @@ export interface paths {
         put?: never;
         /**
          * Approve Refund
-         * @description Approved and paid out in one step: a REFUND debit, and the payment pays for less.
+         * @description Offline: approved and paid out in one step. Online: sent back through the
+         *     gateway, completing when it confirms. Either way a REFUND debit, and the
+         *     payment pays for less.
          */
         post: operations["approve_refund_api_v1_refunds__refund_id__approve_post"];
         delete?: never;
@@ -848,6 +850,125 @@ export interface paths {
         get: operations["my_fees_api_v1_me_fees_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/initiate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Initiate
+         * @description Opens a checkout on the gateway's own page. The same Idempotency-Key
+         *     again returns the same transaction: a double tap pays once.
+         */
+        post: operations["initiate_api_v1_payments_initiate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/transactions/{reference}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Transaction Status
+         * @description For the payer's page to poll. Only the payer's own transactions.
+         */
+        get: operations["transaction_status_api_v1_payments_transactions__reference__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Browser Return
+         * @description Where the gateway sends the browser back. Records the visit; CREDITS NOTHING.
+         */
+        get: operations["browser_return_api_v1_payments_return_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/paystack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Paystack Webhook
+         * @description Stored, answered at once, processed after (§4.6). A bad signature is
+         *     kept and never processed; a replay is answered and ignored.
+         */
+        post: operations["paystack_webhook_api_v1_webhooks_paystack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payment-transactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Transactions */
+        get: operations["list_transactions_api_v1_payment_transactions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/finance/payments/sweep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sweep
+         * @description What a lost webhook would have done. Safe to run at any time, as often as wanted.
+         */
+        post: operations["sweep_api_v1_finance_payments_sweep_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1245,6 +1366,43 @@ export interface paths {
         head?: never;
         /** Update Student */
         patch: operations["update_student_api_v1_students__student_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/students/{student_id}/guardians": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Guardians */
+        get: operations["list_guardians_api_v1_students__student_id__guardians_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/student-guardians/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Guardian
+         * @description Whether this guardian may pay online, and hears about fees.
+         */
+        patch: operations["update_guardian_api_v1_student_guardians__link_id__patch"];
         trace?: never;
     };
     "/api/v1/class-sessions": {
@@ -2225,6 +2383,8 @@ export interface components {
             /** Boardingstatus */
             boardingStatus: string;
             level: components["schemas"]["LevelRef"];
+            /** Canpayonline */
+            canPayOnline: boolean;
         };
         /** ClassAddResultOut */
         ClassAddResultOut: {
@@ -2935,6 +3095,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["GradingScaleOut"][];
         };
+        /** DataList[GuardianOut] */
+        DataList_GuardianOut_: {
+            /** Data */
+            data: components["schemas"]["GuardianOut"][];
+        };
         /** DataList[InvoiceOut] */
         DataList_InvoiceOut_: {
             /** Data */
@@ -2999,6 +3164,11 @@ export interface components {
         DataList_TeachingOut_: {
             /** Data */
             data: components["schemas"]["TeachingOut"][];
+        };
+        /** DataList[TransactionOut] */
+        DataList_TransactionOut_: {
+            /** Data */
+            data: components["schemas"]["TransactionOut"][];
         };
         /** DataList[TrustedDeviceOut] */
         DataList_TrustedDeviceOut_: {
@@ -3271,10 +3441,73 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** GuardianOut */
+        GuardianOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Userid
+             * Format: uuid
+             */
+            userId: string;
+            /** Firstname */
+            firstName: string;
+            /** Lastname */
+            lastName: string;
+            /** Mobilee164 */
+            mobileE164: string | null;
+            /** Email */
+            email: string | null;
+            /** Relationship */
+            relationship: string;
+            /** Isprimary */
+            isPrimary: boolean;
+            /** Status */
+            status: string;
+            /** Canmakepayments */
+            canMakePayments: boolean;
+            /** Receivesfinancialnotifications */
+            receivesFinancialNotifications: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * InitiatePayment
+         * @description A parent paying a child's fees online. Leave the amount out to pay what is owed.
+         */
+        InitiatePayment: {
+            /** Studentref */
+            studentRef: string;
+            /** Amountminor */
+            amountMinor?: number | null;
+            /**
+             * Channel
+             * @default ANY
+             * @enum {string}
+             */
+            channel: "CARD" | "MOBILE_MONEY" | "ANY";
+        };
+        /** InitiatedOut */
+        InitiatedOut: {
+            /** Reference */
+            reference: string;
+            /** Authorizationurl */
+            authorizationUrl: string;
+            /** Accesscode */
+            accessCode: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /** Status */
+            status: string;
         };
         /** InstalmentIn */
         InstalmentIn: {
@@ -3861,6 +4094,37 @@ export interface components {
             /** Limit */
             limit: number;
         };
+        /**
+         * PayerTransactionOut
+         * @description A payment as its payer follows it: no internal ids (E1).
+         */
+        PayerTransactionOut: {
+            /** Reference */
+            reference: string;
+            /** Status */
+            status: string;
+            /** Amountminor */
+            amountMinor: number;
+            /** Currency */
+            currency: string;
+            /** Studentref */
+            studentRef: string | null;
+            /** Studentname */
+            studentName: string | null;
+            /** Channelused */
+            channelUsed: string | null;
+            /** Cardbrand */
+            cardBrand: string | null;
+            /** Cardlast4 */
+            cardLast4: string | null;
+            /** Receiptnumber */
+            receiptNumber: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+        };
         /** PaymentOut */
         PaymentOut: {
             /**
@@ -4244,6 +4508,8 @@ export interface components {
             paymentId: string;
             /** Receiptnumber */
             receiptNumber: string;
+            /** Source */
+            source: string;
             /**
              * Studentid
              * Format: uuid
@@ -4261,6 +4527,8 @@ export interface components {
             method: string;
             /** Reason */
             reason: string;
+            /** Failurereason */
+            failureReason: string | null;
             /** Status */
             status: string;
             /**
@@ -4901,6 +5169,19 @@ export interface components {
             /** Submitted */
             submitted: number;
         };
+        /** SweepOut */
+        SweepOut: {
+            /** Checked */
+            checked: number;
+            /** Settled */
+            settled: number;
+            /** Abandoned */
+            abandoned: number;
+            /** Webhooks */
+            webhooks: number;
+            /** Refunds */
+            refunds: number;
+        };
         /** TeacherAssignedOut */
         TeacherAssignedOut: {
             /**
@@ -4957,6 +5238,46 @@ export interface components {
             accessToken: string;
             /** Expiresin */
             expiresIn: number;
+        };
+        /**
+         * TransactionOut
+         * @description For the bursar: every online payment attempt, and what became of it.
+         */
+        TransactionOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Reference */
+            reference: string;
+            /** Status */
+            status: string;
+            /** Amountminor */
+            amountMinor: number;
+            /** Currency */
+            currency: string;
+            /** Studentid */
+            studentId: string | null;
+            /** Studentname */
+            studentName: string | null;
+            /** Admissionnumber */
+            admissionNumber: string | null;
+            /** Initiatedbyname */
+            initiatedByName: string;
+            /** Channelused */
+            channelUsed: string | null;
+            /** Gatewaymessage */
+            gatewayMessage: string | null;
+            /** Failurereason */
+            failureReason: string | null;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Verifiedat */
+            verifiedAt: string | null;
         };
         /** TrustedDeviceOut */
         TrustedDeviceOut: {
@@ -5040,6 +5361,13 @@ export interface components {
             amountMinor?: number | null;
             /** Isactive */
             isActive?: boolean | null;
+        };
+        /** UpdateGuardian */
+        UpdateGuardian: {
+            /** Canmakepayments */
+            canMakePayments?: boolean | null;
+            /** Receivesfinancialnotifications */
+            receivesFinancialNotifications?: boolean | null;
         };
         /**
          * UpdateLevel
@@ -5129,6 +5457,14 @@ export interface components {
         VoidInvoice: {
             /** Reason */
             reason: string;
+        };
+        /**
+         * WebhookReceived
+         * @description All a webhook is told: it arrived. Never whether it was believed.
+         */
+        WebhookReceived: {
+            /** Received */
+            received: boolean;
         };
         /** YearGroupOut */
         YearGroupOut: {
@@ -6746,6 +7082,172 @@ export interface operations {
             };
         };
     };
+    initiate_api_v1_payments_initiate_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InitiatePayment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transaction_status_api_v1_payments_transactions__reference__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reference: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PayerTransactionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    browser_return_api_v1_payments_return_get: {
+        parameters: {
+            query?: {
+                reference?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paystack_webhook_api_v1_webhooks_paystack_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookReceived"];
+                };
+            };
+        };
+    };
+    list_transactions_api_v1_payment_transactions_get: {
+        parameters: {
+            query?: {
+                status?: ("INITIATED" | "PENDING" | "SUCCEEDED" | "FAILED" | "ABANDONED" | "CANCELLED" | "AMOUNT_MISMATCH" | "REVERSED" | "REFUNDED" | "PARTIALLY_REFUNDED") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_TransactionOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sweep_api_v1_finance_payments_sweep_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SweepOut"];
+                };
+            };
+        };
+    };
     list_levels_api_v1_levels_get: {
         parameters: {
             query?: never;
@@ -7849,6 +8351,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StudentUpdatedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_guardians_api_v1_students__student_id__guardians_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                student_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_GuardianOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_guardian_api_v1_student_guardians__link_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGuardian"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuardianOut"];
                 };
             };
             /** @description Validation Error */

@@ -168,7 +168,14 @@ function WaitingRefund({ refund: r, onDone }: { refund: Refund; onDone: (message
           body: { paidOutReference: reference.trim() || null },
         }),
       ),
-    onSuccess: () => finish(`${formatMoney(r.amountMinor, r.currency)} refunded to ${r.studentName}’s payer (${r.refundNumber}).`),
+    onSuccess: (done) =>
+      finish(
+        done.status === 'PROCESSING'
+          ? `${formatMoney(r.amountMinor, r.currency)} is on its way back through the payment service (${r.refundNumber}). It completes when they confirm.`
+          : done.status === 'FAILED'
+            ? `The payment service could not send ${r.refundNumber} back: ${done.failureReason ?? 'no reason given'}.`
+            : `${formatMoney(r.amountMinor, r.currency)} refunded to ${r.studentName}’s payer (${r.refundNumber}).`,
+      ),
   });
   const reject = useMutation({
     mutationFn: (reason: string) =>
@@ -184,7 +191,9 @@ function WaitingRefund({ refund: r, onDone }: { refund: Refund; onDone: (message
           <Button variant="secondary" onClick={() => setOpen('reject')}>
             Turn down
           </Button>
-          {!mine && can('refunds.approve') && <Button onClick={() => setOpen('approve')}>Approve and pay out</Button>}
+          {!mine && can('refunds.approve') && (
+            <Button onClick={() => setOpen('approve')}>{r.source === 'GATEWAY' ? 'Approve and send back' : 'Approve and pay out'}</Button>
+          )}
         </>
       }
     >
@@ -195,9 +204,14 @@ function WaitingRefund({ refund: r, onDone }: { refund: Refund; onDone: (message
       {open && (
         <Decide
           title={open === 'approve' ? `Pay out ${formatMoney(r.amountMinor, r.currency)}?` : 'Turn this refund down?'}
-          approveLabel="Approve and pay out"
-          explain={`Approving says the money has gone back, by ${methodName(r.method).toLowerCase()}. It goes on ${r.studentName}’s account as paid out, and payment ${r.receiptNumber} then pays for that much less.`}
+          approveLabel={r.source === 'GATEWAY' ? 'Approve and send back' : 'Approve and pay out'}
+          explain={
+            r.source === 'GATEWAY'
+              ? `It goes back through the payment service to the ${methodName(r.method).toLowerCase()} it came from. When they confirm, it goes on ${r.studentName}’s account as paid out, and payment ${r.receiptNumber} then pays for that much less.`
+              : `Approving says the money has gone back, by ${methodName(r.method).toLowerCase()}. It goes on ${r.studentName}’s account as paid out, and payment ${r.receiptNumber} then pays for that much less.`
+          }
           extra={
+            r.source !== 'GATEWAY' &&
             r.method !== 'CASH' && (
               <TextInput
                 label="Transfer, mobile money or cheque number (optional)"
@@ -288,7 +302,7 @@ export function DecisionBadge({ status }: { status: string }) {
     APPROVED: 'Approved',
     REJECTED: 'Turned down',
     FAILED: 'Failed',
-    PROCESSING: 'Processing',
+    PROCESSING: 'With the payment service',
   };
   const tone = status === 'COMPLETED' ? 'APPROVED' : status === 'REQUESTED' ? 'PENDING' : status === 'REJECTED' ? 'REVOKED' : status;
   return <Badge status={tone}>{words[status] ?? status}</Badge>;

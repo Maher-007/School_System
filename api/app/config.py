@@ -100,6 +100,20 @@ class Settings(BaseSettings):
     institution_timezone: str = "Africa/Accra"
     cors_origins: str = "http://localhost:5190"
 
+    # ── Online payments (D3: Paystack) ───────────────────────────────────────
+    #: sk_test_… or sk_live_…. Empty: paying online is switched off, and the
+    #: webhook refuses every delivery as unsigned.
+    paystack_secret_key: str = ""
+    #: Only if webhooks are signed with something other than the secret key.
+    paystack_webhook_secret: str = ""
+    paystack_base_url: str = "https://api.paystack.co"
+    #: The web app's address, as payers reach it. The gateway sends them back
+    #: through the API (same origin, /api/v1/payments/return) and then here.
+    public_app_url: str = "http://localhost:5190"
+    #: The gateway needs an email for every payer. A parent without one is
+    #: given <their number>@<this domain>; empty means they must have one.
+    payment_email_domain: str = ""
+
     #: Off only in the test suite, which signs in hundreds of times a minute
     #: from one address. The rate-limit tests switch it back on.
     rate_limit_enabled: bool = True

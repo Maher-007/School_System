@@ -631,6 +631,8 @@ class RefundOut(BaseModel):
     refund_number: str = Field(serialization_alias="refundNumber")
     payment_id: uuid.UUID = Field(serialization_alias="paymentId")
     receipt_number: str = Field(serialization_alias="receiptNumber")
+    #: The payment's: OFFLINE refunds are handed over; GATEWAY ones go back online.
+    source: str
     student_id: uuid.UUID = Field(serialization_alias="studentId")
     student_name: str = Field(serialization_alias="studentName")
     admission_number: str = Field(serialization_alias="admissionNumber")
@@ -638,6 +640,7 @@ class RefundOut(BaseModel):
     currency: str
     method: str
     reason: str
+    failure_reason: str | None = Field(serialization_alias="failureReason")
     status: str
     requested_by_id: uuid.UUID = Field(serialization_alias="requestedById")
     requested_by_name: str = Field(serialization_alias="requestedByName")
@@ -718,6 +721,82 @@ class ReversePayment(BaseModel):
 
     model_config = Strict
     reason: str = Field(min_length=3, max_length=300)
+
+
+# ── Online payments (stage 3b) ──────────────────────────────────────────────
+
+
+class InitiatePayment(BaseModel):
+    """A parent paying a child's fees online. Leave the amount out to pay what is owed."""
+
+    model_config = Strict
+    student_ref: str = Field(alias="studentRef", min_length=4, max_length=64)
+    amount_minor: Money | None = Field(default=None, alias="amountMinor", gt=0, le=100_000_000_00)
+    channel: Literal["CARD", "MOBILE_MONEY", "ANY"] = "ANY"
+
+
+class InitiatedOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    reference: str
+    #: The gateway's hosted checkout. The browser goes there; card details never come here.
+    authorization_url: str = Field(serialization_alias="authorizationUrl")
+    access_code: str = Field(serialization_alias="accessCode")
+    expires_at: dt.datetime = Field(serialization_alias="expiresAt")
+    status: str
+
+
+class PayerTransactionOut(BaseModel):
+    """A payment as its payer follows it: no internal ids (E1)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    reference: str
+    #: INITIATED, PENDING (e.g. waiting for a mobile money approval), SUCCEEDED,
+    #: FAILED, ABANDONED, AMOUNT_MISMATCH (the school checks it), and so on.
+    status: str
+    amount_minor: Money = Field(serialization_alias="amountMinor")
+    currency: str
+    student_ref: str | None = Field(serialization_alias="studentRef")
+    student_name: str | None = Field(serialization_alias="studentName")
+    channel_used: str | None = Field(serialization_alias="channelUsed")
+    card_brand: str | None = Field(serialization_alias="cardBrand")
+    card_last4: str | None = Field(serialization_alias="cardLast4")
+    receipt_number: str | None = Field(serialization_alias="receiptNumber")
+    created_at: dt.datetime = Field(serialization_alias="createdAt")
+
+
+class TransactionOut(BaseModel):
+    """For the bursar: every online payment attempt, and what became of it."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    id: uuid.UUID
+    reference: str
+    status: str
+    amount_minor: Money = Field(serialization_alias="amountMinor")
+    currency: str
+    student_id: uuid.UUID | None = Field(serialization_alias="studentId")
+    student_name: str | None = Field(serialization_alias="studentName")
+    admission_number: str | None = Field(serialization_alias="admissionNumber")
+    initiated_by_name: str = Field(serialization_alias="initiatedByName")
+    channel_used: str | None = Field(serialization_alias="channelUsed")
+    gateway_message: str | None = Field(serialization_alias="gatewayMessage")
+    failure_reason: str | None = Field(serialization_alias="failureReason")
+    created_at: dt.datetime = Field(serialization_alias="createdAt")
+    verified_at: dt.datetime | None = Field(serialization_alias="verifiedAt")
+
+
+class WebhookReceived(BaseModel):
+    """All a webhook is told: it arrived. Never whether it was believed."""
+
+    received: bool
+
+
+class SweepOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    checked: int
+    settled: int
+    abandoned: int
+    webhooks: int
+    refunds: int
 
 
 PlannedLine.model_rebuild()

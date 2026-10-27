@@ -137,7 +137,8 @@ class TestOpenApiDescribesEveryResponse:
 
     An endpoint whose success response is an untyped object becomes ``any``
     in the generated client, and every field the page reads from it is then
-    unchecked. So each route must declare a model (or answer 204).
+    unchecked. So each route must declare a model (or answer 204, or
+    redirect: neither has a body to type).
     """
 
     def test_every_success_response_names_a_schema(self):
@@ -146,9 +147,9 @@ class TestOpenApiDescribesEveryResponse:
         for path, operations in spec["paths"].items():
             for method, operation in operations.items():
                 code, response = next(
-                    (c, r) for c, r in operation["responses"].items() if c.startswith("2")
+                    (c, r) for c, r in operation["responses"].items() if c[0] in "23"
                 )
-                if code == "204":
+                if code == "204" or code.startswith("3"):
                     continue
                 schema = response.get("content", {}).get("application/json", {}).get("schema", {})
                 # Sign-in answers with one of two shapes; a union of named

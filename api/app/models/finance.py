@@ -1,4 +1,4 @@
-"""Fees, invoices, the ledger and payments — schema §19, stages 1 to 3a.
+"""Fees, invoices, the ledger and payments — schema §19, stages 1 to 3b.
 
 MONEY IS INTEGER MINOR UNITS (pesewas) PLUS A CURRENCY. No float is anywhere
 near a balance.
@@ -19,7 +19,7 @@ import datetime as dt
 import uuid
 
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, FetchedValue, ForeignKey, Integer, LargeBinary, SmallInteger, Text
-from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
+from sqlalchemy.dialects.postgresql import INET, JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -39,8 +39,13 @@ from app.models.enums import (
     LedgerEntryType,
     PaymentMethod,
     PaymentSource,
+    PaymentPurpose,
     PaymentStatus,
     RefundStatus,
+    RequestedChannel,
+    TxnEventSource,
+    TxnStatus,
+    WebhookProcessingStatus,
 )
 
 
@@ -411,3 +416,88 @@ class AccountAdjustment(Base):
     rejected_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
     rejected_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     rejection_reason: Mapped[str | None] = mapped_column(Text)
+
+
+# ── Stage 3b: online payments ───────────────────────────────────────────────
+
+
+class PaymentTransaction(Base):
+    """One checkout attempt with the gateway. Settled only by our verify call."""
+
+    __tablename__ = "payment_transactions"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    reference: Mapped[str] = mapped_column(Text)
+    idempotency_key: Mapped[str] = mapped_column(Text)
+    initiated_by_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    provider: Mapped[str] = mapped_column(Text, default="PAYSTACK")
+    purpose: Mapped[PaymentPurpose] = mapped_column(pg_enum(PaymentPurpose, "payment_purpose"), default=PaymentPurpose.FEES)
+    fee_account_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("fee_accounts.id"))
+    student_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("students.id"))
+    amount_minor: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(Text)
+    channel_requested: Mapped[RequestedChannel] = mapped_column(
+        pg_enum(RequestedChannel, "requested_channel"), default=RequestedChannel.ANY
+    )
+    status: Mapped[TxnStatus] = mapped_column(pg_enum(TxnStatus, "txn_status"), default=TxnStatus.INITIATED)
+    provider_transaction_id: Mapped[str | None] = mapped_column(Text)
+    authorization_url: Mapped[str | None] = mapped_column(Text)
+    access_code: Mapped[str | None] = mapped_column(Text)
+    channel_used: Mapped[str | None] = mapped_column(Text)
+    card_brand: Mapped[str | None] = mapped_column(Text)
+    #: The only card data stored (CHECK: four digits).
+    card_last4: Mapped[str | None] = mapped_column(Text)
+    momo_provider: Mapped[str | None] = mapped_column(Text)
+    momo_number_masked: Mapped[str | None] = mapped_column(Text)
+    gateway_fee_minor: Mapped[int | None] = mapped_column(BigInteger)
+    gateway_message: Mapped[str | None] = mapped_column(Text)
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True))
+    verified_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    succeeded_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    client_ip: Mapped[str | None] = mapped_column(INET)
+    user_agent: Mapped[str | None] = mapped_column(Text)
+
+
+class PaymentTransactionEvent(Base):
+    """APPEND-ONLY. A status change and what caused it."""
+
+    __tablename__ = "payment_transaction_events"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+
+    payment_transaction_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("payment_transactions.id"))
+    from_status: Mapped[TxnStatus | None] = mapped_column(pg_enum(TxnStatus, "txn_status"))
+    to_status: Mapped[TxnStatus] = mapped_column(pg_enum(TxnStatus, "txn_status"))
+    source: Mapped[TxnEventSource] = mapped_column(pg_enum(TxnEventSource, "txn_event_source"))
+    webhook_event_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    detail: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class WebhookEvent(Base):
+    """Every delivery, stored before processing. A bad signature is kept, never processed."""
+
+    __tablename__ = "webhook_events"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    provider: Mapped[str] = mapped_column(Text)
+    dedupe_key: Mapped[str] = mapped_column(Text)
+    event_type: Mapped[str | None] = mapped_column(Text)
+    signature_valid: Mapped[bool] = mapped_column(Boolean)
+    source_ip: Mapped[str | None] = mapped_column(INET)
+    headers: Mapped[dict | None] = mapped_column(JSONB)
+    payload: Mapped[dict | None] = mapped_column(JSONB)
+    processing_status: Mapped[WebhookProcessingStatus] = mapped_column(
+        pg_enum(WebhookProcessingStatus, "webhook_processing_status"), default=WebhookProcessingStatus.RECEIVED
+    )
+    attempts: Mapped[int] = mapped_column(SmallInteger, default=0)
+    processed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_error: Mapped[str | None] = mapped_column(Text)

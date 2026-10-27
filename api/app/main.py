@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.academic.guardians import router as guardians_router
 from app.academic.router import router as academic_router
 from app.attendance.router import router as attendance_router
 from app.auth.router import router as auth_router
@@ -29,6 +30,7 @@ from app.config import get_settings
 from app.db import dispose_engine, get_sessionmaker, wait_for_database
 from app.me.router import router as me_router
 from app.me.security import router as security_router
+from app.finance.online_router import router as online_payments_router
 from app.finance.router import router as finance_router
 from app.reports.router import router as reports_router
 from app.results.router import router as results_router
@@ -324,7 +326,9 @@ app.include_router(auth_router, prefix=API_PREFIX)
 app.include_router(me_router, prefix=API_PREFIX)
 app.include_router(security_router, prefix=API_PREFIX)
 app.include_router(finance_router, prefix=API_PREFIX)
+app.include_router(online_payments_router, prefix=API_PREFIX)
 app.include_router(academic_router, prefix=API_PREFIX)
+app.include_router(guardians_router, prefix=API_PREFIX)
 app.include_router(attendance_router, prefix=API_PREFIX)
 app.include_router(results_router, prefix=API_PREFIX)
 app.include_router(reports_router, prefix=API_PREFIX)

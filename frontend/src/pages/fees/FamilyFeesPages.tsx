@@ -3,17 +3,20 @@
  * themselves. Each through its own route, by reference (decision E1): the
  * page never sees an internal id.
  *
- * Paying online comes later; for now this says what is owed, what each bill
- * is for, and what has been received.
+ * It says what is owed, what each bill is for and what has been received; a
+ * parent the school has set up to pay (decision E4) can pay online from here.
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, call, type Schemas } from '../../api/client';
 import { ApiError } from '../../api/errors';
-import { Card, EmptyState, ErrorNotice, Loading, PageHeader } from '../../components/ui';
+import { Dialog } from '../../components/Dialog';
+import { Button, Card, EmptyState, ErrorNotice, Loading, PageHeader } from '../../components/ui';
 import { formatDate, formatDateTime } from '../../lib/format';
 import { balanceText, formatMoney } from '../../lib/money';
+import { PayOnline } from './PayOnlinePages';
 import { appliedTo, BillLines, BillStatus, BillTotals, Instalments, methodName } from './shared';
 
 export function ChildFeesPage() {
@@ -24,7 +27,11 @@ export function ChildFeesPage() {
       call(() => api.GET('/api/v1/me/children/{student_ref}/fees', { params: { path: { student_ref: childRef } } })),
     retry: false,
   });
-  return <FeesScreen query={fees} back={`/children/${childRef}`} backLabel="Report cards" />;
+  const children = useQuery({ queryKey: ['me', 'children'], queryFn: () => call(() => api.GET('/api/v1/me/children')) });
+  const canPay = children.data?.data.find((c) => c.ref === childRef)?.canPayOnline ?? false;
+  return (
+    <FeesScreen query={fees} back={`/children/${childRef}`} backLabel="Report cards" payAs={canPay ? childRef : undefined} />
+  );
 }
 
 export function MyFeesPage() {
@@ -36,11 +43,15 @@ function FeesScreen({
   query,
   back,
   backLabel,
+  payAs,
 }: {
   query: { isPending: boolean; error: unknown; data?: Schemas['FeesForFamilyOut']; refetch: () => unknown };
   back?: string;
   backLabel?: string;
+  /** The child's reference, when this parent may pay online for them. */
+  payAs?: string;
 }) {
+  const [paying, setPaying] = useState(false);
   if (query.isPending) return <Loading />;
   if (query.error instanceof ApiError && query.error.status === 404) {
     return (
@@ -60,13 +71,23 @@ function FeesScreen({
       <PageHeader
         title={`Fees · ${f.studentName}`}
         actions={
-          back && (
-            <Link to={back} className="text-sm font-semibold text-brand-700">
-              {backLabel}
-            </Link>
-          )
+          <>
+            {back && (
+              <Link to={back} className="px-2 py-2 text-sm font-semibold text-brand-700">
+                {backLabel}
+              </Link>
+            )}
+            {payAs && f.balanceMinor > 0 && <Button onClick={() => setPaying(true)}>Pay online</Button>}
+          </>
         }
       />
+      {payAs && (
+        <Dialog open={paying} title={`Pay ${f.studentName}’s fees`} onClose={() => setPaying(false)}>
+          {paying && (
+            <PayOnline childRef={payAs} owed={f.balanceMinor} currency={f.currency} onCancel={() => setPaying(false)} />
+          )}
+        </Dialog>
+      )}
       <div className="mb-6 rounded-lg bg-white p-4 shadow-sm ring-1 ring-slate-200">
         <p className="text-2xl font-semibold text-slate-900">{balanceText(f.balanceMinor, f.currency)}</p>
         {f.overdueMinor > 0 && (

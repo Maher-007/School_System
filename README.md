@@ -114,3 +114,8 @@ whoever deploys it.
    used sign-in challenges) to a shared store (Redis): today each process keeps its own.
 6. Keep `ENCRYPTION_KEY` safe and backed up: authenticator secrets are encrypted with it,
    and losing it means everyone with two-factor sign-in has to set it up again.
+7. To take payments online: set `PAYSTACK_SECRET_KEY` (live key), `PUBLIC_APP_URL` (the
+   real address) and, if parents may lack an email, `PAYMENT_EMAIL_DOMAIN`. In the Paystack
+   dashboard, set the webhook URL to `<PUBLIC_APP_URL>/api/v1/webhooks/paystack`. Schedule
+   `python -m app.finance.sweep` (from `api/`) every five minutes: it settles any payment
+   whose webhook was lost.
