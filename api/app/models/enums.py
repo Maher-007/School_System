@@ -199,6 +199,29 @@ class PeriodStatus(_Str):
     CLOSED = "CLOSED"
 
 
+class BellSlotType(_Str):
+    TEACHING = "TEACHING"
+    BREAK = "BREAK"
+    ASSEMBLY = "ASSEMBLY"
+    LUNCH = "LUNCH"
+    OTHER = "OTHER"
+
+
+class TimetableStatus(_Str):
+    DRAFT = "DRAFT"
+    PUBLISHED = "PUBLISHED"
+
+
+class EntrySource(_Str):
+    GENERATED = "GENERATED"
+    MANUAL = "MANUAL"
+
+
+class AvailabilityKind(_Str):
+    UNAVAILABLE = "UNAVAILABLE"
+    PREFER_NOT = "PREFER_NOT"
+
+
 class OfferingStatus(_Str):
     PLANNED = "PLANNED"
     ACTIVE = "ACTIVE"

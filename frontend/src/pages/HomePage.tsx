@@ -46,6 +46,7 @@ function AdminHome() {
     { to: '/academic', title: 'Years and terms', text: 'Levels, the current year, opening and closing terms.' },
     { to: '/report-cards', title: 'Report cards', text: 'Build, review and publish a class’s cards.' },
     { to: '/marking-schemes', title: 'Marking schemes', text: 'The parts a subject is marked in, and their weights.' },
+    ...(can('timetable.read') ? [{ to: '/timetable', title: 'Timetable', text: 'The week, lesson by lesson, with no one in two places.' }] : []),
     ...(can('fees.read') ? [{ to: '/fees', title: 'Fees', text: 'Bills, payments and who owes what.' }] : []),
   ];
 
@@ -200,6 +201,9 @@ function ParentHome() {
             </Link>
             <Link to={`/children/${child.ref}/fees`} className="text-sm font-semibold text-brand-700">
               Fees →
+            </Link>
+            <Link to={`/children/${child.ref}/timetable`} className="text-sm font-semibold text-brand-700">
+              Timetable →
             </Link>
           </div>
         </div>

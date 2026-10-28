@@ -209,6 +209,11 @@ class CourseOffering(Base):
     display_name: Mapped[str | None] = mapped_column(Text)
     periods_per_week: Mapped[int] = mapped_column(Integer)
     session_length: Mapped[int] = mapped_column(Integer, default=1)
+    # Timetabling: the room it needs, the one it would rather have, and the
+    # option block it shares a class's time with (A18).
+    required_room_type: Mapped[RoomType | None] = mapped_column(pg_enum(RoomType, "room_type"))
+    preferred_room_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    option_block_code: Mapped[str | None] = mapped_column(Text)
 
     # A SNAPSHOT of the catalogue value, so a later edit to the course never
     # restates a GPA already awarded.

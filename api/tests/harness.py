@@ -53,6 +53,7 @@ from app.models.enums import (
     PeriodKind,
     PeriodStatus,
     PeriodType,
+    RoomType,
     StaffType,
     StudentStatus,
     UserStatus,
@@ -76,6 +77,15 @@ from app.models.finance import (
     WebhookEvent,
 )
 from app.models.identity import User
+from app.models.timetable import (
+    BellSchedule,
+    CourseOfferingAudience,
+    Room,
+    TeacherUnavailability,
+    Timetable,
+    TimetableEntry,
+    TimetableVersion,
+)
 from app.models.people import StaffProfile, Student, StudentGuardian
 from app.models.reports import (
     ReportCard,
@@ -151,6 +161,7 @@ class World:
     staff: list[uuid.UUID] = field(default_factory=list)
     schemes: list[uuid.UUID] = field(default_factory=list)
     scales: list[uuid.UUID] = field(default_factory=list)
+    rooms: list[uuid.UUID] = field(default_factory=list)
 
     # ── Structure ────────────────────────────────────────────────────────────
 
@@ -259,6 +270,21 @@ class World:
         self.offerings.append(offering.id)
         await self.db.commit()
         return offering.id
+
+    async def room(self, *, capacity: int = 40, room_type: RoomType = RoomType.CLASSROOM, shared: bool = False) -> uuid.UUID:
+        room = Room(
+            code=f"R-{tag()}", name="Room", room_type=room_type, capacity=capacity, is_shared_space=shared,
+            features=[], is_active=True,
+        )
+        self.db.add(room)
+        await self.db.commit()
+        self.rooms.append(room.id)
+        return room.id
+
+    async def audience(self, offering_id: uuid.UUID, class_group_id: uuid.UUID) -> None:
+        """Says which class an offering is for: what the timetable checks clashes on."""
+        self.db.add(CourseOfferingAudience(course_offering_id=offering_id, class_group_id=class_group_id))
+        await self.db.commit()
 
     # ── People ───────────────────────────────────────────────────────────────
 
@@ -372,7 +398,10 @@ class World:
         return group.id
 
     async def class_group(self, t: Teaching, *, name: str = "1A") -> uuid.UUID:
-        year_group_id = await self.year_group(t.level_id)
+        # Classes of one level share its year group, as 1A and 1B do.
+        year_group_id = await self.db.scalar(
+            select(YearGroup.id).where(YearGroup.level_id == t.level_id, YearGroup.id.in_(self.year_groups))
+        ) or await self.year_group(t.level_id)
         group = ClassGroup(
             academic_year_id=t.academic_year_id,
             level_id=t.level_id,
@@ -569,6 +598,28 @@ class World:
                 await db.execute(delete(FeeAccount).where(FeeAccount.id.in_(account_ids)))
             await db.execute(delete(FeeItem).where(FeeItem.level_id.in_(self.levels)))
             await db.execute(delete(InstalmentPlanTemplate).where(InstalmentPlanTemplate.level_id.in_(self.levels)))
+            await db.commit()
+
+        # Timetables point at terms, offerings, rooms and bell schedules; the
+        # bookings go with their entries. Versions are append-only, so their
+        # trigger is off for this only.
+        if self.periods or self.levels or self.rooms:
+            timetables = select(Timetable.id).where(Timetable.academic_period_id.in_(self.periods))
+            await self._with_trigger_off(
+                "timetable_versions", "timetable_versions_append_only",
+                delete(TimetableVersion).where(TimetableVersion.timetable_id.in_(timetables)),
+            )
+            await db.execute(delete(TimetableEntry).where(
+                TimetableEntry.timetable_id.in_(timetables) | TimetableEntry.course_offering_id.in_(self.offerings)
+            ))
+            await db.execute(delete(Timetable).where(Timetable.academic_period_id.in_(self.periods)))
+            await db.execute(delete(BellSchedule).where(BellSchedule.level_id.in_(self.levels)))
+            await db.execute(delete(CourseOfferingAudience).where(
+                CourseOfferingAudience.course_offering_id.in_(self.offerings) | CourseOfferingAudience.class_group_id.in_(self.class_groups)
+            ))
+            await db.execute(update(CourseOffering).where(CourseOffering.id.in_(self.offerings)).values(preferred_room_id=None))
+            await db.execute(delete(TeacherUnavailability).where(TeacherUnavailability.teacher_user_id.in_(self.staff)))
+            await db.execute(delete(Room).where(Room.id.in_(self.rooms)))
             await db.commit()
 
         # Amendments point at results, cards and mark history, and card

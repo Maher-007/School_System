@@ -42,6 +42,8 @@ import {
   usePeriods,
   useYears,
 } from './lookups';
+import { useCan } from '../../auth/AuthProvider';
+import { TimetablingCard } from '../timetable/TimetablingCard';
 
 type Offering = Schemas['OfferingSummaryOut'];
 type Period = Schemas['AcademicPeriodOut'];
@@ -520,6 +522,7 @@ export function SubjectPage() {
   });
   const periods = useAllPeriods();
   const levels = useLevels();
+  const can = useCan();
   const [notice, setNotice] = useState<string | null>(null);
 
   if (offering.error instanceof ApiError && offering.error.status === 404) {
@@ -558,6 +561,14 @@ export function SubjectPage() {
       {o && (
         <div className="space-y-6">
           <TeachersCard offering={o} />
+          {can('timetable.read') && (
+            <TimetablingCard
+              offeringId={o.id}
+              levelId={o.levelId}
+              academicYearId={period?.academicYearId}
+              editable={can('offerings.manage')}
+            />
+          )}
           <MarkingCard offering={o} />
           <PupilsCard offering={o} period={period} onNotice={setNotice} />
         </div>

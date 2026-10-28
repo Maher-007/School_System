@@ -46,7 +46,13 @@ the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 to match
   write-offs are asked for on a pupil's account and approved (and a refund paid out) by
   somebody else on the Approvals page; a bounced cheque is reversed, after a fresh check.
   Administrators can read bills and accounts, but not take money or change them.
-- **Teachers** take registers and enter marks for the subjects they are assigned. Once a
+- **Timetable** (administrators): rooms, each level's bell schedule (built as one day, copied to
+  the days chosen), a subject's class, periods and room needs on its page, and the week itself:
+  by class, teacher or room, lessons placed, moved, pinned and taken off, each checked with the
+  server as it is chosen, so a clash is named before anything is written. Publishing makes a
+  version teachers, pupils and parents then see.
+- **Teachers** take registers and enter marks for the subjects they are assigned, see their own
+  timetable, and say when they cannot teach. Once a
   subject's report cards are published its marks lock; a teacher can then request a change,
   with a reason, for an administrator to approve.
 - **Parents** read their children's published report cards and fees (what each bill is for,

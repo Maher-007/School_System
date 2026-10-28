@@ -559,6 +559,17 @@ Each row is one endpoint. **Permission** is the code from schema Appendix B; **C
 | `GET /timetables/me/children/:ref` | `timetable.read` CHILD | |
 | `GET /timetables/:id/export.pdf?view=class\|teacher\|room` | `timetable.read` — (202) | Printable grid, not a screenshot |
 
+*Built so far (stage T1: rooms, bell schedules, the working timetable by hand), and where it differs:*
+
+- *`GET` · `POST /rooms`, `PATCH /rooms/:id` (`rooms.manage` ANY; reading under `timetable.read`). Rooms are optional: an entry's room may be left out, and a school that does not plan rooms timetables without them. A shared space is never booked.*
+- *`GET` · `POST /bell-schedules`, `PATCH /bell-schedules/:id` (slots replaced whole, and only while no timetable uses the schedule). A level's first schedule is its default. Slot indexes are given by time order.*
+- *`GET` · `PATCH /course-offerings/:id/timetabling` (`offerings.manage` ANY): periods a week, session length (2 = a double period), required room type, preferred room, option block, and its classes, written to `course_offering_audiences` (one class for a JHS/SHS term).*
+- *`GET` · `PUT /me/unavailability` (`teacher_availability.manage` SELF), and `GET /staff/:userId/unavailability` (`timetable.edit` ANY).*
+- *`POST /timetables { academicPeriodId, bellScheduleId? }` starts a term's timetable (default schedule if none named); `GET /timetables/:academicPeriodId` is the working timetable with every subject still to place. A lesson is placed by its first bell slot (`startSlotId`) and covers the subject's session length in consecutive teaching slots, never across a break. `validate` takes `exceptEntryId` for checking a move. Conflicts come back as `409 SCHEDULING_CONFLICT` with `conflicts[]` (§4.4), plus `ROOM_NOT_AVAILABLE` (a room kept for another level); warnings add `TEACHER_PREFERS_NOT`, `SAME_SUBJECT_TWICE_A_DAY`, `MORE_THAN_PERIODS_PER_WEEK`, `ROOM_TYPE_MISMATCH`, `NO_TEACHER`, `NO_CLASS`. Delete answers 204; a pinned lesson must be unpinned first.*
+- *Bookings are written by triggers, never by the API: on every entry change, and whenever an offering's teachers, classes or option block, or a room's shared-space flag, change. So giving a teacher a subject that clashes with their lessons is refused (`409 SCHEDULING_CONFLICT`).*
+- *`POST /timetables/:id/publish` is synchronous (no PDFs or notifications yet). `GET /timetables/me` (teacher or pupil, `timetable.read` SELF) and `GET /timetables/me/children/:ref` (`timetable.read` CHILD) read the latest PUBLISHED version of each term running today, or the latest term between terms.*
+- *Not built yet: generation runs (T2), dated lessons from the timetable (T3), PDFs.*
+
 ---
 
 ## 13. Examinations & invigilation (schema §12)

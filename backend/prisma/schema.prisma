@@ -243,6 +243,10 @@ model User {
   adjustmentsRejected         AccountAdjustment[]       @relation("AdjustmentRejectedBy")
   paymentTransactions         PaymentTransaction[]      @relation("TransactionInitiatedBy")
   transactionEvents           PaymentTransactionEvent[] @relation("TransactionEventActor")
+  timetableEntriesCreated     TimetableEntry[]          @relation("TimetableEntryCreatedBy")
+  timetableEntriesUpdated     TimetableEntry[]          @relation("TimetableEntryUpdatedBy")
+  timetablesPublished         Timetable[]               @relation("TimetablePublishedBy")
+  timetableVersionsPublished  TimetableVersion[]        @relation("TimetableVersionPublishedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -784,6 +788,8 @@ model Level {
   assessmentSchemes AssessmentScheme[]
   feeItems          FeeItem[]
   instalmentPlans   InstalmentPlanTemplate[]
+  bellSchedules     BellSchedule[]
+  restrictedRooms   Room[]
 
   /// Composite-FK target, so children inherit period_type inseparably.
   @@unique([id, periodType])
@@ -1008,6 +1014,7 @@ model StaffProfile {
   @@index([departmentId, employmentStatus])
   @@index([primaryLevelId, employmentStatus])
   @@map("staff_profiles")
+  unavailability TeacherUnavailability[]
 }
 
 /// What each staff member lets parents see.
@@ -1308,6 +1315,8 @@ model AcademicPeriod {
   invoices          Invoice[]
   awardsFrom        StudentDiscountAward[] @relation("AwardValidFrom")
   awardsTo          StudentDiscountAward[] @relation("AwardValidTo")
+  timetable         Timetable?
+  teacherUnavailability TeacherUnavailability[]
 
   @@unique([academicYearId, levelId, sequence])
   /// Composite-FK target for offerings, reports and everything else time-bound.
@@ -1418,6 +1427,7 @@ model ClassGroup {
   academicYear AcademicYear           @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// Composite key: the year group must belong to the same level as the class.
   yearGroup    YearGroup              @relation(fields: [yearGroupId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
+  offeringAudiences CourseOfferingAudience[]
   programme    Programme?             @relation(fields: [programmeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   classTeacher User?                  @relation("ClassTeacher", fields: [classTeacherUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   enrollments  ClassGroupEnrollment[]
@@ -1488,7 +1498,14 @@ model CourseOffering {
 
   /// Weekly contact periods, which the timetable solver consumes.
   periodsPerWeek Int @map("periods_per_week") @db.SmallInt
+  /// Bell slots per lesson: 2 is a double period.
   sessionLength  Int @default(1) @map("session_length") @db.SmallInt
+
+  /// Timetabling: the kind of room it needs, the room it would rather have,
+  /// and the option block it shares a class's time with (A18).
+  requiredRoomType RoomType? @map("required_room_type")
+  preferredRoomId  String?   @map("preferred_room_id") @db.Uuid
+  optionBlockCode  String?   @map("option_block_code")
 
   /// SNAPSHOT of the catalogue value, so a later edit to the course never
   /// changes a GPA that has already been awarded. Required exactly when the
@@ -1520,6 +1537,9 @@ model CourseOffering {
   results     CourseResult[]
 
   reportCardLines ReportCardLine[]
+  audiences        CourseOfferingAudience[]
+  preferredRoom    Room?                    @relation(fields: [preferredRoomId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  timetableEntries TimetableEntry[]
 
   @@unique([academicPeriodId, courseId, sectionCode])
   /// Composite-FK target for enrollments.
@@ -3245,4 +3265,254 @@ model WebhookEvent {
   @@unique([provider, dedupeKey])
   @@index([processingStatus, createdAt])
   @@map("webhook_events")
+}
+
+// ── §11 Class timetable (stage T1: rooms, bells, the working timetable) ─────
+//
+// One working timetable per academic period (so per level). Each entry is a
+// weekly lesson; each writes derived resource bookings, one per teacher, room
+// and class, and an exclusion constraint on those bookings makes a double
+// booking impossible: a teacher in two places, a room twice, a class in two
+// lessons (A17, A18). Published timetables are snapshotted as versions.
+
+enum BellSlotType {
+  TEACHING
+  BREAK
+  ASSEMBLY
+  LUNCH
+  OTHER
+
+  @@map("bell_slot_type")
+}
+
+enum TimetableStatus {
+  DRAFT
+  PUBLISHED
+
+  @@map("timetable_status")
+}
+
+enum EntrySource {
+  GENERATED
+  MANUAL
+
+  @@map("entry_source")
+}
+
+enum AvailabilityKind {
+  UNAVAILABLE
+  PREFER_NOT
+
+  @@map("availability_kind")
+}
+
+/// Shared by the class timetable and exam scheduling.
+model Room {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  code              String   @unique
+  name              String
+  building          String?
+  roomType          RoomType @map("room_type")
+  /// Teaching capacity.
+  capacity          Int
+  /// Spaced seating for exams; usually lower.
+  examCapacity      Int?     @map("exam_capacity")
+  /// A sports field, say: several classes at once, so it is never booked.
+  isSharedSpace     Boolean  @default(false) @map("is_shared_space")
+  restrictedLevelId String?  @map("restricted_level_id") @db.Uuid
+  features          String[] @default([])
+  isActive          Boolean  @default(true) @map("is_active")
+
+  restrictedLevel Level?           @relation(fields: [restrictedLevelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  preferredBy     CourseOffering[]
+  entries         TimetableEntry[]
+
+  @@map("rooms")
+}
+
+/// Which classes an offering is for. JHS/SHS: one (service rule). What the
+/// timetable checks class clashes with.
+model CourseOfferingAudience {
+  courseOfferingId String @map("course_offering_id") @db.Uuid
+  classGroupId     String @map("class_group_id") @db.Uuid
+
+  offering   CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  classGroup ClassGroup     @relation(fields: [classGroupId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([courseOfferingId, classGroupId])
+  @@index([classGroupId])
+  @@map("course_offering_audiences")
+}
+
+/// A level's school day: its slots, day by day.
+model BellSchedule {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  levelId       String    @map("level_id") @db.Uuid
+  name          String
+  isDefault     Boolean   @default(false) @map("is_default")
+  effectiveFrom DateTime? @map("effective_from") @db.Date
+  effectiveTo   DateTime? @map("effective_to") @db.Date
+
+  level      Level              @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  slots      BellScheduleSlot[]
+  timetables Timetable[]
+
+  @@map("bell_schedules")
+}
+
+model BellScheduleSlot {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  bellScheduleId String       @map("bell_schedule_id") @db.Uuid
+  /// ISO: 1 is Monday.
+  dayOfWeek      Int          @map("day_of_week") @db.SmallInt
+  slotIndex      Int          @map("slot_index") @db.SmallInt
+  startTime      DateTime     @map("start_time") @db.Time(0)
+  endTime        DateTime     @map("end_time") @db.Time(0)
+  slotType       BellSlotType @map("slot_type")
+  label          String?
+
+  bellSchedule BellSchedule     @relation(fields: [bellScheduleId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  entries      TimetableEntry[]
+
+  @@unique([bellScheduleId, dayOfWeek, slotIndex])
+  @@map("bell_schedule_slots")
+}
+
+/// A teacher's own constraints: UNAVAILABLE is hard, PREFER_NOT soft.
+model TeacherUnavailability {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  teacherUserId    String           @map("teacher_user_id") @db.Uuid
+  /// Null: every term.
+  academicPeriodId String?          @map("academic_period_id") @db.Uuid
+  dayOfWeek        Int              @map("day_of_week") @db.SmallInt
+  startTime        DateTime         @map("start_time") @db.Time(0)
+  endTime          DateTime         @map("end_time") @db.Time(0)
+  kind             AvailabilityKind
+  reason           String?
+
+  teacher        StaffProfile    @relation(fields: [teacherUserId], references: [userId], onDelete: Restrict, onUpdate: Restrict)
+  academicPeriod AcademicPeriod? @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([teacherUserId, dayOfWeek])
+  @@map("teacher_unavailability")
+}
+
+/// The working timetable of one academic period.
+model Timetable {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  academicPeriodId      String          @unique @map("academic_period_id") @db.Uuid
+  bellScheduleId        String          @map("bell_schedule_id") @db.Uuid
+  status                TimetableStatus @default(DRAFT)
+  /// The last published version; 0 before the first.
+  currentVersion        Int             @default(0) @map("current_version")
+  hasUnpublishedChanges Boolean         @default(false) @map("has_unpublished_changes")
+  lastValidatedAt       DateTime?       @map("last_validated_at") @db.Timestamptz(6)
+  publishedAt           DateTime?       @map("published_at") @db.Timestamptz(6)
+  publishedById         String?         @map("published_by") @db.Uuid
+
+  academicPeriod AcademicPeriod     @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bellSchedule   BellSchedule       @relation(fields: [bellScheduleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publishedBy    User?              @relation("TimetablePublishedBy", fields: [publishedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries        TimetableEntry[]
+  versions       TimetableVersion[]
+
+  @@map("timetables")
+}
+
+/// One weekly lesson.
+model TimetableEntry {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  timetableId      String                    @map("timetable_id") @db.Uuid
+  courseOfferingId String                    @map("course_offering_id") @db.Uuid
+  dayOfWeek        Int                       @map("day_of_week") @db.SmallInt
+  startTime        DateTime                  @map("start_time") @db.Time(0)
+  /// A double period spans two bell slots.
+  endTime          DateTime                  @map("end_time") @db.Time(0)
+  /// Minutes into the week, [(dow-1)*1440 + start, (dow-1)*1440 + end): the trigger keeps it.
+  weekMinutes      Unsupported("int4range")? @map("week_minutes")
+  /// The first slot it covers.
+  bellSlotId       String?                   @map("bell_slot_id") @db.Uuid
+  /// Optional: a school that does not plan rooms leaves it out.
+  roomId           String?                   @map("room_id") @db.Uuid
+  /// Null: from the period's start / to its end. Set when a mid-term change retires it.
+  validFrom        DateTime?                 @map("valid_from") @db.Date
+  validTo          DateTime?                 @map("valid_to") @db.Date
+  /// Pinned: regeneration never moves it.
+  isLocked         Boolean                   @default(false) @map("is_locked")
+  source           EntrySource
+  generationRunId  String?                   @map("generation_run_id") @db.Uuid
+  notes            String?
+  createdById      String                    @map("created_by") @db.Uuid
+  updatedById      String?                   @map("updated_by") @db.Uuid
+  version          Int                       @default(1)
+
+  timetable Timetable                  @relation(fields: [timetableId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  offering  CourseOffering             @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bellSlot  BellScheduleSlot?          @relation(fields: [bellSlotId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  room      Room?                      @relation(fields: [roomId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy User                       @relation("TimetableEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy User?                      @relation("TimetableEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bookings  TimetableResourceBooking[]
+
+  @@index([timetableId, dayOfWeek, startTime])
+  @@index([courseOfferingId])
+  @@map("timetable_entries")
+}
+
+/// Derived from an entry, by trigger, and never written by hand. The
+/// exclusion constraint on these rows is the no-double-booking guarantee.
+model TimetableResourceBooking {
+  id               String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  timetableEntryId String                     @map("timetable_entry_id") @db.Uuid
+  /// TEACHER, ROOM or CLASS_GROUP.
+  resourceType     String                     @map("resource_type")
+  resourceId       String                     @map("resource_id") @db.Uuid
+  weekMinutes      Unsupported("int4range")   @map("week_minutes")
+  effectiveDates   Unsupported("daterange")   @map("effective_dates")
+  /// The booking's own id, except a class's bookings for offerings in one
+  /// option block, which share a key so parallel electives do not clash (A18).
+  parallelKey      String                     @map("parallel_key") @db.Uuid
+
+  entry TimetableEntry @relation(fields: [timetableEntryId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([timetableEntryId, resourceType, resourceId])
+  @@index([resourceType, resourceId])
+  @@map("timetable_resource_bookings")
+}
+
+/// APPEND-ONLY. A published timetable, as published.
+model TimetableVersion {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  timetableId   String  @map("timetable_id") @db.Uuid
+  version       Int
+  snapshot      Json
+  changeSummary String? @map("change_summary")
+  pdfFileId     String? @map("pdf_file_id") @db.Uuid
+  publishedById String  @map("published_by") @db.Uuid
+
+  timetable   Timetable @relation(fields: [timetableId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publishedBy User      @relation("TimetableVersionPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([timetableId, version])
+  @@map("timetable_versions")
 }

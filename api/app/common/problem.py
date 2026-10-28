@@ -33,6 +33,7 @@ ProblemCode = Literal[
     "REFRESH_IN_PROGRESS",
     "IDEMPOTENCY_KEY_REUSED",
     "GATEWAY_UNAVAILABLE",
+    "SCHEDULING_CONFLICT",
     "INTERNAL_ERROR",
 ]
 
@@ -54,6 +55,7 @@ PROBLEM_STATUS: dict[str, int] = {
     "REFRESH_IN_PROGRESS": 409,
     "IDEMPOTENCY_KEY_REUSED": 422,
     "GATEWAY_UNAVAILABLE": 503,
+    "SCHEDULING_CONFLICT": 409,
     "INTERNAL_ERROR": 500,
 }
 
@@ -75,6 +77,7 @@ PROBLEM_TITLE: dict[str, str] = {
     "REFRESH_IN_PROGRESS": "Already refreshed",
     "IDEMPOTENCY_KEY_REUSED": "That request was already made differently",
     "GATEWAY_UNAVAILABLE": "The payment service did not answer",
+    "SCHEDULING_CONFLICT": "That clashes with the timetable",
     "INTERNAL_ERROR": "Something went wrong",
 }
 
@@ -100,6 +103,8 @@ class ProblemError(Exception):
             contain a stack frame, a SQL constraint name, an internal id, or
             another person's data.
         errors: field-level failures for a form to highlight.
+        extensions: further members of the problem, such as the list of
+            clashes a timetable write is refused for (API §4.4).
     """
 
     def __init__(
@@ -109,11 +114,13 @@ class ProblemError(Exception):
         *,
         errors: list[FieldError] | None = None,
         headers: dict[str, str] | None = None,
+        extensions: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(detail)
         self.code = code
         self.detail = detail
         self.errors = errors or []
+        self.extensions = extensions or {}
         #: Sent with the response — ``Retry-After`` on a 429, for instance.
         self.headers = headers or {}
 
@@ -136,7 +143,7 @@ class ProblemError(Exception):
         }
         if self.errors:
             body["errors"] = [{"field": e.field, "message": e.message} for e in self.errors]
-        return body
+        return {**self.extensions, **body}
 
     # ── Shorthands for the cases used most often ─────────────────────────────
 

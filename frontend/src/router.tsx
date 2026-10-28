@@ -22,6 +22,11 @@ import { PlansPage } from './pages/fees/PlansPage';
 import { PriceListPage } from './pages/fees/PriceListPage';
 import { FinanceReportsPage } from './pages/fees/ReportsPage';
 import { HomePage } from './pages/HomePage';
+import { AvailabilityPage } from './pages/timetable/AvailabilityPage';
+import { BellSchedulesPage } from './pages/timetable/BellSchedulesPage';
+import { ChildTimetablePage, MyTimetablePage } from './pages/timetable/OwnTimetablePages';
+import { RoomsPage } from './pages/timetable/RoomsPage';
+import { TimetablePage } from './pages/timetable/TimetablePage';
 import { SecurityPage } from './pages/SecurityPage';
 import {
   AdminReportCardPage,
@@ -82,6 +87,10 @@ export const routes: RouteObject[] = [
       { path: 'users', element: only(ADMIN_ROLES, <UsersPage />) },
       { path: 'grading-scales', element: only(['SUPERADMIN'], <GradingScalesPage />) },
 
+      { path: 'timetable', element: staff('timetable.read', <TimetablePage />) },
+      { path: 'bell-schedules', element: staff('timetable.read', <BellSchedulesPage />) },
+      { path: 'rooms', element: staff('rooms.manage', <RoomsPage />) },
+
       { path: 'fees', element: staff('fees.read', <FeesPage />) },
       { path: 'fees/billing', element: staff('invoices.issue', <BillingPage />) },
       { path: 'fees/price-list', element: staff('fee_items.manage', <PriceListPage />) },
@@ -96,10 +105,13 @@ export const routes: RouteObject[] = [
       { path: 'lessons/:sessionId', element: only(['TEACHER'], <RegisterPage />) },
       { path: 'marks', element: only(['TEACHER'], <MarksIndexPage />) },
       { path: 'marks/:offeringId', element: only(['TEACHER'], <MarksGridPage />) },
+      { path: 'my-timetable', element: only(['TEACHER', 'STUDENT'], <MyTimetablePage />) },
+      { path: 'my-availability', element: only(['TEACHER'], <AvailabilityPage />) },
 
       { path: 'children/:childRef', element: only(['PARENT'], <ChildReportCardsPage />) },
       { path: 'children/report-cards/:cardRef', element: only(['PARENT'], <ChildReportCardPage />) },
       { path: 'children/:childRef/fees', element: only(['PARENT'], <ChildFeesPage />) },
+      { path: 'children/:childRef/timetable', element: only(['PARENT'], <ChildTimetablePage />) },
       { path: 'payments/result', element: only(['PARENT'], <PaymentResultPage />) },
 
       { path: 'my-report-cards', element: only(['STUDENT'], <MyReportCardsPage />) },

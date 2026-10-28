@@ -1649,6 +1649,347 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Rooms */
+        get: operations["list_rooms_api_v1_rooms_get"];
+        put?: never;
+        /** Create Room */
+        post: operations["create_room_api_v1_rooms_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rooms/{room_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Room */
+        patch: operations["update_room_api_v1_rooms__room_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/bell-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Bell Schedules */
+        get: operations["list_bell_schedules_api_v1_bell_schedules_get"];
+        put?: never;
+        /**
+         * Create Bell Schedule
+         * @description Overlapping slots on one day are refused (exclusion constraint).
+         */
+        post: operations["create_bell_schedule_api_v1_bell_schedules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bell-schedules/{schedule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Bell Schedule */
+        patch: operations["update_bell_schedule_api_v1_bell_schedules__schedule_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/course-offerings/{offering_id}/timetabling": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Offering Timetabling */
+        get: operations["get_offering_timetabling_api_v1_course_offerings__offering_id__timetabling_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Offering Timetabling
+         * @description Lessons a week, double periods, the room it needs, its classes, its option block.
+         */
+        patch: operations["set_offering_timetabling_api_v1_course_offerings__offering_id__timetabling_patch"];
+        trace?: never;
+    };
+    "/api/v1/me/unavailability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Unavailability */
+        get: operations["my_unavailability_api_v1_me_unavailability_get"];
+        /**
+         * Replace My Unavailability
+         * @description The whole list again: times this teacher cannot teach, or would rather not.
+         */
+        put: operations["replace_my_unavailability_api_v1_me_unavailability_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/{user_id}/unavailability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Staff Unavailability */
+        get: operations["staff_unavailability_api_v1_staff__user_id__unavailability_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Timetable
+         * @description A teacher's lessons, or a pupil's, as published.
+         */
+        get: operations["my_timetable_api_v1_timetables_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/me/children/{student_ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Child Timetable */
+        get: operations["child_timetable_api_v1_timetables_me_children__student_ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Timetable
+         * @description One per term, on the level's bell schedule.
+         */
+        post: operations["start_timetable_api_v1_timetables_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/{academic_period_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Timetable
+         * @description The working timetable: every lesson placed, and every subject still to place.
+         */
+        get: operations["get_timetable_api_v1_timetables__academic_period_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/{timetable_id}/entries/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate Entry
+         * @description Would it fit? Writes nothing.
+         */
+        post: operations["validate_entry_api_v1_timetables__timetable_id__entries_validate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/{timetable_id}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Place Entry
+         * @description 201 with any warnings, or 409 SCHEDULING_CONFLICT with the clashes.
+         */
+        post: operations["place_entry_api_v1_timetables__timetable_id__entries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/{timetable_id}/entries:swap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Swap Entries */
+        patch: operations["swap_entries_api_v1_timetables__timetable_id__entries_swap_patch"];
+        trace?: never;
+    };
+    "/api/v1/timetables/{timetable_id}/entries/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Entry */
+        delete: operations["remove_entry_api_v1_timetables__timetable_id__entries__entry_id__delete"];
+        options?: never;
+        head?: never;
+        /** Move Entry */
+        patch: operations["move_entry_api_v1_timetables__timetable_id__entries__entry_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/timetables/{timetable_id}/entries/{entry_id}/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lock Entry
+         * @description A pinned lesson is never moved by regeneration, nor removed by accident.
+         */
+        post: operations["lock_entry_api_v1_timetables__timetable_id__entries__entry_id__lock_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/{timetable_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish
+         * @description Snapshots a version: what teachers, pupils and parents then see.
+         */
+        post: operations["publish_api_v1_timetables__timetable_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/{timetable_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Versions */
+        get: operations["versions_api_v1_timetables__timetable_id__versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/report-card-batches": {
         parameters: {
             query?: never;
@@ -2314,6 +2655,27 @@ export interface components {
             /** Publishedat */
             publishedAt: string | null;
         };
+        /** BellScheduleOut */
+        BellScheduleOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Levelid
+             * Format: uuid
+             */
+            levelId: string;
+            /** Name */
+            name: string;
+            /** Isdefault */
+            isDefault: boolean;
+            /** Inuse */
+            inUse: boolean;
+            /** Slots */
+            slots: components["schemas"]["SlotOut"][];
+        };
         /** BuildBatch */
         BuildBatch: {
             /**
@@ -2562,6 +2924,54 @@ export interface components {
             /** Code */
             code: string;
         };
+        /**
+         * Conflict
+         * @description API §4.4. Blocks the write.
+         */
+        Conflict: {
+            /** Type */
+            type: string;
+            resource: components["schemas"]["ConflictResource"];
+            existing?: components["schemas"]["ConflictExisting"] | null;
+            /** Message */
+            message: string;
+        };
+        /** ConflictExisting */
+        ConflictExisting: {
+            /**
+             * Entryid
+             * Format: uuid
+             */
+            entryId: string;
+            /** Classgroup */
+            classGroup: string | null;
+            /** Course */
+            course: string;
+            /** Day */
+            day: string;
+            /**
+             * Starttime
+             * Format: time
+             */
+            startTime: string;
+            /**
+             * Endtime
+             * Format: time
+             */
+            endTime: string;
+        };
+        /** ConflictResource */
+        ConflictResource: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "TEACHER" | "ROOM" | "CLASS_GROUP" | "OFFERING";
+            /** Id */
+            id: string | null;
+            /** Name */
+            name: string;
+        };
         /** CourseOut */
         CourseOut: {
             /**
@@ -2700,6 +3110,23 @@ export interface components {
              * Format: date
              */
             endDate: string;
+        };
+        /** CreateBellSchedule */
+        CreateBellSchedule: {
+            /**
+             * Levelid
+             * Format: uuid
+             */
+            levelId: string;
+            /** Name */
+            name: string;
+            /**
+             * Isdefault
+             * @default false
+             */
+            isDefault: boolean;
+            /** Slots */
+            slots: components["schemas"]["SlotIn"][];
         };
         /** CreateCategory */
         CreateCategory: {
@@ -2926,6 +3353,31 @@ export interface components {
             /** Splits */
             splits: components["schemas"]["Split"][];
         };
+        /** CreateRoom */
+        CreateRoom: {
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Building */
+            building?: string | null;
+            /**
+             * Roomtype
+             * @enum {string}
+             */
+            roomType: "CLASSROOM" | "LECTURE_HALL" | "SCIENCE_LAB" | "ICT_LAB" | "LIBRARY" | "AUDITORIUM" | "WORKSHOP" | "SPORTS_FACILITY" | "EXAM_HALL" | "OTHER";
+            /** Capacity */
+            capacity: number;
+            /** Examcapacity */
+            examCapacity?: number | null;
+            /**
+             * Issharedspace
+             * @default false
+             */
+            isSharedSpace: boolean;
+            /** Restrictedlevelid */
+            restrictedLevelId?: string | null;
+        };
         /** CreateScheme */
         CreateScheme: {
             /** Name */
@@ -3040,6 +3492,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["BatchOut"][];
         };
+        /** DataList[BellScheduleOut] */
+        DataList_BellScheduleOut_: {
+            /** Data */
+            data: components["schemas"]["BellScheduleOut"][];
+        };
         /** DataList[CategoryOut] */
         DataList_CategoryOut_: {
             /** Data */
@@ -3084,6 +3541,11 @@ export interface components {
         DataList_DiscountSchemeOut_: {
             /** Data */
             data: components["schemas"]["DiscountSchemeOut"][];
+        };
+        /** DataList[EntryOut] */
+        DataList_EntryOut_: {
+            /** Data */
+            data: components["schemas"]["EntryOut"][];
         };
         /** DataList[FeeItemOut] */
         DataList_FeeItemOut_: {
@@ -3145,6 +3607,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["ReportCardSummaryOut"][];
         };
+        /** DataList[RoomOut] */
+        DataList_RoomOut_: {
+            /** Data */
+            data: components["schemas"]["RoomOut"][];
+        };
         /** DataList[SchemeOut] */
         DataList_SchemeOut_: {
             /** Data */
@@ -3174,6 +3641,16 @@ export interface components {
         DataList_TrustedDeviceOut_: {
             /** Data */
             data: components["schemas"]["TrustedDeviceOut"][];
+        };
+        /** DataList[UnavailabilityOut] */
+        DataList_UnavailabilityOut_: {
+            /** Data */
+            data: components["schemas"]["UnavailabilityOut"][];
+        };
+        /** DataList[VersionOut] */
+        DataList_VersionOut_: {
+            /** Data */
+            data: components["schemas"]["VersionOut"][];
         };
         /** DataList[YearGroupOut] */
         DataList_YearGroupOut_: {
@@ -3272,6 +3749,60 @@ export interface components {
         EnterMarks: {
             /** Marks */
             marks: components["schemas"]["MarkEntry"][];
+        };
+        /** EntryOut */
+        EntryOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Offeringid
+             * Format: uuid
+             */
+            offeringId: string;
+            /** Coursename */
+            courseName: string;
+            /** Coursecode */
+            courseCode: string;
+            /** Classgroups */
+            classGroups: components["schemas"]["Named"][];
+            /** Teachers */
+            teachers: components["schemas"]["Named"][];
+            /** Dayofweek */
+            dayOfWeek: number;
+            /**
+             * Starttime
+             * Format: time
+             */
+            startTime: string;
+            /**
+             * Endtime
+             * Format: time
+             */
+            endTime: string;
+            /** Bellslotid */
+            bellSlotId: string | null;
+            room: components["schemas"]["Named"] | null;
+            /** Islocked */
+            isLocked: boolean;
+            /** Source */
+            source: string;
+            /** Notes */
+            notes: string | null;
+            /** Version */
+            version: number;
+        };
+        /** EntryRef */
+        EntryRef: {
+            /**
+             * Entryid
+             * Format: uuid
+             */
+            entryId: string;
+            /** Version */
+            version: number;
         };
         /** FactorOut */
         FactorOut: {
@@ -3697,6 +4228,34 @@ export interface components {
             /** Description */
             description: string;
         };
+        /**
+         * Lesson
+         * @description One lesson as somebody's own timetable shows it.
+         */
+        Lesson: {
+            /** Dayofweek */
+            dayOfWeek: number;
+            /**
+             * Starttime
+             * Format: time
+             */
+            startTime: string;
+            /**
+             * Endtime
+             * Format: time
+             */
+            endTime: string;
+            /** Coursename */
+            courseName: string;
+            /** Coursecode */
+            courseCode: string;
+            /** Classgroups */
+            classGroups: string[];
+            /** Teachers */
+            teachers: string[];
+            /** Room */
+            room: string | null;
+        };
         /** LevelOut */
         LevelOut: {
             /**
@@ -3807,6 +4366,11 @@ export interface components {
             sortOrder: number;
             /** Components */
             components: components["schemas"]["LineComponentOut"][];
+        };
+        /** LockEntry */
+        LockEntry: {
+            /** Locked */
+            locked: boolean;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -3949,6 +4513,32 @@ export interface components {
              */
             trustDevice: boolean;
         };
+        /** MoveEntry */
+        MoveEntry: {
+            /** Startslotid */
+            startSlotId?: string | null;
+            /** Roomid */
+            roomId?: string | null;
+            /**
+             * Clearroom
+             * @default false
+             */
+            clearRoom: boolean;
+            /** Notes */
+            notes?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** Named */
+        Named: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** OfferingOut */
         OfferingOut: {
             /**
@@ -4085,6 +4675,91 @@ export interface components {
              */
             assignedAt: string;
         };
+        /**
+         * OfferingTimetabling
+         * @description What a subject needs from the timetable. Every field optional.
+         */
+        OfferingTimetabling: {
+            /** Periodsperweek */
+            periodsPerWeek?: number | null;
+            /** Sessionlength */
+            sessionLength?: number | null;
+            /** Requiredroomtype */
+            requiredRoomType?: ("CLASSROOM" | "LECTURE_HALL" | "SCIENCE_LAB" | "ICT_LAB" | "LIBRARY" | "AUDITORIUM" | "WORKSHOP" | "SPORTS_FACILITY" | "EXAM_HALL" | "OTHER") | null;
+            /** Preferredroomid */
+            preferredRoomId?: string | null;
+            /** Optionblockcode */
+            optionBlockCode?: string | null;
+            /** Classgroupids */
+            classGroupIds?: string[] | null;
+        };
+        /** OfferingTimetablingOut */
+        OfferingTimetablingOut: {
+            /**
+             * Offeringid
+             * Format: uuid
+             */
+            offeringId: string;
+            /** Periodsperweek */
+            periodsPerWeek: number;
+            /** Sessionlength */
+            sessionLength: number;
+            /** Requiredroomtype */
+            requiredRoomType: string | null;
+            /** Preferredroomid */
+            preferredRoomId: string | null;
+            /** Optionblockcode */
+            optionBlockCode: string | null;
+            /** Classgroupids */
+            classGroupIds: string[];
+        };
+        /**
+         * OfferingToPlace
+         * @description A subject the timetable has to hold, and how much of it is placed.
+         */
+        OfferingToPlace: {
+            /**
+             * Offeringid
+             * Format: uuid
+             */
+            offeringId: string;
+            /** Coursename */
+            courseName: string;
+            /** Coursecode */
+            courseCode: string;
+            /** Sectioncode */
+            sectionCode: string;
+            /** Classgroups */
+            classGroups: components["schemas"]["Named"][];
+            /** Teachers */
+            teachers: components["schemas"]["Named"][];
+            /** Periodsperweek */
+            periodsPerWeek: number;
+            /** Sessionlength */
+            sessionLength: number;
+            /** Placed */
+            placed: number;
+            /** Requiredroomtype */
+            requiredRoomType: string | null;
+            /** Preferredroomid */
+            preferredRoomId: string | null;
+            /** Optionblockcode */
+            optionBlockCode: string | null;
+        };
+        /**
+         * OwnTimetableOut
+         * @description The published timetable, for one teacher or pupil. Empty until published.
+         */
+        OwnTimetableOut: {
+            /** Periodname */
+            periodName: string | null;
+            /** Version */
+            version: number | null;
+            /** Publishedat */
+            publishedAt: string | null;
+            /** Lessons */
+            lessons: components["schemas"]["Lesson"][];
+        };
         /** PageInfo */
         PageInfo: {
             /** Nextcursor */
@@ -4192,6 +4867,31 @@ export interface components {
              * @enum {string}
              */
             status: "PLANNED" | "OPEN" | "MARKS_ENTRY_CLOSED" | "CLOSED";
+        };
+        /** PlaceEntry */
+        PlaceEntry: {
+            /**
+             * Courseofferingid
+             * Format: uuid
+             */
+            courseOfferingId: string;
+            /**
+             * Startslotid
+             * Format: uuid
+             */
+            startSlotId: string;
+            /** Roomid */
+            roomId?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Exceptentryid */
+            exceptEntryId?: string | null;
+        };
+        /** PlacedOut */
+        PlacedOut: {
+            entry: components["schemas"]["EntryOut"];
+            /** Warnings */
+            warnings: components["schemas"]["SoftWarning"][];
         };
         /** PlanOut */
         PlanOut: {
@@ -4421,6 +5121,11 @@ export interface components {
             /** Lines */
             lines: components["schemas"]["PublicLineOut"][];
         };
+        /** Publish */
+        Publish: {
+            /** Changesummary */
+            changeSummary?: string | null;
+        };
         /** PublishedOut */
         PublishedOut: {
             /** Published */
@@ -4611,6 +5316,11 @@ export interface components {
             studentId: string;
             /** Remark */
             remark: string;
+        };
+        /** ReplaceUnavailability */
+        ReplaceUnavailability: {
+            /** Items */
+            items: components["schemas"]["UnavailabilityIn"][];
         };
         /**
          * ReportCardOut
@@ -4929,6 +5639,32 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** RoomOut */
+        RoomOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Building */
+            building: string | null;
+            /** Roomtype */
+            roomType: string;
+            /** Capacity */
+            capacity: number;
+            /** Examcapacity */
+            examCapacity: number | null;
+            /** Issharedspace */
+            isSharedSpace: boolean;
+            /** Restrictedlevelid */
+            restrictedLevelId: string | null;
+            /** Isactive */
+            isActive: boolean;
+        };
         /** SchemeOut */
         SchemeOut: {
             /**
@@ -4991,6 +5727,64 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** SlotIn */
+        SlotIn: {
+            /** Dayofweek */
+            dayOfWeek: number;
+            /**
+             * Starttime
+             * Format: time
+             */
+            startTime: string;
+            /**
+             * Endtime
+             * Format: time
+             */
+            endTime: string;
+            /**
+             * Slottype
+             * @enum {string}
+             */
+            slotType: "TEACHING" | "BREAK" | "ASSEMBLY" | "LUNCH" | "OTHER";
+            /** Label */
+            label?: string | null;
+        };
+        /** SlotOut */
+        SlotOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Dayofweek */
+            dayOfWeek: number;
+            /** Slotindex */
+            slotIndex: number;
+            /**
+             * Starttime
+             * Format: time
+             */
+            startTime: string;
+            /**
+             * Endtime
+             * Format: time
+             */
+            endTime: string;
+            /** Slottype */
+            slotType: string;
+            /** Label */
+            label: string | null;
+        };
+        /**
+         * SoftWarning
+         * @description Informs, does not block: a teacher's PREFER_NOT, a subject twice a day.
+         */
+        SoftWarning: {
+            /** Type */
+            type: string;
+            /** Message */
+            message: string;
+        };
         /** Split */
         Split: {
             /** Percentbp */
@@ -5026,6 +5820,16 @@ export interface components {
             employmentStatus: string;
             /** Primarylevelid */
             primaryLevelId: string | null;
+        };
+        /** StartTimetable */
+        StartTimetable: {
+            /**
+             * Academicperiodid
+             * Format: uuid
+             */
+            academicPeriodId: string;
+            /** Bellscheduleid */
+            bellScheduleId?: string | null;
         };
         /**
          * StepUpRequest
@@ -5169,6 +5973,14 @@ export interface components {
             /** Submitted */
             submitted: number;
         };
+        /**
+         * SwapEntries
+         * @description Each lesson takes the other's place, in one go.
+         */
+        SwapEntries: {
+            first: components["schemas"]["EntryRef"];
+            second: components["schemas"]["EntryRef"];
+        };
         /** SweepOut */
         SweepOut: {
             /** Checked */
@@ -5231,6 +6043,39 @@ export interface components {
             enrolled: number;
             /** Canentermarks */
             canEnterMarks: boolean;
+        };
+        /** TimetableOut */
+        TimetableOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Academicperiodid
+             * Format: uuid
+             */
+            academicPeriodId: string;
+            /** Periodname */
+            periodName: string;
+            /**
+             * Levelid
+             * Format: uuid
+             */
+            levelId: string;
+            /** Status */
+            status: string;
+            /** Currentversion */
+            currentVersion: number;
+            /** Hasunpublishedchanges */
+            hasUnpublishedChanges: boolean;
+            /** Publishedat */
+            publishedAt: string | null;
+            bellSchedule: components["schemas"]["BellScheduleOut"];
+            /** Entries */
+            entries: components["schemas"]["EntryOut"][];
+            /** Offerings */
+            offerings: components["schemas"]["OfferingToPlace"][];
         };
         /** TokenResponse */
         TokenResponse: {
@@ -5300,6 +6145,65 @@ export interface components {
              * Format: date-time
              */
             expiresAt: string;
+        };
+        /** UnavailabilityIn */
+        UnavailabilityIn: {
+            /** Academicperiodid */
+            academicPeriodId?: string | null;
+            /** Dayofweek */
+            dayOfWeek: number;
+            /**
+             * Starttime
+             * Format: time
+             */
+            startTime: string;
+            /**
+             * Endtime
+             * Format: time
+             */
+            endTime: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "UNAVAILABLE" | "PREFER_NOT";
+            /** Reason */
+            reason?: string | null;
+        };
+        /** UnavailabilityOut */
+        UnavailabilityOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Academicperiodid */
+            academicPeriodId: string | null;
+            /** Dayofweek */
+            dayOfWeek: number;
+            /**
+             * Starttime
+             * Format: time
+             */
+            startTime: string;
+            /**
+             * Endtime
+             * Format: time
+             */
+            endTime: string;
+            /** Kind */
+            kind: string;
+            /** Reason */
+            reason: string | null;
+        };
+        /** UpdateBellSchedule */
+        UpdateBellSchedule: {
+            /** Name */
+            name?: string | null;
+            /** Isdefault */
+            isDefault?: boolean | null;
+            /** Slots */
+            slots?: components["schemas"]["SlotIn"][] | null;
         };
         /**
          * UpdateClassGroup
@@ -5390,6 +6294,21 @@ export interface components {
             /** Isactive */
             isActive?: boolean | null;
         };
+        /** UpdateRoom */
+        UpdateRoom: {
+            /** Name */
+            name?: string | null;
+            /** Building */
+            building?: string | null;
+            /** Roomtype */
+            roomType?: ("CLASSROOM" | "LECTURE_HALL" | "SCIENCE_LAB" | "ICT_LAB" | "LIBRARY" | "AUDITORIUM" | "WORKSHOP" | "SPORTS_FACILITY" | "EXAM_HALL" | "OTHER") | null;
+            /** Capacity */
+            capacity?: number | null;
+            /** Issharedspace */
+            isSharedSpace?: boolean | null;
+            /** Isactive */
+            isActive?: boolean | null;
+        };
         /** UpdateStudent */
         UpdateStudent: {
             /** Currentlevelid */
@@ -5452,6 +6371,31 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ValidationOut */
+        ValidationOut: {
+            /** Ok */
+            ok: boolean;
+            /** Conflicts */
+            conflicts: components["schemas"]["Conflict"][];
+            /** Warnings */
+            warnings: components["schemas"]["SoftWarning"][];
+        };
+        /** VersionOut */
+        VersionOut: {
+            /** Version */
+            version: number;
+            /**
+             * Publishedat
+             * Format: date-time
+             */
+            publishedAt: string;
+            /** Publishedbyname */
+            publishedByName: string;
+            /** Changesummary */
+            changeSummary: string | null;
+            /** Lessons */
+            lessons: number;
         };
         /** VoidInvoice */
         VoidInvoice: {
@@ -9004,6 +9948,742 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AmendmentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_rooms_api_v1_rooms_get: {
+        parameters: {
+            query?: {
+                includeInactive?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_RoomOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_room_api_v1_rooms_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoom"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_room_api_v1_rooms__room_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                room_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRoom"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_bell_schedules_api_v1_bell_schedules_get: {
+        parameters: {
+            query?: {
+                levelId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_BellScheduleOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_bell_schedule_api_v1_bell_schedules_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBellSchedule"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BellScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_bell_schedule_api_v1_bell_schedules__schedule_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schedule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateBellSchedule"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BellScheduleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_offering_timetabling_api_v1_course_offerings__offering_id__timetabling_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offering_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferingTimetablingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_offering_timetabling_api_v1_course_offerings__offering_id__timetabling_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                offering_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferingTimetabling"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferingTimetablingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_unavailability_api_v1_me_unavailability_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_UnavailabilityOut_"];
+                };
+            };
+        };
+    };
+    replace_my_unavailability_api_v1_me_unavailability_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceUnavailability"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_UnavailabilityOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    staff_unavailability_api_v1_staff__user_id__unavailability_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_UnavailabilityOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_timetable_api_v1_timetables_me_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnTimetableOut"];
+                };
+            };
+        };
+    };
+    child_timetable_api_v1_timetables_me_children__student_ref__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                student_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnTimetableOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_timetable_api_v1_timetables_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartTimetable"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimetableOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_timetable_api_v1_timetables__academic_period_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                academic_period_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimetableOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    validate_entry_api_v1_timetables__timetable_id__entries_validate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceEntry"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_entry_api_v1_timetables__timetable_id__entries_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaceEntry"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    swap_entries_api_v1_timetables__timetable_id__entries_swap_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwapEntries"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_EntryOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_entry_api_v1_timetables__timetable_id__entries__entry_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_entry_api_v1_timetables__timetable_id__entries__entry_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveEntry"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lock_entry_api_v1_timetables__timetable_id__entries__entry_id__lock_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LockEntry"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_api_v1_timetables__timetable_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Publish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    versions_api_v1_timetables__timetable_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_VersionOut_"];
                 };
             };
             /** @description Validation Error */

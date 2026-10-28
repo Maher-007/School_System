@@ -172,7 +172,7 @@ test('a superadmin signs in with a code, which also unlocks grading scales', asy
   await expect(page.getByRole('heading', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
-test('an administrator sets up a subject, and its teacher can mark it at once', async ({ page, browser }) => {
+test('an administrator sets up a subject and timetables it, and its teacher can mark it and sees it', async ({ page, browser }) => {
   // A new subject each run, so the journey can be repeated. The end undoes
   // what it can: the teacher removed, the pupil dropped, the subject retired.
   // Offerings are never deleted, so an empty one stays in the demo term.
@@ -225,6 +225,50 @@ test('an administrator sets up a subject, and its teacher can mark it at once', 
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText(/Marked on DEMO 30\/70/)).toBeVisible();
 
+  // For the timetable: it is JHS 2B's.
+  const timetabling = page.getByRole('region', { name: 'Timetabling' });
+  await timetabling.getByLabel('Class').selectOption({ label: 'JHS 2B' });
+  await timetabling.getByRole('button', { name: 'Save' }).click();
+  await expect(timetabling.getByText('Saved.')).toBeVisible();
+  const subjectPage = page.url();
+
+  // On the demo term's timetable: its school day and the timetable itself
+  // are set up the first time through; then the subject gets a free period.
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Timetable' }).click();
+  await chooseDemoTimetable(page);
+  const week = page.getByRole('table', { name: 'Week' });
+  const start = page.getByRole('button', { name: 'Start the timetable' });
+  const noDay = page.getByText('This level has no bell schedule yet');
+  await expect(week.or(start).or(noDay)).toBeVisible();
+  if (await noDay.isVisible()) {
+    await page.getByRole('link', { name: 'Set out its school day first' }).click();
+    await page.getByRole('button', { name: 'New schedule' }).click();
+    const day = page.getByRole('dialog');
+    await day.getByLabel('Level', { exact: true }).selectOption({ label: 'Demo Junior High' });
+    await day.getByRole('button', { name: 'Make the schedule' }).click();
+    await expect(day).toBeHidden();
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Timetable' }).click();
+    await chooseDemoTimetable(page);
+    await expect(week.or(start)).toBeVisible();
+  }
+  if (await start.isVisible()) await start.click();
+  await expect(week).toBeVisible();
+  await page.getByLabel('Show by').selectOption('class');
+  await page.getByLabel('Class', { exact: true }).selectOption({ label: 'JHS 2B' });
+  await week.getByRole('button', { name: /^Place a lesson on / }).first().click();
+  const placing = page.getByRole('dialog');
+  const subjectOption = placing.getByLabel('Subject').locator('option').filter({ hasText: name });
+  await placing.getByLabel('Subject').selectOption({ label: (await subjectOption.textContent())! });
+  await expect(placing.getByText('It fits.')).toBeVisible();
+  await placing.getByRole('button', { name: 'Place it' }).click();
+  await expect(page.getByText(new RegExp(`^${name} placed on `))).toBeVisible();
+  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
+  await expect(page.getByText(/^Version \d+ published: /)).toBeVisible();
+  await page.goto(subjectPage);
+  // Settled (the session restored) before the reload below restores it again.
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+
   // A reload keeps the administrator signed in, on the same page.
   await page.reload();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
@@ -237,6 +281,9 @@ test('an administrator sets up a subject, and its teacher can mark it at once', 
   await teacher.getByRole('region', { name, exact: true }).getByRole('link', { name: 'Open marks →' }).click();
   await expect(teacher.getByRole('heading', { name: `${name} marks` })).toBeVisible();
   await expect(teacher.getByText('Ama Mensah', { exact: true })).toBeVisible();
+  // And it is on their published timetable.
+  await teacher.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Timetable' }).click();
+  await expect(teacher.getByRole('table', { name: 'Week' }).getByText(name)).toBeVisible();
   await teacherContext.close();
 
   // Removing the teacher takes it away from them again.
@@ -251,7 +298,16 @@ test('an administrator sets up a subject, and its teacher can mark it at once', 
   await dialog.getByRole('button', { name: 'Drop pupil' }).click();
   await expect(page.getByRole('heading', { name: 'Pupils (0)' })).toBeVisible();
 
-  await page.getByRole('link', { name: '← Subjects' }).click();
+  // Off the timetable again, so runs do not fill the demo week.
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Timetable' }).click();
+  await chooseDemoTimetable(page);
+  await page.getByLabel('Show by').selectOption('class');
+  await page.getByLabel('Class', { exact: true }).selectOption({ label: 'JHS 2B' });
+  await page.getByRole('table', { name: 'Week' }).getByRole('button', { name: new RegExp(name) }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Take it off' }).click();
+  await expect(page.getByText(new RegExp(`^${name} on .* is taken off the timetable`))).toBeVisible();
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Subjects' }).click();
   await page.getByRole('row').filter({ hasText: name }).getByRole('button', { name: 'Edit' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Retire this subject' }).click();
   await expect(page.getByRole('cell', { name, exact: true })).toHaveCount(0);
@@ -262,6 +318,15 @@ test('an administrator sets up a subject, and its teacher can mark it at once', 
   await page.reload();
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 });
+
+/** The demo term on the timetable page, which has no class field of its own. */
+async function chooseDemoTimetable(page: Page) {
+  await page.getByLabel('Year').selectOption({ label: '2025/2026' });
+  const term = page.getByLabel('Term');
+  const option = term.locator('option').filter({ hasText: /^Term 1( · Demo Junior High)?$/ }).first();
+  await expect(option).toBeAttached();
+  await term.selectOption({ label: (await option.textContent())! });
+}
 
 /** The demo term: 2025/2026's Term 1 for the demo level, whichever years exist besides. */
 async function chooseDemoTerm(page: Page) {

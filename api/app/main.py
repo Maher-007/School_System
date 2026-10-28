@@ -34,6 +34,7 @@ from app.finance.online_router import router as online_payments_router
 from app.finance.router import router as finance_router
 from app.reports.router import router as reports_router
 from app.results.router import router as results_router
+from app.timetable.router import router as timetable_router
 from app.users.router import router as users_router
 from app.users.staff import router as staff_router
 
@@ -331,6 +332,7 @@ app.include_router(academic_router, prefix=API_PREFIX)
 app.include_router(guardians_router, prefix=API_PREFIX)
 app.include_router(attendance_router, prefix=API_PREFIX)
 app.include_router(results_router, prefix=API_PREFIX)
+app.include_router(timetable_router, prefix=API_PREFIX)
 app.include_router(reports_router, prefix=API_PREFIX)
 app.include_router(users_router, prefix=API_PREFIX)
 app.include_router(staff_router, prefix=API_PREFIX)

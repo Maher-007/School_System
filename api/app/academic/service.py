@@ -460,6 +460,13 @@ async def assign_teacher(
         await session.flush()
     except IntegrityError as error:
         await session.rollback()
+        # The timetable's bookings are rebuilt for the new teacher (trigger),
+        # and refuse a teacher who is already somewhere else then.
+        if "timetable_no_double_booking" in str(error.orig):
+            raise ProblemError(
+                "SCHEDULING_CONFLICT",
+                "That teacher is already teaching at a time this subject is timetabled. Move one of the lessons first.",
+            ) from error
         raise _unique_violation(error, "That teacher already has this subject.")
     return assignment.id
 
