@@ -49,6 +49,13 @@ export function useBellSchedules(levelId?: string) {
   });
 }
 
+/** People or classes named more than once, once each, by name. */
+export function unique(items: { id: string; name: string }[]): { id: string; name: string }[] {
+  const seen = new Map<string, { id: string; name: string }>();
+  for (const item of items) seen.set(item.id, item);
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 /** Rows for a week grid: each distinct start and end, in order. */
 export function bands<T extends { startTime: string; endTime: string }>(items: T[]): { startTime: string; endTime: string }[] {
   const seen = new Map<string, { startTime: string; endTime: string }>();

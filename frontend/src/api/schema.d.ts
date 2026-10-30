@@ -1990,6 +1990,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/timetable-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Run
+         * @description 202: the run is QUEUED and made once this has answered. Ask for it
+         *     (``GET /timetable-runs/{id}``) until it is SUCCEEDED, PARTIAL or FAILED.
+         *     One run at a time per timetable.
+         */
+        post: operations["start_run_api_v1_timetable_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetable-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run
+         * @description The proposal, what could not be placed and why, and the soft rules it bends.
+         */
+        get: operations["get_run_api_v1_timetable_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetables/{timetable_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Runs */
+        get: operations["list_runs_api_v1_timetables__timetable_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetable-runs/{run_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Run
+         * @description Replaces the lessons in the run's scope, pinned ones excepted, with its
+         *     proposal. Answers 200, not 202: it is quick enough to wait for. Applying
+         *     again answers what the first did.
+         */
+        post: operations["apply_run_api_v1_timetable_runs__run_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/timetable-runs/{run_id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard Run */
+        post: operations["discard_run_api_v1_timetable_runs__run_id__discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/report-card-batches": {
         parameters: {
             query?: never;
@@ -2446,6 +2544,23 @@ export interface components {
             rejectionReason: string | null;
             /** Reportcardversion */
             reportCardVersion: number | null;
+        };
+        /** AppliedOut */
+        AppliedOut: {
+            /** Placed */
+            placed: number;
+            /** Replaced */
+            replaced: number;
+            /** Appliesfrom */
+            appliesFrom: string | null;
+        };
+        /**
+         * ApplyRun
+         * @description Applies the run's whole proposal, for the scope it was made for.
+         */
+        ApplyRun: {
+            /** Appliesfrom */
+            appliesFrom?: string | null;
         };
         /** ApproveRefund */
         ApproveRefund: {
@@ -3611,6 +3726,11 @@ export interface components {
         DataList_RoomOut_: {
             /** Data */
             data: components["schemas"]["RoomOut"][];
+        };
+        /** DataList[RunSummary] */
+        DataList_RunSummary_: {
+            /** Data */
+            data: components["schemas"]["RunSummary"][];
         };
         /** DataList[SchemeOut] */
         DataList_SchemeOut_: {
@@ -4951,6 +5071,38 @@ export interface components {
             /** Discounts */
             discounts: components["schemas"]["LineDiscountOut"][];
         };
+        /** ProposedLesson */
+        ProposedLesson: {
+            /**
+             * Offeringid
+             * Format: uuid
+             */
+            offeringId: string;
+            /** Coursename */
+            courseName: string;
+            /** Classgroups */
+            classGroups: components["schemas"]["Named"][];
+            /** Teachers */
+            teachers: components["schemas"]["Named"][];
+            /** Dayofweek */
+            dayOfWeek: number;
+            /**
+             * Starttime
+             * Format: time
+             */
+            startTime: string;
+            /**
+             * Endtime
+             * Format: time
+             */
+            endTime: string;
+            /**
+             * Startslotid
+             * Format: uuid
+             */
+            startSlotId: string;
+            room: components["schemas"]["Named"] | null;
+        };
         /** PublicCardSummaryOut */
         PublicCardSummaryOut: {
             /** Ref */
@@ -5665,6 +5817,90 @@ export interface components {
             /** Isactive */
             isActive: boolean;
         };
+        /** RunMetrics */
+        RunMetrics: {
+            /** Lessons */
+            lessons: number;
+            /** Placed */
+            placed: number;
+            /** Penalty */
+            penalty: number;
+            /** Attempts */
+            attempts: number;
+            /** Durationms */
+            durationMs: number;
+        };
+        /** RunOut */
+        RunOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Timetableid
+             * Format: uuid
+             */
+            timetableId: string;
+            /**
+             * Academicperiodid
+             * Format: uuid
+             */
+            academicPeriodId: string;
+            /** Scope */
+            scope: string;
+            /** Scopeids */
+            scopeIds: string[];
+            /** Status */
+            status: string;
+            /** Proposal */
+            proposal: components["schemas"]["ProposedLesson"][];
+            /** Unplaced */
+            unplaced: components["schemas"]["UnplacedLesson"][];
+            /** Warnings */
+            warnings: components["schemas"]["SoftWarning"][];
+            metrics: components["schemas"]["RunMetrics"] | null;
+            /** Replaces */
+            replaces: number;
+            /** Requestedbyname */
+            requestedByName: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Finishedat */
+            finishedAt: string | null;
+            /** Appliedat */
+            appliedAt: string | null;
+            /** Appliesfrom */
+            appliesFrom: string | null;
+            /** Error */
+            error: string | null;
+        };
+        /** RunSummary */
+        RunSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Scope */
+            scope: string;
+            /** Status */
+            status: string;
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /** Requestedbyname */
+            requestedByName: string;
+            /** Placed */
+            placed: number | null;
+            /** Lessons */
+            lessons: number | null;
+        };
         /** SchemeOut */
         SchemeOut: {
             /**
@@ -5820,6 +6056,38 @@ export interface components {
             employmentStatus: string;
             /** Primarylevelid */
             primaryLevelId: string | null;
+        };
+        /**
+         * StartRun
+         * @description FULL: every subject of the term. Otherwise only the classes, teachers or
+         *     subjects named; everything else stays where it is and is worked around.
+         */
+        StartRun: {
+            /**
+             * Timetableid
+             * Format: uuid
+             */
+            timetableId: string;
+            /**
+             * Scope
+             * @default FULL
+             * @enum {string}
+             */
+            scope: "FULL" | "CLASS_GROUPS" | "TEACHERS" | "OFFERINGS";
+            /** Scopeids */
+            scopeIds?: string[];
+            /**
+             * Timelimitseconds
+             * @default 8
+             */
+            timeLimitSeconds: number;
+            /**
+             * Maxperiodsperday
+             * @default 6
+             */
+            maxPeriodsPerDay: number;
+            /** Seed */
+            seed?: number | null;
         };
         /** StartTimetable */
         StartTimetable: {
@@ -6195,6 +6463,24 @@ export interface components {
             kind: string;
             /** Reason */
             reason: string | null;
+        };
+        /** UnplacedLesson */
+        UnplacedLesson: {
+            /**
+             * Offeringid
+             * Format: uuid
+             */
+            offeringId: string;
+            /** Coursename */
+            courseName: string;
+            /** Classgroups */
+            classGroups: components["schemas"]["Named"][];
+            /** Length */
+            length: number;
+            /** Reason */
+            reason: string;
+            /** Message */
+            message: string;
         };
         /** UpdateBellSchedule */
         UpdateBellSchedule: {
@@ -10684,6 +10970,167 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataList_VersionOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_run_api_v1_timetable_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_api_v1_timetable_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_api_v1_timetables__timetable_id__runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                timetable_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_RunSummary_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_run_api_v1_timetable_runs__run_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppliedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_run_api_v1_timetable_runs__run_id__discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
                 };
             };
             /** @description Validation Error */

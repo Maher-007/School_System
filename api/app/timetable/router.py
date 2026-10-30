@@ -1,9 +1,11 @@
-"""The class timetable — 02-api-surface.md §12, stage T1.
+"""The class timetable — 02-api-surface.md §12, stages T1 and T2.
 
 Placing, moving and swapping lessons are checked first and refused with the
 list of clashes (409, §4.4); ``.../entries/validate`` is the same check with
 nothing written, for a screen to ask "can it go here?". Teachers, pupils and
 parents read the PUBLISHED timetable only; administrators work on the draft.
+
+The generator (T2) proposes; nothing live changes until a proposal is applied.
 """
 
 from __future__ import annotations
@@ -11,15 +13,17 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.dependencies import IdentityDep, SessionDep, require_permission
 from app.auth.scope import AccessScope
 from app.common import refs
 from app.common.problem import ProblemError
 from app.common.schemas import DataList
+from app.db import get_session_factory
 from app.models.enums import AccessCondition
-from app.timetable import schemas, service
+from app.timetable import generation, schemas, service
 
 ANY = AccessCondition.ANY_IN_SCOPE
 
@@ -27,6 +31,7 @@ router = APIRouter(tags=["timetable"])
 
 ReadScope = Annotated[AccessScope, Depends(require_permission("timetable.read", ANY))]
 EditScope = Annotated[AccessScope, Depends(require_permission("timetable.edit", ANY))]
+GenerateScope = Annotated[AccessScope, Depends(require_permission("timetable.generate", ANY))]
 
 
 # ── Rooms ───────────────────────────────────────────────────────────────────
@@ -228,3 +233,50 @@ async def publish(
 @router.get("/timetables/{timetable_id}/versions")
 async def versions(timetable_id: uuid.UUID, session: SessionDep, scope: ReadScope) -> DataList[schemas.VersionOut]:
     return DataList(data=await service.versions(session, scope, timetable_id))
+
+
+# ── Generating (T2): propose, review, apply ─────────────────────────────────
+
+
+@router.post("/timetable-runs", status_code=status.HTTP_202_ACCEPTED)
+async def start_run(
+    body: schemas.StartRun,
+    background: BackgroundTasks,
+    session: SessionDep,
+    identity: IdentityDep,
+    scope: GenerateScope,
+    factory: Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)],
+) -> schemas.RunOut:
+    """202: the run is QUEUED and made once this has answered. Ask for it
+    (``GET /timetable-runs/{id}``) until it is SUCCEEDED, PARTIAL or FAILED.
+    One run at a time per timetable."""
+    run = await generation.start(session, scope, body, identity.user_id)
+    # Runs once the response has gone, and so after this request's commit.
+    background.add_task(generation.run_later, factory, run.id)
+    return run
+
+
+@router.get("/timetable-runs/{run_id}")
+async def get_run(run_id: uuid.UUID, session: SessionDep, scope: GenerateScope) -> schemas.RunOut:
+    """The proposal, what could not be placed and why, and the soft rules it bends."""
+    return await generation.get(session, scope, run_id)
+
+
+@router.get("/timetables/{timetable_id}/runs")
+async def list_runs(timetable_id: uuid.UUID, session: SessionDep, scope: GenerateScope) -> DataList[schemas.RunSummary]:
+    return DataList(data=await generation.list_runs(session, scope, timetable_id))
+
+
+@router.post("/timetable-runs/{run_id}/apply")
+async def apply_run(
+    run_id: uuid.UUID, body: schemas.ApplyRun, session: SessionDep, identity: IdentityDep, scope: GenerateScope
+) -> schemas.AppliedOut:
+    """Replaces the lessons in the run's scope, pinned ones excepted, with its
+    proposal. Answers 200, not 202: it is quick enough to wait for. Applying
+    again answers what the first did."""
+    return await generation.apply(session, scope, run_id, body, identity.user_id)
+
+
+@router.post("/timetable-runs/{run_id}/discard")
+async def discard_run(run_id: uuid.UUID, session: SessionDep, scope: GenerateScope) -> schemas.RunOut:
+    return await generation.discard(session, scope, run_id)

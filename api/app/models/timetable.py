@@ -21,7 +21,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 from app.models.base import created_at_column, pg_enum, updated_at_column, uuid_pk
-from app.models.enums import AvailabilityKind, BellSlotType, EntrySource, RoomType, TimetableStatus
+from app.models.enums import (
+    AvailabilityKind,
+    BellSlotType,
+    EntrySource,
+    GenerationScope,
+    GenerationStatus,
+    RoomType,
+    TimetableStatus,
+)
 
 
 class Room(Base):
@@ -176,3 +184,30 @@ class TimetableVersion(Base):
     change_summary: Mapped[str | None] = mapped_column(Text)
     pdf_file_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
     published_by: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True))
+
+
+class TimetableGenerationRun(Base):
+    """A proposal from the generator. Nothing live changes until it is applied."""
+
+    __tablename__ = "timetable_generation_runs"
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    created_at: Mapped[dt.datetime] = created_at_column()
+    updated_at: Mapped[dt.datetime] = updated_at_column()
+
+    timetable_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("timetables.id"))
+    scope: Mapped[GenerationScope] = mapped_column(pg_enum(GenerationScope, "generation_scope"))
+    scope_ids: Mapped[list[uuid.UUID]] = mapped_column(ARRAY(PGUUID(as_uuid=True)), default=list)
+    status: Mapped[GenerationStatus] = mapped_column(pg_enum(GenerationStatus, "generation_status"), default=GenerationStatus.QUEUED)
+    parameters: Mapped[dict] = mapped_column(JSONB, default=dict)
+    proposal: Mapped[list | None] = mapped_column(JSONB)
+    unplaced: Mapped[list | None] = mapped_column(JSONB)
+    warnings: Mapped[list | None] = mapped_column(JSONB)
+    metrics: Mapped[dict | None] = mapped_column(JSONB)
+    requested_by: Mapped[uuid.UUID] = mapped_column(PGUUID(as_uuid=True))
+    started_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    applied_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
+    applied_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    applies_from: Mapped[dt.date | None] = mapped_column(Date)
+    error: Mapped[str | None] = mapped_column(Text)

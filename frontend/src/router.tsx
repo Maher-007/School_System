@@ -24,6 +24,7 @@ import { FinanceReportsPage } from './pages/fees/ReportsPage';
 import { HomePage } from './pages/HomePage';
 import { AvailabilityPage } from './pages/timetable/AvailabilityPage';
 import { BellSchedulesPage } from './pages/timetable/BellSchedulesPage';
+import { TimetableRunPage } from './pages/timetable/GeneratePages';
 import { ChildTimetablePage, MyTimetablePage } from './pages/timetable/OwnTimetablePages';
 import { RoomsPage } from './pages/timetable/RoomsPage';
 import { TimetablePage } from './pages/timetable/TimetablePage';
@@ -88,6 +89,7 @@ export const routes: RouteObject[] = [
       { path: 'grading-scales', element: only(['SUPERADMIN'], <GradingScalesPage />) },
 
       { path: 'timetable', element: staff('timetable.read', <TimetablePage />) },
+      { path: 'timetable/runs/:runId', element: staff('timetable.generate', <TimetableRunPage />) },
       { path: 'bell-schedules', element: staff('timetable.read', <BellSchedulesPage />) },
       { path: 'rooms', element: staff('rooms.manage', <RoomsPage />) },
 

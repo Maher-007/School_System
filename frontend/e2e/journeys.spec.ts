@@ -172,7 +172,7 @@ test('a superadmin signs in with a code, which also unlocks grading scales', asy
   await expect(page.getByRole('heading', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
-test('an administrator sets up a subject and timetables it, and its teacher can mark it and sees it', async ({ page, browser }) => {
+test('an administrator sets up a subject, timetables it and has one generated, and its teacher can mark it and sees it', async ({ page, browser }) => {
   // A new subject each run, so the journey can be repeated. The end undoes
   // what it can: the teacher removed, the pupil dropped, the subject retired.
   // Offerings are never deleted, so an empty one stays in the demo term.
@@ -265,6 +265,19 @@ test('an administrator sets up a subject and timetables it, and its teacher can 
   await page.getByRole('button', { name: 'Publish' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
   await expect(page.getByText(/^Version \d+ published: /)).toBeVisible();
+
+  // The generator proposes its four periods, made after the server has
+  // answered; the review is looked at, and discarded: nothing changes.
+  await page.getByRole('button', { name: 'Generate' }).click();
+  const generating = page.getByRole('dialog');
+  await generating.getByLabel('Make it for').selectOption('OFFERINGS');
+  await generating.getByRole('checkbox', { name: `${name} · JHS 2B` }).check();
+  await generating.getByRole('button', { name: 'Generate' }).click();
+  await expect(page.getByRole('heading', { name: 'Generated timetable', level: 1 })).toBeVisible();
+  await expect(page.getByText(/^\d of 4 lessons placed$/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('table', { name: 'Proposed week' }).getByText(name).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Discard it' }).click();
+  await expect(page.getByText('Discarded. The timetable was not changed.')).toBeVisible();
   await page.goto(subjectPage);
   // Settled (the session restored) before the reload below restores it again.
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();

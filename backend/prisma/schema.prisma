@@ -247,6 +247,8 @@ model User {
   timetableEntriesUpdated     TimetableEntry[]          @relation("TimetableEntryUpdatedBy")
   timetablesPublished         Timetable[]               @relation("TimetablePublishedBy")
   timetableVersionsPublished  TimetableVersion[]        @relation("TimetableVersionPublishedBy")
+  timetableRunsRequested      TimetableGenerationRun[]  @relation("TimetableRunRequestedBy")
+  timetableRunsApplied        TimetableGenerationRun[]  @relation("TimetableRunAppliedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -3306,6 +3308,27 @@ enum AvailabilityKind {
   @@map("availability_kind")
 }
 
+enum GenerationScope {
+  FULL
+  CLASS_GROUPS
+  TEACHERS
+  OFFERINGS
+
+  @@map("generation_scope")
+}
+
+enum GenerationStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+  APPLIED
+  DISCARDED
+
+  @@map("generation_status")
+}
+
 /// Shared by the class timetable and exam scheduling.
 model Room {
   id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -3430,6 +3453,7 @@ model Timetable {
   publishedBy    User?              @relation("TimetablePublishedBy", fields: [publishedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   entries        TimetableEntry[]
   versions       TimetableVersion[]
+  runs           TimetableGenerationRun[]
 
   @@map("timetables")
 }
@@ -3468,6 +3492,7 @@ model TimetableEntry {
   offering  CourseOffering             @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   bellSlot  BellScheduleSlot?          @relation(fields: [bellSlotId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   room      Room?                      @relation(fields: [roomId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  generationRun TimetableGenerationRun? @relation(fields: [generationRunId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   createdBy User                       @relation("TimetableEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   updatedBy User?                      @relation("TimetableEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   bookings  TimetableResourceBooking[]
@@ -3515,4 +3540,44 @@ model TimetableVersion {
 
   @@unique([timetableId, version])
   @@map("timetable_versions")
+}
+
+/// One go of the generator (stage T2). It writes a PROPOSAL and touches
+/// nothing live; a person reviews it and applies it, in full or in part,
+/// or discards it. Pinned lessons are never moved.
+model TimetableGenerationRun {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  timetableId   String           @map("timetable_id") @db.Uuid
+  scope         GenerationScope
+  /// Classes, teachers or subjects, for a partial run.
+  scopeIds      String[]         @default([]) @map("scope_ids") @db.Uuid
+  status        GenerationStatus @default(QUEUED)
+  /// Time limit, random seed, soft-constraint weights.
+  parameters    Json             @default("{}")
+  /// [{offeringId, dayOfWeek, startSlotId, startTime, endTime, roomId}]
+  proposal      Json?
+  /// Lessons that could not be placed, with reason codes.
+  unplaced      Json?
+  /// Soft-constraint violations in the proposal.
+  warnings      Json?
+  /// Placed share, penalty score, attempts, duration.
+  metrics       Json?
+  requestedById String           @map("requested_by") @db.Uuid
+  startedAt     DateTime?        @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime?        @map("finished_at") @db.Timestamptz(6)
+  appliedAt     DateTime?        @map("applied_at") @db.Timestamptz(6)
+  appliedById   String?          @map("applied_by") @db.Uuid
+  appliesFrom   DateTime?        @map("applies_from") @db.Date
+  error         String?
+
+  timetable   Timetable        @relation(fields: [timetableId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User             @relation("TimetableRunRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  appliedBy   User?            @relation("TimetableRunAppliedBy", fields: [appliedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries     TimetableEntry[]
+
+  @@index([timetableId, createdAt(sort: Desc)])
+  @@map("timetable_generation_runs")
 }

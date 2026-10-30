@@ -298,6 +298,13 @@ const STATUS_TONE: Record<string, keyof typeof TONES> = {
   PENDING: 'amber',
   APPROVED: 'green',
   REVOKED: 'red',
+  // Timetable generation
+  QUEUED: 'blue',
+  RUNNING: 'blue',
+  SUCCEEDED: 'green',
+  PARTIAL: 'amber',
+  FAILED: 'red',
+  APPLIED: 'green',
 };
 
 export function Badge({ status, children }: { status?: string; children?: ReactNode }) {

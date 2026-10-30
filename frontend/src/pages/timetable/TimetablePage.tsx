@@ -7,6 +7,7 @@
  * words, before anything is written: the same teacher or room or class
  * somewhere else then, a teacher who cannot teach then, a room too small.
  * Soft problems (a teacher's "rather not", a subject twice in a day) warn.
+ * "Generate" has the server propose the week (or part of it) for review.
  *
  * Teachers, pupils and parents see only what is published.
  */
@@ -32,7 +33,8 @@ import {
 } from '../../components/ui';
 import { formatDateTime } from '../../lib/format';
 import { TermFields, useTermChoice } from '../fees/shared';
-import { bands, dayName, hhmm, useBellSchedules, useRooms } from './lookups';
+import { GenerateTimetable, RecentRuns } from './GeneratePages';
+import { bands, dayName, hhmm, unique, useBellSchedules, useRooms } from './lookups';
 
 type Timetable = Schemas['TimetableOut'];
 type Entry = Schemas['EntryOut'];
@@ -145,6 +147,7 @@ function Board({ timetable: t }: { timetable: Timetable }) {
   const [placing, setPlacing] = useState<Slot | null>(null);
   const [open, setOpen] = useState<Entry | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const edit = can('timetable.edit');
 
@@ -198,6 +201,11 @@ function Board({ timetable: t }: { timetable: Timetable }) {
             {t.hasUnpublishedChanges && t.currentVersion ? ' · ' : ''}
             {t.hasUnpublishedChanges && t.currentVersion > 0 && <Badge status="PENDING">Changes not yet published</Badge>}
           </p>
+          {can('timetable.generate') && t.offerings.length > 0 && (
+            <Button variant="secondary" onClick={() => setGenerating(true)}>
+              Generate
+            </Button>
+          )}
           {can('timetable.publish') && (
             <Button onClick={() => setPublishing(true)} disabled={t.entries.length === 0 || (t.currentVersion > 0 && !t.hasUnpublishedChanges)}>
               Publish
@@ -278,24 +286,31 @@ function Board({ timetable: t }: { timetable: Timetable }) {
             </tbody>
           </table>
         </div>
-        <Card title="Still to place">
-          {toPlace.length === 0 ? (
-            <p className="text-sm text-slate-600">Every subject here has all its periods.</p>
-          ) : (
-            <ul className="space-y-2 text-sm">
-              {toPlace.map((o) => (
-                <li key={o.offeringId}>
-                  <p className="font-medium text-slate-900">{o.courseName}</p>
-                  <p className="text-xs text-slate-600">
-                    {o.classGroups.map((c) => c.name).join(', ') || 'No class set'} · {o.placed} of {o.periodsPerWeek} periods
-                    {o.sessionLength > 1 ? `, in ${o.sessionLength}s` : ''}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+        <div className="space-y-4">
+          <Card title="Still to place">
+            {toPlace.length === 0 ? (
+              <p className="text-sm text-slate-600">Every subject here has all its periods.</p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {toPlace.map((o) => (
+                  <li key={o.offeringId}>
+                    <p className="font-medium text-slate-900">{o.courseName}</p>
+                    <p className="text-xs text-slate-600">
+                      {o.classGroups.map((c) => c.name).join(', ') || 'No class set'} · {o.placed} of {o.periodsPerWeek} periods
+                      {o.sessionLength > 1 ? `, in ${o.sessionLength}s` : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          {can('timetable.generate') && <RecentRuns timetableId={t.id} />}
+        </div>
       </div>
+
+      <Dialog open={generating} title="Generate the timetable" onClose={() => setGenerating(false)}>
+        {generating && <GenerateTimetable timetable={t} onClose={() => setGenerating(false)} />}
+      </Dialog>
 
       <Dialog open={placing !== null} title={placing ? `Place a lesson: ${dayName(placing.dayOfWeek)} ${hhmm(placing.startTime)}` : 'Place a lesson'} onClose={() => setPlacing(null)}>
         {placing && (
@@ -336,12 +351,6 @@ function Board({ timetable: t }: { timetable: Timetable }) {
       </Dialog>
     </div>
   );
-}
-
-function unique(items: { id: string; name: string }[]) {
-  const seen = new Map<string, { id: string; name: string }>();
-  for (const item of items) seen.set(item.id, item);
-  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The server's answer to "would it fit there?", asked as the choice changes. */

@@ -1501,6 +1501,7 @@ Derived rows that carry the no-double-booking guarantee. They are written in the
 | error | text | null |
 
 - Index `(timetable_id, created_at DESC)`
+- *As built (T2): no `job_run_id` yet; the run is made by the API process after its 202. A partial UNIQUE index on `timetable_id` WHERE status is `QUEUED` or `RUNNING` allows one run at a time. CHECKs: `FULL` ⇔ no `scope_ids`; `APPLIED` ⇒ `applied_at` and `applied_by`. A trigger keeps a run as it was: never deleted; what it was asked for (`timetable_id`, `scope`, `scope_ids`, `parameters`, `requested_by`) never changes; a finished proposal is never rewritten; status only moves `QUEUED` → `RUNNING` | `FAILED`, `RUNNING` → `SUCCEEDED` | `PARTIAL` | `FAILED`, `SUCCEEDED` | `PARTIAL` → `APPLIED` | `DISCARDED`. `applies_from` null on an applied run means the whole term (applied before it began). A run is applied whole, for its own scope.*
 
 ### `timetable_versions`
 Published snapshots, for history, "what changed" notifications and PDFs.

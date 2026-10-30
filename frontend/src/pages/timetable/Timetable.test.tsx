@@ -1,10 +1,11 @@
 /**
  * The timetable screens over the fake network: a lesson placed only once the
  * server says it fits, a move checked without clashing with itself, a term
- * started, a school day built, and teachers' and pupils' own weeks.
+ * started, a school day built, a generated proposal asked for, reviewed and
+ * applied, and teachers' and pupils' own weeks.
  */
 
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { me, renderApp, tokens } from '../../test/app';
@@ -161,6 +162,86 @@ describe('building the timetable', () => {
     };
     expect(new Set(body.slots.map((s) => s.dayOfWeek))).toEqual(new Set([1, 2, 3, 4]));
     expect(body.slots.filter((s) => s.dayOfWeek === 1)).toHaveLength(11);
+  });
+});
+
+describe('generating the timetable', () => {
+  const generator = () => json(200, me('ADMIN', 'Abena', { permissions: [...ADMIN, 'timetable.generate'] }));
+  const proposed = (day: number, start: string, end: string, slotId: string) => ({
+    offeringId: 'o2', courseName: 'English', classGroups: [named('c1', '1A')], teachers: [named('t2', 'Ama Owusu')],
+    dayOfWeek: day, startTime: `${start}:00`, endTime: `${end}:00`, startSlotId: slotId, room: null,
+  });
+  const run = (extra: Record<string, unknown> = {}) => ({
+    id: 'r1', timetableId: 'tt1', academicPeriodId: 'p1', scope: 'FULL', scopeIds: [], status: 'SUCCEEDED',
+    proposal: [proposed(1, '08:40', '09:20', 's2'), proposed(2, '08:00', '08:40', 's4')], unplaced: [], warnings: [],
+    metrics: { lessons: 2, placed: 2, penalty: 1.5, attempts: 8, durationMs: 1200 }, replaces: 0,
+    requestedByName: 'Abena Boateng', createdAt: '2026-10-28T09:00:00Z', finishedAt: '2026-10-28T09:00:02Z',
+    appliedAt: null, appliesFrom: null, error: null, ...extra,
+  });
+
+  it('asks for a run for some classes, then shows what it proposes', async () => {
+    const sent = fakeApi({
+      'POST /api/v1/auth/refresh': tokens,
+      'GET /api/v1/me': generator,
+      ...lookups,
+      'GET /api/v1/timetables/p1': () => json(200, timetable()),
+      'GET /api/v1/timetables/tt1/runs': () => json(200, { data: [] }),
+      'POST /api/v1/timetable-runs': () => json(202, run({ status: 'QUEUED', proposal: [], metrics: null, scope: 'CLASS_GROUPS', scopeIds: ['c1'] })),
+      'GET /api/v1/timetable-runs/r1': () => json(200, run({ scope: 'CLASS_GROUPS', scopeIds: ['c1'] })),
+    });
+    renderApp('/timetable');
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Generate' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.selectOptions(within(dialog).getByLabelText('Make it for'), 'CLASS_GROUPS');
+    expect(within(dialog).getByRole('button', { name: 'Generate' })).toBeDisabled();
+    await user.click(within(dialog).getByLabelText('1A'));
+    await user.click(within(dialog).getByRole('button', { name: 'Generate' }));
+
+    expect(await screen.findByText('2 of 2 lessons placed')).toBeInTheDocument();
+    expect(screen.getByText(/Some classes: 1A · asked for by Abena Boateng/)).toBeInTheDocument();
+    expect(sent.find((s) => s.method === 'POST' && s.path === '/api/v1/timetable-runs')?.body).toEqual({
+      timetableId: 'tt1', scope: 'CLASS_GROUPS', scopeIds: ['c1'], timeLimitSeconds: 8, maxPeriodsPerDay: 6,
+    });
+  });
+
+  it('waits while it is made, shows what could not go, and applies it from a date', async () => {
+    const sent = fakeApi({
+      'POST /api/v1/auth/refresh': tokens,
+      'GET /api/v1/me': generator,
+      ...lookups,
+      'GET /api/v1/timetables/p1': () => json(200, timetable()),
+      'GET /api/v1/timetables/tt1/runs': () => json(200, { data: [] }),
+      'GET /api/v1/timetable-runs/r1': [
+        () => json(200, run({ status: 'RUNNING', proposal: [], metrics: null })),
+        () =>
+          json(200, run({
+            status: 'PARTIAL', replaces: 1,
+            metrics: { lessons: 3, placed: 2, penalty: 4, attempts: 40, durationMs: 8000 },
+            unplaced: [{ offeringId: 'o2', courseName: 'English', classGroups: [named('c1', '1A')], length: 1, reason: 'TEACHER_UNAVAILABLE', message: 'A lesson of English (1A) could not be placed: its teacher cannot teach at the times still free.' }],
+            warnings: [{ type: 'SAME_SUBJECT_TWICE_A_DAY', message: 'English (1A) has 2 lessons on Monday.' }],
+          })),
+      ],
+      'POST /api/v1/timetable-runs/r1/apply': () => json(200, { placed: 2, replaced: 1, appliesFrom: '2026-11-02' }),
+    });
+    renderApp('/timetable/runs/r1');
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(/Working on it/)).toBeInTheDocument();
+    expect(await screen.findByText('2 of 3 lessons placed', {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText(/its teacher cannot teach at the times still free/)).toBeInTheDocument();
+    expect(screen.getByText('English (1A) has 2 lessons on Monday.')).toBeInTheDocument();
+    expect(screen.getByText(/Applying replaces the 1 lesson there now/)).toBeInTheDocument();
+    const week = screen.getByRole('table', { name: 'Proposed week' });
+    expect(within(week).getAllByText('English')).toHaveLength(2);
+    // Maths is not in the run: it stays where it is.
+    expect(within(week).getByText('Mathematics · stays')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Lessons change from'), { target: { value: '2026-11-02' } });
+    await user.click(screen.getByRole('button', { name: 'Apply to the timetable' }));
+    expect(await screen.findByText(/Applied: 2 lessons placed, 1 replaced, from/)).toBeInTheDocument();
+    expect(sent.find((s) => s.path === '/api/v1/timetable-runs/r1/apply')?.body).toEqual({ appliesFrom: '2026-11-02' });
   });
 });
 

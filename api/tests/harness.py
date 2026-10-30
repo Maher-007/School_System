@@ -84,6 +84,7 @@ from app.models.timetable import (
     TeacherUnavailability,
     Timetable,
     TimetableEntry,
+    TimetableGenerationRun,
     TimetableVersion,
 )
 from app.models.people import StaffProfile, Student, StudentGuardian
@@ -612,6 +613,11 @@ class World:
             await db.execute(delete(TimetableEntry).where(
                 TimetableEntry.timetable_id.in_(timetables) | TimetableEntry.course_offering_id.in_(self.offerings)
             ))
+            # Generation runs are kept for good; their trigger is off for this only.
+            await self._with_trigger_off(
+                "timetable_generation_runs", "timetable_generation_runs_rules",
+                delete(TimetableGenerationRun).where(TimetableGenerationRun.timetable_id.in_(timetables)),
+            )
             await db.execute(delete(Timetable).where(Timetable.academic_period_id.in_(self.periods)))
             await db.execute(delete(BellSchedule).where(BellSchedule.level_id.in_(self.levels)))
             await db.execute(delete(CourseOfferingAudience).where(

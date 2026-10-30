@@ -222,6 +222,23 @@ class AvailabilityKind(_Str):
     PREFER_NOT = "PREFER_NOT"
 
 
+class GenerationScope(_Str):
+    FULL = "FULL"
+    CLASS_GROUPS = "CLASS_GROUPS"
+    TEACHERS = "TEACHERS"
+    OFFERINGS = "OFFERINGS"
+
+
+class GenerationStatus(_Str):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    PARTIAL = "PARTIAL"
+    FAILED = "FAILED"
+    APPLIED = "APPLIED"
+    DISCARDED = "DISCARDED"
+
+
 class OfferingStatus(_Str):
     PLANNED = "PLANNED"
     ACTIVE = "ACTIVE"
