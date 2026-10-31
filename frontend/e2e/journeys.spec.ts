@@ -173,6 +173,8 @@ test('a superadmin signs in with a code, which also unlocks grading scales', asy
 });
 
 test('an administrator sets up a subject, timetables it and has one generated, and its teacher can mark it and sees it', async ({ page, browser }) => {
+  // The longest journey, and it waits for a generator run: three minutes.
+  test.slow();
   // A new subject each run, so the journey can be repeated. The end undoes
   // what it can: the teacher removed, the pupil dropped, the subject retired.
   // Offerings are never deleted, so an empty one stays in the demo term.
