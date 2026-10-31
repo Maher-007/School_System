@@ -20,6 +20,7 @@ const NAV: Record<BaseRole, NavItem[]> = {
     { to: '/classes', label: 'Classes' },
     { to: '/subjects', label: 'Subjects' },
     { to: '/academic', label: 'Years and terms' },
+    { to: '/calendar', label: 'Calendar', permission: 'calendar.read' },
     { to: '/timetable', label: 'Timetable', permission: 'timetable.read' },
     { to: '/report-cards', label: 'Report cards' },
     { to: '/fees', label: 'Fees', permission: 'fees.read' },
@@ -34,6 +35,7 @@ const NAV: Record<BaseRole, NavItem[]> = {
     { to: '/classes', label: 'Classes' },
     { to: '/subjects', label: 'Subjects' },
     { to: '/academic', label: 'Years and terms' },
+    { to: '/calendar', label: 'Calendar', permission: 'calendar.read' },
     { to: '/timetable', label: 'Timetable', permission: 'timetable.read' },
     { to: '/report-cards', label: 'Report cards' },
     { to: '/fees', label: 'Fees', permission: 'fees.read' },
@@ -45,14 +47,19 @@ const NAV: Record<BaseRole, NavItem[]> = {
     { to: '/', label: 'Home' },
     { to: '/my-timetable', label: 'Timetable', permission: 'timetable.read' },
     { to: '/lessons', label: 'Registers' },
+    { to: '/calendar', label: 'Calendar', permission: 'calendar.read' },
     { to: '/marks', label: 'Marks' },
   ],
-  PARENT: [{ to: '/', label: 'My children' }],
+  PARENT: [
+    { to: '/', label: 'My children' },
+    { to: '/calendar', label: 'Calendar', permission: 'calendar.read' },
+  ],
   STUDENT: [
     { to: '/', label: 'Home' },
     { to: '/my-timetable', label: 'Timetable', permission: 'timetable.read' },
     { to: '/my-report-cards', label: 'Report cards' },
     { to: '/my-fees', label: 'Fees', permission: 'fees.read' },
+    { to: '/calendar', label: 'Calendar', permission: 'calendar.read' },
   ],
 };
 

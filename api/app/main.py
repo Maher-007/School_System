@@ -24,6 +24,7 @@ from app.academic.guardians import router as guardians_router
 from app.academic.router import router as academic_router
 from app.attendance.router import router as attendance_router
 from app.auth.router import router as auth_router
+from app.calendar.router import router as calendar_router
 from app.common import dev_accounts
 from app.common.problem import FieldError, ProblemError
 from app.config import get_settings
@@ -331,6 +332,7 @@ app.include_router(online_payments_router, prefix=API_PREFIX)
 app.include_router(academic_router, prefix=API_PREFIX)
 app.include_router(guardians_router, prefix=API_PREFIX)
 app.include_router(attendance_router, prefix=API_PREFIX)
+app.include_router(calendar_router, prefix=API_PREFIX)
 app.include_router(results_router, prefix=API_PREFIX)
 app.include_router(timetable_router, prefix=API_PREFIX)
 app.include_router(reports_router, prefix=API_PREFIX)

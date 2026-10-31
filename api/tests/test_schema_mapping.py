@@ -13,12 +13,12 @@ import pytest
 from sqlalchemy import Enum as SAEnum, text
 
 from app.db import Base
-from app.models import academic, attendance, finance, identity, people, reports, results, timetable
+from app.models import academic, attendance, calendar, finance, identity, people, reports, results, timetable
 
 pytestmark = pytest.mark.asyncio
 
 #: Imported for their side effect: each module registers its tables on Base.
-MODEL_MODULES = (academic, attendance, finance, identity, people, reports, results, timetable)
+MODEL_MODULES = (academic, attendance, calendar, finance, identity, people, reports, results, timetable)
 
 
 async def test_every_mapped_column_exists_with_the_right_nullability(db):

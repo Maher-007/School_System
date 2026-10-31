@@ -1444,6 +1444,223 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/calendar/event-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Event Types */
+        get: operations["event_types_api_v1_calendar_event_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description Events in the range. ``includeDrafts`` adds drafts, for those who
+         *     manage the calendar; for anyone else it is ignored.
+         */
+        get: operations["list_events_api_v1_calendar_events_get"];
+        put?: never;
+        /**
+         * Create Event
+         * @description A new event, as a draft: nobody sees it until it is published.
+         */
+        post: operations["create_event_api_v1_calendar_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Event
+         * @description A draft only: a published event is cancelled instead.
+         */
+        delete: operations["delete_event_api_v1_calendar_events__event_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change Event */
+        patch: operations["change_event_api_v1_calendar_events__event_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/calendar/events/{event_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish Event */
+        post: operations["publish_event_api_v1_calendar_events__event_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/events/{event_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Event
+         * @description A published event called off. It stays on the calendar, marked cancelled.
+         */
+        post: operations["cancel_event_api_v1_calendar_events__event_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/holidays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Holidays
+         * @description The year's public holidays, worked out from the rules the first time
+         *     a year is asked for, and the announced ones still to be entered.
+         */
+        get: operations["holidays_api_v1_calendar_holidays_get"];
+        put?: never;
+        /** Declare */
+        post: operations["declare_api_v1_calendar_holidays_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/holidays/recompute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recompute
+         * @description Works the year out again. Dates someone confirmed or changed stay.
+         */
+        post: operations["recompute_api_v1_calendar_holidays_recompute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/holidays/{holiday_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Holiday
+         * @description Off the calendar. A rule's holiday stays off when the year is worked out again.
+         */
+        delete: operations["remove_holiday_api_v1_calendar_holidays__holiday_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change Holiday */
+        patch: operations["change_holiday_api_v1_calendar_holidays__holiday_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/calendar/holidays/{holiday_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm */
+        post: operations["confirm_api_v1_calendar_holidays__holiday_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/holiday-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Holiday Rules */
+        get: operations["holiday_rules_api_v1_calendar_holiday_rules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar/non-instructional-days": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Non Instructional Days
+         * @description The one list the timetable, registers and exams follow.
+         */
+        get: operations["non_instructional_days_api_v1_calendar_non_instructional_days_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/course-offerings/{offering_id}/marks": {
         parameters: {
             query?: never;
@@ -3034,6 +3251,16 @@ export interface components {
             /** Isrequired */
             isRequired: boolean;
         };
+        /**
+         * ConfirmHoliday
+         * @description Confirmed against the Ministry's list; give the date if it was moved.
+         */
+        ConfirmHoliday: {
+            /** Observeddate */
+            observedDate?: string | null;
+            /** Notes */
+            notes?: string | null;
+        };
         /** ConfirmRequest */
         ConfirmRequest: {
             /** Code */
@@ -3662,6 +3889,16 @@ export interface components {
             /** Data */
             data: components["schemas"]["EntryOut"][];
         };
+        /** DataList[EventOut] */
+        DataList_EventOut_: {
+            /** Data */
+            data: components["schemas"]["EventOut"][];
+        };
+        /** DataList[EventTypeOut] */
+        DataList_EventTypeOut_: {
+            /** Data */
+            data: components["schemas"]["EventTypeOut"][];
+        };
         /** DataList[FeeItemOut] */
         DataList_FeeItemOut_: {
             /** Data */
@@ -3677,6 +3914,11 @@ export interface components {
             /** Data */
             data: components["schemas"]["GuardianOut"][];
         };
+        /** DataList[HolidayRuleOut] */
+        DataList_HolidayRuleOut_: {
+            /** Data */
+            data: components["schemas"]["HolidayRuleOut"][];
+        };
         /** DataList[InvoiceOut] */
         DataList_InvoiceOut_: {
             /** Data */
@@ -3691,6 +3933,11 @@ export interface components {
         DataList_LevelOut_: {
             /** Data */
             data: components["schemas"]["LevelOut"][];
+        };
+        /** DataList[NonInstructionalDay] */
+        DataList_NonInstructionalDay_: {
+            /** Data */
+            data: components["schemas"]["NonInstructionalDay"][];
         };
         /** DataList[OfferingPupilOut] */
         DataList_OfferingPupilOut_: {
@@ -3776,6 +4023,29 @@ export interface components {
         DataList_YearGroupOut_: {
             /** Data */
             data: components["schemas"]["YearGroupOut"][];
+        };
+        /**
+         * DeclareHoliday
+         * @description A holiday on the calendar by hand: an announced one (give its
+         *     ``ruleId``), or a one-off the government declares (give its ``name``).
+         */
+        DeclareHoliday: {
+            /** Ruleid */
+            ruleId?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /**
+             * Provisional
+             * @default false
+             */
+            provisional: boolean;
+            /** Notes */
+            notes?: string | null;
         };
         /** Decline */
         Decline: {
@@ -3923,6 +4193,160 @@ export interface components {
             entryId: string;
             /** Version */
             version: number;
+        };
+        /**
+         * EventChange
+         * @description Only what is sent changes. ``levelId: null`` makes it for every level;
+         *     ``blocksClasses: null`` puts it back to what its type says.
+         */
+        EventChange: {
+            /** Eventtypeid */
+            eventTypeId?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Levelid */
+            levelId?: string | null;
+            /** Academicperiodid */
+            academicPeriodId?: string | null;
+            /** Startdate */
+            startDate?: string | null;
+            /** Enddate */
+            endDate?: string | null;
+            /** Allday */
+            allDay?: boolean | null;
+            /** Starttime */
+            startTime?: string | null;
+            /** Endtime */
+            endTime?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Visibility */
+            visibility?: ("PUBLIC" | "ALL_USERS" | "STAFF_ONLY") | null;
+            /** Blocksclasses */
+            blocksClasses?: boolean | null;
+            /** Blocksexams */
+            blocksExams?: boolean | null;
+        };
+        /**
+         * EventIn
+         * @description An event. Leave ``blocksClasses``/``blocksExams`` out to go by its type.
+         */
+        EventIn: {
+            /**
+             * Eventtypeid
+             * Format: uuid
+             */
+            eventTypeId: string;
+            /** Title */
+            title: string;
+            /** Description */
+            description?: string | null;
+            /** Levelid */
+            levelId?: string | null;
+            /** Academicperiodid */
+            academicPeriodId?: string | null;
+            /**
+             * Startdate
+             * Format: date
+             */
+            startDate: string;
+            /**
+             * Enddate
+             * Format: date
+             */
+            endDate: string;
+            /**
+             * Allday
+             * @default true
+             */
+            allDay: boolean;
+            /** Starttime */
+            startTime?: string | null;
+            /** Endtime */
+            endTime?: string | null;
+            /** Location */
+            location?: string | null;
+            /** Visibility */
+            visibility?: ("PUBLIC" | "ALL_USERS" | "STAFF_ONLY") | null;
+            /** Blocksclasses */
+            blocksClasses?: boolean | null;
+            /** Blocksexams */
+            blocksExams?: boolean | null;
+        };
+        /** EventOut */
+        EventOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            type: components["schemas"]["EventTypeOut"];
+            /** Title */
+            title: string;
+            /** Description */
+            description: string | null;
+            /** Levelid */
+            levelId: string | null;
+            /** Levelname */
+            levelName: string | null;
+            /** Academicperiodid */
+            academicPeriodId: string | null;
+            /**
+             * Startdate
+             * Format: date
+             */
+            startDate: string;
+            /**
+             * Enddate
+             * Format: date
+             */
+            endDate: string;
+            /** Allday */
+            allDay: boolean;
+            /** Starttime */
+            startTime: string | null;
+            /** Endtime */
+            endTime: string | null;
+            /** Location */
+            location: string | null;
+            /** Visibility */
+            visibility: string;
+            /** Status */
+            status: string;
+            /** Blocksclasses */
+            blocksClasses: boolean;
+            /** Blocksexams */
+            blocksExams: boolean;
+            /** Blocksclassesoverride */
+            blocksClassesOverride: boolean | null;
+            /** Blocksexamsoverride */
+            blocksExamsOverride: boolean | null;
+            /** Publishedat */
+            publishedAt: string | null;
+        };
+        /** EventTypeOut */
+        EventTypeOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Colourtoken */
+            colourToken: string;
+            /** Icon */
+            icon: string;
+            /** Blocksclasses */
+            blocksClasses: boolean;
+            /** Blocksexams */
+            blocksExams: boolean;
+            /** Defaultvisibility */
+            defaultVisibility: string;
         };
         /** FactorOut */
         FactorOut: {
@@ -4127,6 +4551,100 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HolidayChange */
+        HolidayChange: {
+            /** Observeddate */
+            observedDate?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** HolidayOut */
+        HolidayOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Year */
+            year: number;
+            /** Ruleid */
+            ruleId: string | null;
+            /** Rulecode */
+            ruleCode: string | null;
+            /**
+             * Actualdate
+             * Format: date
+             */
+            actualDate: string;
+            /**
+             * Observeddate
+             * Format: date
+             */
+            observedDate: string;
+            /** Status */
+            status: string;
+            /** Source */
+            source: string;
+            /** Adminmodified */
+            adminModified: boolean;
+            /** Movable */
+            movable: boolean;
+            /** Confirmedat */
+            confirmedAt: string | null;
+            /** Confirmedbyname */
+            confirmedByName: string | null;
+            /** Notes */
+            notes: string | null;
+        };
+        /** HolidayRuleOut */
+        HolidayRuleOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
+            /** Ruletype */
+            ruleType: string;
+            /** Month */
+            month: number | null;
+            /** Day */
+            day: number | null;
+            /** Weekday */
+            weekday: number | null;
+            /** Nth */
+            nth: number | null;
+            /** Easteroffsetdays */
+            easterOffsetDays: number | null;
+            /** Weekendsubstitution */
+            weekendSubstitution: string;
+            /** Midweekrelocationpossible */
+            midweekRelocationPossible: boolean;
+            /** Effectivefromyear */
+            effectiveFromYear: number;
+            /** Effectivetoyear */
+            effectiveToYear: number | null;
+            /** Legalreference */
+            legalReference: string | null;
+            /** Isactive */
+            isActive: boolean;
+        };
+        /** HolidayYearOut */
+        HolidayYearOut: {
+            /** Year */
+            year: number;
+            /** Holidays */
+            holidays: components["schemas"]["HolidayOut"][];
+            /** Toannounce */
+            toAnnounce: components["schemas"]["ToAnnounce"][];
         };
         /**
          * InitiatePayment
@@ -4658,6 +5176,27 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** NonInstructionalDay */
+        NonInstructionalDay: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Levelid */
+            levelId: string | null;
+            /** Blocksclasses */
+            blocksClasses: boolean;
+            /** Blocksexams */
+            blocksExams: boolean;
+            /** Reason */
+            reason: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "HOLIDAY" | "EVENT";
         };
         /** OfferingOut */
         OfferingOut: {
@@ -6344,6 +6883,21 @@ export interface components {
             entries: components["schemas"]["EntryOut"][];
             /** Offerings */
             offerings: components["schemas"]["OfferingToPlace"][];
+        };
+        /**
+         * ToAnnounce
+         * @description A holiday whose date is announced each year, not yet entered for this one.
+         */
+        ToAnnounce: {
+            /**
+             * Ruleid
+             * Format: uuid
+             */
+            ruleId: string;
+            /** Code */
+            code: string;
+            /** Name */
+            name: string;
         };
         /** TokenResponse */
         TokenResponse: {
@@ -9780,6 +10334,466 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegisterRecordedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    event_types_api_v1_calendar_event_types_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_EventTypeOut_"];
+                };
+            };
+        };
+    };
+    list_events_api_v1_calendar_events_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                levelId?: string | null;
+                includeDrafts?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_EventOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_event_api_v1_calendar_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_event_api_v1_calendar_events__event_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_event_api_v1_calendar_events__event_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EventChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_event_api_v1_calendar_events__event_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_event_api_v1_calendar_events__event_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    holidays_api_v1_calendar_holidays_get: {
+        parameters: {
+            query: {
+                year: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HolidayYearOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    declare_api_v1_calendar_holidays_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeclareHoliday"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HolidayOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recompute_api_v1_calendar_holidays_recompute_post: {
+        parameters: {
+            query: {
+                year: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HolidayYearOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_holiday_api_v1_calendar_holidays__holiday_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                holiday_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_holiday_api_v1_calendar_holidays__holiday_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                holiday_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HolidayChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HolidayOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_api_v1_calendar_holidays__holiday_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                holiday_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmHoliday"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HolidayOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    holiday_rules_api_v1_calendar_holiday_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_HolidayRuleOut_"];
+                };
+            };
+        };
+    };
+    non_instructional_days_api_v1_calendar_non_instructional_days_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                levelId?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataList_NonInstructionalDay_"];
                 };
             };
             /** @description Validation Error */

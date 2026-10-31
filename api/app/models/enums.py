@@ -239,6 +239,42 @@ class GenerationStatus(_Str):
     DISCARDED = "DISCARDED"
 
 
+class HolidayRuleType(_Str):
+    FIXED_DATE = "FIXED_DATE"
+    NTH_WEEKDAY_OF_MONTH = "NTH_WEEKDAY_OF_MONTH"
+    EASTER_OFFSET = "EASTER_OFFSET"
+    ANNOUNCED = "ANNOUNCED"
+
+
+class WeekendSubstitution(_Str):
+    NONE = "NONE"
+    NEXT_FREE_WEEKDAY = "NEXT_FREE_WEEKDAY"
+
+
+class HolidayOccurrenceStatus(_Str):
+    COMPUTED = "COMPUTED"
+    PROVISIONAL = "PROVISIONAL"
+    CONFIRMED = "CONFIRMED"
+    CANCELLED = "CANCELLED"
+
+
+class HolidaySource(_Str):
+    RULE = "RULE"
+    ADMIN_DECLARED = "ADMIN_DECLARED"
+
+
+class CalendarVisibility(_Str):
+    PUBLIC = "PUBLIC"
+    ALL_USERS = "ALL_USERS"
+    STAFF_ONLY = "STAFF_ONLY"
+
+
+class CalendarEventStatus(_Str):
+    DRAFT = "DRAFT"
+    PUBLISHED = "PUBLISHED"
+    CANCELLED = "CANCELLED"
+
+
 class OfferingStatus(_Str):
     PLANNED = "PLANNED"
     ACTIVE = "ACTIVE"

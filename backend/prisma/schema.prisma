@@ -249,6 +249,9 @@ model User {
   timetableVersionsPublished  TimetableVersion[]        @relation("TimetableVersionPublishedBy")
   timetableRunsRequested      TimetableGenerationRun[]  @relation("TimetableRunRequestedBy")
   timetableRunsApplied        TimetableGenerationRun[]  @relation("TimetableRunAppliedBy")
+  calendarEventsCreated       CalendarEvent[]           @relation("CalendarEventCreatedBy")
+  calendarEventsUpdated       CalendarEvent[]           @relation("CalendarEventUpdatedBy")
+  holidaysConfirmed           PublicHolidayOccurrence[] @relation("HolidayConfirmedBy")
 
   // Partial unique indexes (WHERE deleted_at IS NULL) and the "at least one
   // login identifier" CHECK are added as raw SQL in the migration — Prisma
@@ -792,6 +795,7 @@ model Level {
   instalmentPlans   InstalmentPlanTemplate[]
   bellSchedules     BellSchedule[]
   restrictedRooms   Room[]
+  calendarEvents    CalendarEvent[]
 
   /// Composite-FK target, so children inherit period_type inseparably.
   @@unique([id, periodType])
@@ -1012,11 +1016,11 @@ model StaffProfile {
   department          Department?             @relation(fields: [departmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   contactVisibility   StaffContactVisibility?
   teachingAssignments CourseOfferingTeacher[]
+  unavailability      TeacherUnavailability[]
 
   @@index([departmentId, employmentStatus])
   @@index([primaryLevelId, employmentStatus])
   @@map("staff_profiles")
-  unavailability TeacherUnavailability[]
 }
 
 /// What each staff member lets parents see.
@@ -1092,19 +1096,19 @@ model Student {
   level     Level      @relation(fields: [currentLevelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   programme Programme? @relation(fields: [currentProgrammeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
-  guardians         StudentGuardian[]
-  linkCodes         LinkCode[]
-  linkRequests      GuardianLinkRequest[]
-  classEnrollments  ClassGroupEnrollment[]
-  courseEnrollments CourseEnrollment[]
-  attendanceRecords StudentAttendanceRecord[]
-  courseResults     CourseResult[]
-  reportCards       ReportCard[]
-  feeAccount        FeeAccount?
-  invoices          Invoice[]
-  discountAwards    StudentDiscountAward[]
+  guardians           StudentGuardian[]
+  linkCodes           LinkCode[]
+  linkRequests        GuardianLinkRequest[]
+  classEnrollments    ClassGroupEnrollment[]
+  courseEnrollments   CourseEnrollment[]
+  attendanceRecords   StudentAttendanceRecord[]
+  courseResults       CourseResult[]
+  reportCards         ReportCard[]
+  feeAccount          FeeAccount?
+  invoices            Invoice[]
+  discountAwards      StudentDiscountAward[]
   paymentTransactions PaymentTransaction[]
-  payments          Payment[]
+  payments            Payment[]
 
   @@index([currentLevelId, status])
   @@index([currentProgrammeId])
@@ -1240,9 +1244,10 @@ model AcademicYear {
   /// raw SQL, so two concurrent writes cannot both win.
   isCurrent Boolean @default(false) @map("is_current")
 
-  periods     AcademicPeriod[]
-  classGroups ClassGroup[]
-  feeItems    FeeItem[]
+  periods        AcademicPeriod[]
+  classGroups    ClassGroup[]
+  feeItems       FeeItem[]
+  calendarEvents CalendarEvent[]
 
   @@index([status])
   @@map("academic_years")
@@ -1309,16 +1314,17 @@ model AcademicPeriod {
   /// existing periods.
   level Level @relation(fields: [levelId, periodType], references: [id, periodType], onDelete: Restrict, onUpdate: Restrict)
 
-  offerings         CourseOffering[]
-  courseResults     CourseResult[]
-  reportCards       ReportCard[]
-  reportCardBatches ReportCardBatch[]
-  feeItems          FeeItem[]
-  invoices          Invoice[]
-  awardsFrom        StudentDiscountAward[] @relation("AwardValidFrom")
-  awardsTo          StudentDiscountAward[] @relation("AwardValidTo")
-  timetable         Timetable?
+  offerings             CourseOffering[]
+  courseResults         CourseResult[]
+  reportCards           ReportCard[]
+  reportCardBatches     ReportCardBatch[]
+  feeItems              FeeItem[]
+  invoices              Invoice[]
+  awardsFrom            StudentDiscountAward[]  @relation("AwardValidFrom")
+  awardsTo              StudentDiscountAward[]  @relation("AwardValidTo")
+  timetable             Timetable?
   teacherUnavailability TeacherUnavailability[]
+  calendarEvents        CalendarEvent[]
 
   @@unique([academicYearId, levelId, sequence])
   /// Composite-FK target for offerings, reports and everything else time-bound.
@@ -1426,13 +1432,13 @@ model ClassGroup {
 
   capacity Int?
 
-  academicYear AcademicYear           @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicYear      AcademicYear             @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   /// Composite key: the year group must belong to the same level as the class.
-  yearGroup    YearGroup              @relation(fields: [yearGroupId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
+  yearGroup         YearGroup                @relation(fields: [yearGroupId, levelId], references: [id, levelId], onDelete: Restrict, onUpdate: Restrict)
   offeringAudiences CourseOfferingAudience[]
-  programme    Programme?             @relation(fields: [programmeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  classTeacher User?                  @relation("ClassTeacher", fields: [classTeacherUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  enrollments  ClassGroupEnrollment[]
+  programme         Programme?               @relation(fields: [programmeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  classTeacher      User?                    @relation("ClassTeacher", fields: [classTeacherUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  enrollments       ClassGroupEnrollment[]
 
   reportCards       ReportCard[]
   reportCardBatches ReportCardBatch[]
@@ -1538,7 +1544,7 @@ model CourseOffering {
   marks       Mark[]
   results     CourseResult[]
 
-  reportCardLines ReportCardLine[]
+  reportCardLines  ReportCardLine[]
   audiences        CourseOfferingAudience[]
   preferredRoom    Room?                    @relation(fields: [preferredRoomId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   timetableEntries TimetableEntry[]
@@ -2663,8 +2669,8 @@ model FeeCategory {
   isActive    Boolean @default(true) @map("is_active")
   sortOrder   Int     @default(0) @map("sort_order") @db.SmallInt
 
-  feeItems     FeeItem[]
-  invoiceLines InvoiceLine[]
+  feeItems        FeeItem[]
+  invoiceLines    InvoiceLine[]
   discountSchemes DiscountSchemeCategory[]
 
   @@map("fee_categories")
@@ -2729,12 +2735,12 @@ model FeeAccount {
   status          String @default("ACTIVE")
   version         Int    @default(1)
 
-  student  Student       @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  invoices Invoice[]
-  entries  LedgerEntry[]
-  payments Payment[]
-  refunds     Refund[]
-  adjustments AccountAdjustment[]
+  student      Student              @relation(fields: [studentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoices     Invoice[]
+  entries      LedgerEntry[]
+  payments     Payment[]
+  refunds      Refund[]
+  adjustments  AccountAdjustment[]
   transactions PaymentTransaction[]
 
   @@map("fee_accounts")
@@ -2804,10 +2810,10 @@ model InvoiceLine {
   isOptedIn        Boolean @default(true) @map("is_opted_in")
   sortOrder        Int     @default(0) @map("sort_order") @db.SmallInt
 
-  invoice  Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
-  feeItem  FeeItem?      @relation(fields: [feeItemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  category FeeCategory   @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  entries  LedgerEntry[]
+  invoice   Invoice               @relation(fields: [invoiceId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+  feeItem   FeeItem?              @relation(fields: [feeItemId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  category  FeeCategory           @relation(fields: [feeCategoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  entries   LedgerEntry[]
   discounts InvoiceLineDiscount[]
 
   @@index([invoiceId])
@@ -2859,15 +2865,15 @@ model LedgerEntry {
   prevHash          Bytes?          @map("prev_hash")
   entryHash         Bytes           @map("entry_hash")
 
-  feeAccount  FeeAccount   @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  invoice     Invoice?     @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  invoiceLine InvoiceLine? @relation(fields: [invoiceLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  payment     Payment?     @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  refund      Refund?      @relation(fields: [refundId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  feeAccount  FeeAccount         @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoice     Invoice?           @relation(fields: [invoiceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invoiceLine InvoiceLine?       @relation(fields: [invoiceLineId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  payment     Payment?           @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  refund      Refund?            @relation(fields: [refundId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   adjustment  AccountAdjustment? @relation(fields: [adjustmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  reverses    LedgerEntry? @relation("LedgerReversal", fields: [reversesEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  reversedBy  LedgerEntry? @relation("LedgerReversal")
-  createdBy   User?        @relation("LedgerEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reverses    LedgerEntry?       @relation("LedgerReversal", fields: [reversesEntryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reversedBy  LedgerEntry?       @relation("LedgerReversal")
+  createdBy   User?              @relation("LedgerEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([feeAccountId, entryNumber])
   @@index([invoiceId])
@@ -3090,26 +3096,26 @@ model Refund {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   /// Gap-free RFD-2026-000001, given when asked for.
-  refundNumber            String         @unique @map("refund_number")
-  paymentId               String         @map("payment_id") @db.Uuid
-  feeAccountId            String         @map("fee_account_id") @db.Uuid
-  amountMinor             BigInt         @map("amount_minor")
-  currency                String         @db.Char(3)
+  refundNumber            String        @unique @map("refund_number")
+  paymentId               String        @map("payment_id") @db.Uuid
+  feeAccountId            String        @map("fee_account_id") @db.Uuid
+  amountMinor             BigInt        @map("amount_minor")
+  currency                String        @db.Char(3)
   reason                  String
   /// How the money goes back: cash, a transfer, mobile money, a cheque.
   method                  PaymentMethod
-  status                  RefundStatus   @default(REQUESTED)
-  requestedById           String         @map("requested_by") @db.Uuid
-  approvedById            String?        @map("approved_by") @db.Uuid
-  approvedAt              DateTime?      @map("approved_at") @db.Timestamptz(6)
-  rejectedById            String?        @map("rejected_by") @db.Uuid
-  rejectedAt              DateTime?      @map("rejected_at") @db.Timestamptz(6)
-  rejectionReason         String?        @map("rejection_reason")
+  status                  RefundStatus  @default(REQUESTED)
+  requestedById           String        @map("requested_by") @db.Uuid
+  approvedById            String?       @map("approved_by") @db.Uuid
+  approvedAt              DateTime?     @map("approved_at") @db.Timestamptz(6)
+  rejectedById            String?       @map("rejected_by") @db.Uuid
+  rejectedAt              DateTime?     @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason         String?       @map("rejection_reason")
   /// The transfer, mobile money or cheque number it went out as.
-  paidOutReference        String?        @map("paid_out_reference")
-  providerRefundReference String?        @map("provider_refund_reference")
-  processedAt             DateTime?      @map("processed_at") @db.Timestamptz(6)
-  failureReason           String?        @map("failure_reason")
+  paidOutReference        String?       @map("paid_out_reference")
+  providerRefundReference String?       @map("provider_refund_reference")
+  processedAt             DateTime?     @map("processed_at") @db.Timestamptz(6)
+  failureReason           String?       @map("failure_reason")
 
   payment     Payment       @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   feeAccount  FeeAccount    @relation(fields: [feeAccountId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -3448,9 +3454,9 @@ model Timetable {
   publishedAt           DateTime?       @map("published_at") @db.Timestamptz(6)
   publishedById         String?         @map("published_by") @db.Uuid
 
-  academicPeriod AcademicPeriod     @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  bellSchedule   BellSchedule       @relation(fields: [bellScheduleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  publishedBy    User?              @relation("TimetablePublishedBy", fields: [publishedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicPeriod AcademicPeriod           @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bellSchedule   BellSchedule             @relation(fields: [bellScheduleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  publishedBy    User?                    @relation("TimetablePublishedBy", fields: [publishedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
   entries        TimetableEntry[]
   versions       TimetableVersion[]
   runs           TimetableGenerationRun[]
@@ -3488,14 +3494,14 @@ model TimetableEntry {
   updatedById      String?                   @map("updated_by") @db.Uuid
   version          Int                       @default(1)
 
-  timetable Timetable                  @relation(fields: [timetableId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  offering  CourseOffering             @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  bellSlot  BellScheduleSlot?          @relation(fields: [bellSlotId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  room      Room?                      @relation(fields: [roomId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  generationRun TimetableGenerationRun? @relation(fields: [generationRunId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  createdBy User                       @relation("TimetableEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  updatedBy User?                      @relation("TimetableEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  bookings  TimetableResourceBooking[]
+  timetable     Timetable                  @relation(fields: [timetableId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  offering      CourseOffering             @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bellSlot      BellScheduleSlot?          @relation(fields: [bellSlotId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  room          Room?                      @relation(fields: [roomId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  generationRun TimetableGenerationRun?    @relation(fields: [generationRunId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy     User                       @relation("TimetableEntryCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy     User?                      @relation("TimetableEntryUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  bookings      TimetableResourceBooking[]
 
   @@index([timetableId, dayOfWeek, startTime])
   @@index([courseOfferingId])
@@ -3505,16 +3511,16 @@ model TimetableEntry {
 /// Derived from an entry, by trigger, and never written by hand. The
 /// exclusion constraint on these rows is the no-double-booking guarantee.
 model TimetableResourceBooking {
-  id               String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  timetableEntryId String                     @map("timetable_entry_id") @db.Uuid
+  id               String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  timetableEntryId String                   @map("timetable_entry_id") @db.Uuid
   /// TEACHER, ROOM or CLASS_GROUP.
-  resourceType     String                     @map("resource_type")
-  resourceId       String                     @map("resource_id") @db.Uuid
-  weekMinutes      Unsupported("int4range")   @map("week_minutes")
-  effectiveDates   Unsupported("daterange")   @map("effective_dates")
+  resourceType     String                   @map("resource_type")
+  resourceId       String                   @map("resource_id") @db.Uuid
+  weekMinutes      Unsupported("int4range") @map("week_minutes")
+  effectiveDates   Unsupported("daterange") @map("effective_dates")
   /// The booking's own id, except a class's bookings for offerings in one
   /// option block, which share a key so parallel electives do not clash (A18).
-  parallelKey      String                     @map("parallel_key") @db.Uuid
+  parallelKey      String                   @map("parallel_key") @db.Uuid
 
   entry TimetableEntry @relation(fields: [timetableEntryId], references: [id], onDelete: Cascade, onUpdate: Restrict)
 
@@ -3580,4 +3586,189 @@ model TimetableGenerationRun {
 
   @@index([timetableId, createdAt(sort: Desc)])
   @@map("timetable_generation_runs")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The academic calendar, schema §8
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum HolidayRuleType {
+  FIXED_DATE
+  NTH_WEEKDAY_OF_MONTH
+  EASTER_OFFSET
+  /// Lunar or declared: an administrator enters each year's date.
+  ANNOUNCED
+
+  @@map("holiday_rule_type")
+}
+
+enum WeekendSubstitution {
+  NONE
+  /// To the next weekday that is not already a holiday: Christmas on a
+  /// Saturday is Monday, and Boxing Day on the Sunday is Tuesday.
+  NEXT_FREE_WEEKDAY
+
+  @@map("weekend_substitution")
+}
+
+enum HolidayOccurrenceStatus {
+  COMPUTED
+  PROVISIONAL
+  CONFIRMED
+  CANCELLED
+
+  @@map("holiday_occurrence_status")
+}
+
+enum HolidaySource {
+  RULE
+  ADMIN_DECLARED
+
+  @@map("holiday_source")
+}
+
+enum CalendarVisibility {
+  /// Also on the public website.
+  PUBLIC
+  ALL_USERS
+  STAFF_ONLY
+
+  @@map("calendar_visibility")
+}
+
+enum CalendarEventStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+
+  @@map("calendar_event_status")
+}
+
+/// The kinds of event. Whether one stops lessons or exams lives here.
+model CalendarEventType {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  code              String             @unique
+  name              String
+  description       String?
+  /// A design-system tone (green, amber, blue, red, slate), never a hex, and
+  /// an icon besides, so meaning is never carried by colour alone.
+  colourToken       String             @map("colour_token")
+  icon              String
+  blocksClasses     Boolean            @default(false) @map("blocks_classes")
+  blocksExams       Boolean            @default(false) @map("blocks_exams")
+  defaultVisibility CalendarVisibility @default(ALL_USERS) @map("default_visibility")
+  /// Seeded types cannot be deleted.
+  isSystem          Boolean            @default(false) @map("is_system")
+  sortOrder         Int                @default(0) @map("sort_order") @db.SmallInt
+
+  events CalendarEvent[]
+
+  @@map("calendar_event_types")
+}
+
+/// An event on the school calendar: a mid-term break, a PTA meeting.
+model CalendarEvent {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  eventTypeId           String              @map("event_type_id") @db.Uuid
+  title                 String
+  description           String?
+  /// Null: every level.
+  levelId               String?             @map("level_id") @db.Uuid
+  academicYearId        String?             @map("academic_year_id") @db.Uuid
+  academicPeriodId      String?             @map("academic_period_id") @db.Uuid
+  startDate             DateTime            @map("start_date") @db.Date
+  endDate               DateTime            @map("end_date") @db.Date
+  allDay                Boolean             @default(true) @map("all_day")
+  startTime             DateTime?           @map("start_time") @db.Time(0)
+  endTime               DateTime?           @map("end_time") @db.Time(0)
+  location              String?
+  visibility            CalendarVisibility
+  status                CalendarEventStatus @default(DRAFT)
+  /// Null: as the event's type says.
+  blocksClassesOverride Boolean?            @map("blocks_classes_override")
+  blocksExamsOverride   Boolean?            @map("blocks_exams_override")
+  /// e.g. {7,1}: reminders a week and a day before, once notifications exist.
+  reminderDaysBefore    Int[]               @default([]) @map("reminder_days_before") @db.SmallInt
+  createdById           String              @map("created_by") @db.Uuid
+  updatedById           String?             @map("updated_by") @db.Uuid
+  publishedAt           DateTime?           @map("published_at") @db.Timestamptz(6)
+
+  eventType      CalendarEventType @relation(fields: [eventTypeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  level          Level?            @relation(fields: [levelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicYear   AcademicYear?     @relation(fields: [academicYearId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  academicPeriod AcademicPeriod?   @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  createdBy      User              @relation("CalendarEventCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updatedBy      User?             @relation("CalendarEventUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([levelId, startDate])
+  @@index([visibility, status, startDate])
+  @@map("calendar_events")
+}
+
+/// How to work out each public holiday. Versioned by effective year, because
+/// the law changes: a change is a new rule, and the old one keeps its years.
+model PublicHolidayRule {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  code                      String              @unique
+  name                      String
+  ruleType                  HolidayRuleType     @map("rule_type")
+  month                     Int?                @db.SmallInt
+  day                       Int?                @db.SmallInt
+  /// ISO: 1 Monday to 7 Sunday.
+  weekday                   Int?                @db.SmallInt
+  /// 1 to 5, or -1 for the last.
+  nth                       Int?                @db.SmallInt
+  /// Good Friday -2, Easter Monday +1.
+  easterOffsetDays          Int?                @map("easter_offset_days") @db.SmallInt
+  weekendSubstitution       WeekendSubstitution @default(NONE) @map("weekend_substitution")
+  /// The 2025 amendment lets the President move a Tuesday to Thursday
+  /// holiday to the Monday or Friday, so those dates start PROVISIONAL.
+  midweekRelocationPossible Boolean             @default(false) @map("midweek_relocation_possible")
+  effectiveFromYear         Int                 @map("effective_from_year") @db.SmallInt
+  effectiveToYear           Int?                @map("effective_to_year") @db.SmallInt
+  legalReference            String?             @map("legal_reference")
+  isActive                  Boolean             @default(true) @map("is_active")
+
+  occurrences PublicHolidayOccurrence[]
+
+  @@map("public_holiday_rules")
+}
+
+/// A holiday in a year. Worked out from the rules, never overwriting one an
+/// administrator confirmed or changed; one-off holidays are declared here too.
+model PublicHolidayOccurrence {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  /// Null: a one-off declared holiday.
+  ruleId        String?                 @map("rule_id") @db.Uuid
+  year          Int                     @db.SmallInt
+  name          String
+  /// The holiday's own date.
+  actualDate    DateTime                @map("actual_date") @db.Date
+  /// The day off: moved for a weekend, or by the President.
+  observedDate  DateTime                @map("observed_date") @db.Date
+  status        HolidayOccurrenceStatus
+  source        HolidaySource
+  /// Kept as it is when the year is worked out again.
+  adminModified Boolean                 @default(false) @map("admin_modified")
+  confirmedById String?                 @map("confirmed_by") @db.Uuid
+  confirmedAt   DateTime?               @map("confirmed_at") @db.Timestamptz(6)
+  notes         String?
+
+  rule        PublicHolidayRule? @relation(fields: [ruleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  confirmedBy User?              @relation("HolidayConfirmedBy", fields: [confirmedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([observedDate])
+  @@map("public_holiday_occurrences")
 }

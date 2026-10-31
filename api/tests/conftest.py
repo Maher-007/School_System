@@ -91,6 +91,7 @@ get_settings.cache_clear()
 from app.auth import hashing  # noqa: E402
 from app.db import Base, get_session, get_session_factory  # noqa: E402
 from app.main import app as fastapi_app  # noqa: E402
+from app.models.calendar import CalendarEvent, PublicHolidayOccurrence  # noqa: E402
 from app.models.enums import ScopeType, UserStatus  # noqa: E402
 from app.models.finance import DiscountScheme, DiscountSchemeCategory, InstalmentPlanTemplate  # noqa: E402
 from app.models.identity import (  # noqa: E402
@@ -220,6 +221,10 @@ async def make_user(db: AsyncSession):
         await db.execute(delete(DiscountSchemeCategory).where(DiscountSchemeCategory.discount_scheme_id.in_(schemes)))
         await db.execute(delete(DiscountScheme).where(DiscountScheme.created_by == user_id))
         await db.execute(delete(InstalmentPlanTemplate).where(InstalmentPlanTemplate.created_by == user_id))
+        # Calendar events they made or changed, and holidays they confirmed
+        # (in the far-off years the calendar tests use).
+        await db.execute(delete(CalendarEvent).where((CalendarEvent.created_by == user_id) | (CalendarEvent.updated_by == user_id)))
+        await db.execute(delete(PublicHolidayOccurrence).where(PublicHolidayOccurrence.confirmed_by == user_id))
         # login_attempts is append-only by trigger, so it is emptied with the
         # trigger disabled for this statement only. Teardown, never something
         # the application does.

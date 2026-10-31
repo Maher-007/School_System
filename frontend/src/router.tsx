@@ -12,6 +12,8 @@ import { MarkingSchemesPage } from './pages/admin/MarkingSchemesPage';
 import { SubjectPage, SubjectsPage } from './pages/admin/SubjectsPages';
 import { BatchPage, ReportCardsPage } from './pages/admin/ReportCardsAdminPages';
 import { StudentDetailPage, StudentsPage } from './pages/admin/StudentsPages';
+import { CalendarPage } from './pages/calendar/CalendarPage';
+import { HolidaysPage } from './pages/calendar/HolidaysPage';
 import { AccountPage, ReceiptPage } from './pages/fees/AccountPages';
 import { ApprovalsPage } from './pages/fees/ApprovalsPage';
 import { BillingPage, FeesPage } from './pages/fees/BillsPages';
@@ -72,6 +74,8 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <HomePage /> },
       { path: 'security', element: <SecurityPage /> },
+      { path: 'calendar', element: <PermissionGate code="calendar.read"><CalendarPage /></PermissionGate> },
+      { path: 'calendar/holidays', element: staff('holidays.manage', <HolidaysPage />) },
 
       { path: 'students', element: only(ADMIN_ROLES, <StudentsPage />) },
       { path: 'students/:studentId', element: only(ADMIN_ROLES, <StudentDetailPage />) },

@@ -36,6 +36,7 @@ from app.models.academic import (
     YearGroup,
 )
 from app.models.attendance import ClassSession, StudentAttendanceRecord
+from app.models.calendar import CalendarEvent, PublicHolidayOccurrence
 from app.models.enums import (
     AcademicYearStatus,
     BoardingStatus,
@@ -163,6 +164,9 @@ class World:
     schemes: list[uuid.UUID] = field(default_factory=list)
     scales: list[uuid.UUID] = field(default_factory=list)
     rooms: list[uuid.UUID] = field(default_factory=list)
+    #: Calendar years its terms fall in, whose holidays are worked out as
+    #: soon as anything asks for the days with no lessons.
+    holiday_years: list[int] = field(default_factory=list)
 
     # ── Structure ────────────────────────────────────────────────────────────
 
@@ -203,6 +207,7 @@ class World:
         self.db.add(year)
         await self.db.flush()
         self.years.append(year.id)
+        self.holiday_years += [start, start + 1]
 
         semester = level.period_type is PeriodType.SEMESTER
         period = AcademicPeriod(
@@ -780,6 +785,11 @@ class World:
                 YearGroup.id.in_(self.year_groups) | YearGroup.level_id.in_(self.levels)
             )
         )
+        # Events on its levels and terms, and the holidays of its years.
+        await db.execute(delete(CalendarEvent).where(
+            CalendarEvent.level_id.in_(self.levels) | CalendarEvent.academic_period_id.in_(self.periods)
+        ))
+        await db.execute(delete(PublicHolidayOccurrence).where(PublicHolidayOccurrence.year.in_(self.holiday_years)))
         await db.execute(delete(Course).where(Course.id.in_(self.courses)))
         await db.execute(delete(AcademicPeriod).where(AcademicPeriod.id.in_(self.periods)))
         await db.execute(delete(AcademicYear).where(AcademicYear.id.in_(self.years)))

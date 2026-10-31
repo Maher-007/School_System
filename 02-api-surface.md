@@ -502,6 +502,14 @@ Each row is one endpoint. **Permission** is the code from schema Appendix B; **C
 | `GET /calendar/feed/:token.ics` | *token-authenticated* | No session — phone calendar apps cannot send headers. Rate-limited per token |
 | `GET /calendar/events/:id.ics` | `calendar.read` — | Single-event export |
 
+*Built so far, and where it differs:*
+
+- *`GET /calendar/event-types`. `GET /calendar/events?from=&to=&levelId=&includeDrafts=` (`from` and `to` required, at most 400 days): pupils and parents see `PUBLIC` and `ALL_USERS` events, staff all of them; a cancelled event stays listed if it had been published; drafts only with `includeDrafts` and only for holders of `calendar.manage` (for anyone else it is ignored). With `levelId`, the whole school's events and that level's.*
+- *`POST /calendar/events` makes a `DRAFT`; `PATCH` changes a draft or a published event (`levelId: null` is every level; `blocksClasses: null` goes back to the type's say); `POST /:id/publish`; `POST /:id/cancel` for a published event; `DELETE` a draft only (204). A term's event takes the term's level. Only an all-day event may stop lessons or exams (`422` otherwise). No reminders yet (notifications are not built).*
+- *`GET /calendar/holidays?year=` answers `{ year, holidays[], toAnnounce[] }`: the year is worked out from the rules the first time it is read, and `toAnnounce` lists the announced holidays not yet entered. Every change needs `holidays.manage` (superadmin, fresh step-up): `POST /calendar/holidays/recompute?year=` answers the year, not 202 (it is quick); `POST /calendar/holidays { ruleId | name, date, provisional?, notes? }` enters an announced holiday (one a year, `409` for a second) or declares a one-off; `PATCH /:id { observedDate?, name?, notes? }` (a rule's holiday moves its day off by a week at most and keeps its name); `POST /:id/confirm { observedDate?, notes? }`; `DELETE /:id` deletes a declared one and marks a rule's `CANCELLED`, so working the year out again leaves it off. `GET /calendar/holiday-rules` is read-only.*
+- *`GET /calendar/non-instructional-days?from=&to=&levelId=` (at most 400 days): with a level, the whole school's days and that level's own.*
+- *Not built yet: event types by hand, holiday rules by hand, `.ics` feeds and exports.*
+
 ---
 
 ## 10. Staff attendance (schema §9)

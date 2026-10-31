@@ -305,10 +305,17 @@ const STATUS_TONE: Record<string, keyof typeof TONES> = {
   PARTIAL: 'amber',
   FAILED: 'red',
   APPLIED: 'green',
+  // Calendar
+  PROVISIONAL: 'amber',
+  CONFIRMED: 'green',
+  SCHEDULED: 'blue',
 };
 
-export function Badge({ status, children }: { status?: string; children?: ReactNode }) {
-  const tone = TONES[(status && STATUS_TONE[status]) || 'slate'];
+export type Tone = keyof typeof TONES;
+
+/** A status's own colour, or `tone` for one that is not a status (an event's kind). */
+export function Badge({ status, tone: asked, children }: { status?: string; tone?: string; children?: ReactNode }) {
+  const tone = TONES[asked && asked in TONES ? asked : (status && STATUS_TONE[status]) || 'slate'];
   return (
     <span
       className={cx(
