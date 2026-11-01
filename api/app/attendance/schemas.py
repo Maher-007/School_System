@@ -71,6 +71,26 @@ class SubmitRegister(BaseModel):
         return value
 
 
+class ChangeSession(BaseModel):
+    """``CANCELLED`` with a reason, or ``SCHEDULED`` to put it back."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    status: Literal["CANCELLED", "SCHEDULED"]
+    cancellation_reason: str | None = Field(default=None, alias="cancellationReason", max_length=300)
+
+    @field_validator("cancellation_reason")
+    @classmethod
+    def _trim(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
+
+    @model_validator(mode="after")
+    def _why(self) -> "ChangeSession":
+        if self.status == "CANCELLED" and self.cancellation_reason is None:
+            raise ValueError("Say why the lesson did not happen.")
+        return self
+
+
 # ── Responses ───────────────────────────────────────────────────────────────
 
 
@@ -86,6 +106,9 @@ class ClassSessionOut(CamelModel):
     attendance_submitted_at: dt.datetime | None = Field(
         serialization_alias="attendanceSubmittedAt"
     )
+    #: The timetable it was made from; null for a lesson added by hand.
+    timetable_id: Uuid | None = Field(default=None, serialization_alias="timetableId")
+    room_id: Uuid | None = Field(default=None, serialization_alias="roomId")
 
 
 class RegisterEntryOut(CamelModel):

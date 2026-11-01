@@ -55,7 +55,7 @@ from app.models.timetable import (
     TimetableEntry,
     TimetableVersion,
 )
-from app.timetable import schemas
+from app.timetable import lessons as dated, schemas
 
 DAYS = {1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday", 7: "Sunday"}
 
@@ -457,6 +457,8 @@ async def _entry_views(session: AsyncSession, entries: list[TimetableEntry]) -> 
                 source=str(e.source),
                 notes=e.notes,
                 version=e.version,
+                valid_from=e.valid_from,
+                valid_to=e.valid_to,
             )
         )
     return views
@@ -957,10 +959,24 @@ async def lock(
 async def publish(
     session: AsyncSession, scope: AccessScope, timetable_id: uuid.UUID, body: schemas.Publish, by: uuid.UUID
 ) -> schemas.VersionOut:
-    """Snapshots the timetable as it stands. Teachers, pupils and parents see this."""
+    """Snapshots the timetable as it stands. Teachers, pupils and parents see
+    this, and the registers follow it: its lessons are dated at once.
+
+    The snapshot keeps lessons that end in the days ahead as well as those
+    running on: applied after the term began, a timetable's old lessons run
+    until the day before its new ones start.
+    """
     _require_any(scope, "publish the timetable")
     timetable = await _timetable_for(session, timetable_id)
-    entries = await _entry_views(session, await _live_entries(session, timetable.id))
+    rows = await session.scalars(
+        select(TimetableEntry)
+        .where(
+            TimetableEntry.timetable_id == timetable.id,
+            TimetableEntry.valid_to.is_(None) | (TimetableEntry.valid_to >= dated._today()),
+        )
+        .order_by(TimetableEntry.day_of_week, TimetableEntry.start_time, TimetableEntry.valid_from.nulls_first())
+    )
+    entries = await _entry_views(session, list(rows.all()))
     if not entries:
         raise ProblemError("STATE_INVALID", "There are no lessons to publish yet.")
     now = dt.datetime.now(dt.UTC)
@@ -978,6 +994,7 @@ async def publish(
     timetable.published_by = by
     timetable.has_unpublished_changes = False
     await session.flush()
+    await dated.date_lessons(session, timetable.id)
     await session.refresh(version)
     publisher = await session.get(User, by)
     return schemas.VersionOut(
@@ -1031,10 +1048,14 @@ async def _published(session: AsyncSession, today: dt.date) -> list[tuple[Academ
 
 
 def _lessons(versions: list[tuple[AcademicPeriod, TimetableVersion]], keep) -> schemas.OwnTimetableOut:
+    """The week as it is today: of a lesson ending and the one replacing it,
+    whichever runs today (or, outside the term, on its nearest day)."""
+    today = dated._today()
     lessons = []
-    for _, version in versions:
+    for period, version in versions:
+        day = min(max(today, period.start_date), period.end_date)
         for e in version.snapshot.get("entries", []):
-            if keep(e):
+            if keep(e) and dated.in_effect(e, day):
                 lessons.append(
                     schemas.Lesson(
                         day_of_week=e["dayOfWeek"],

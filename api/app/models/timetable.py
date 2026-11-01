@@ -124,6 +124,10 @@ class Timetable(Base):
     last_validated_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     published_by: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    # Lessons are dated up to here, from this version (stage T3). A calendar
+    # change clears the version, so the days ahead are dated again.
+    lessons_dated_through: Mapped[dt.date | None] = mapped_column(Date)
+    lessons_dated_version: Mapped[int | None] = mapped_column(Integer)
 
 
 class TimetableEntry(Base):

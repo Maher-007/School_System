@@ -1426,6 +1426,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/class-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Session
+         * @description Cancel a lesson that did not happen (with the reason), or put it back.
+         */
+        patch: operations["change_session_api_v1_class_sessions__session_id__patch"];
+        trace?: never;
+    };
     "/api/v1/class-sessions/{session_id}/register": {
         parameters: {
             query?: never;
@@ -3060,6 +3080,19 @@ export interface components {
             /** Isactive */
             isActive: boolean;
         };
+        /**
+         * ChangeSession
+         * @description ``CANCELLED`` with a reason, or ``SCHEDULED`` to put it back.
+         */
+        ChangeSession: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "CANCELLED" | "SCHEDULED";
+            /** Cancellationreason */
+            cancellationReason?: string | null;
+        };
         /** ChildOut */
         ChildOut: {
             /** Ref */
@@ -3177,6 +3210,10 @@ export interface components {
             cancellationReason: string | null;
             /** Attendancesubmittedat */
             attendanceSubmittedAt: string | null;
+            /** Timetableid */
+            timetableId?: string | null;
+            /** Roomid */
+            roomId?: string | null;
         };
         /** CollectionRow */
         CollectionRow: {
@@ -4183,6 +4220,10 @@ export interface components {
             notes: string | null;
             /** Version */
             version: number;
+            /** Validfrom */
+            validFrom?: string | null;
+            /** Validto */
+            validTo?: string | null;
         };
         /** EntryRef */
         EntryRef: {
@@ -10263,6 +10304,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClassSessionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_session_api_v1_class_sessions__session_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeSession"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

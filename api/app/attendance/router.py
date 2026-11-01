@@ -55,6 +55,19 @@ async def create_session(
     )
 
 
+@router.patch("/{session_id}")
+async def change_session(
+    session_id: uuid.UUID,
+    body: schemas.ChangeSession,
+    session: SessionDep,
+    scope: RecordScope,
+) -> schemas.ClassSessionOut:
+    """Cancel a lesson that did not happen (with the reason), or put it back."""
+    return schemas.ClassSessionOut.model_validate(
+        await service.change_session(session, scope, session_id, body)
+    )
+
+
 @router.get("/{session_id}/register")
 async def get_register(
     session_id: uuid.UUID,

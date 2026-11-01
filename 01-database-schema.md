@@ -1303,6 +1303,7 @@ A dated instance of a timetable slot: "SHS 2A Mathematics, Tue 13 Oct 2026, 08:0
 
 - UNIQUE `(timetable_entry_id, session_date) WHERE timetable_entry_id IS NOT NULL`
 - Index `(course_offering_id, session_date)`; index `(session_date) WHERE attendance_submitted_at IS NULL`
+- *As built (T3): `timetable_entry_id` has no foreign key. It names the lesson in the PUBLISHED version the session was made from, and the working timetable's entries are changed and deleted while that version stands. `timetable_id` (→ timetables) is added: made from this timetable, so a session whose lesson has since gone is still known to be the timetable's; CHECK `timetable_entry_id IS NULL OR timetable_id IS NOT NULL`, index `(timetable_id, session_date)`. There is no job runner, so the rolling fortnight is made when registers are listed and when a timetable is published; `timetables.lessons_dated_through` and `lessons_dated_version` record how far and from which version, and any change to the calendar clears the version so the days ahead are dated again. A session that has started, been taken or been cancelled is never changed; one still ahead follows the published timetable, and one not taken on a day that has become a day with no lessons is removed, past or not. Taking a register marks a SCHEDULED session HELD.*
 
 ### `student_attendance_records`
 | Column | Type | Constraints / notes |

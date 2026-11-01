@@ -33,6 +33,13 @@ class ClassSession(Base):
     # Carried for per-period queries without a join. Taken from the offering,
     # never from the caller.
     academic_period_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("academic_periods.id"))
+    # Made from this timetable's published version (stage T3), as its lesson
+    # ``timetable_entry_id``; both null for a lesson a teacher added. The
+    # entry id has no foreign key: it names the lesson in the PUBLISHED
+    # version, and the working timetable's entries change under it.
+    timetable_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    timetable_entry_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    room_id: Mapped[uuid.UUID | None] = mapped_column(PGUUID(as_uuid=True))
 
     session_date: Mapped[dt.date] = mapped_column(Date)
     start_time: Mapped[dt.time] = mapped_column(Time)

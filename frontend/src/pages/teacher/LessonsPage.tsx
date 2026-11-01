@@ -34,7 +34,7 @@ export function LessonsPage() {
     <>
       <PageHeader
         title="Registers"
-        description="Take the register for each lesson you teach."
+        description="Your lessons come from the published timetable. Each register is waiting once its lesson has started."
         actions={<Button onClick={() => setCreating((open) => !open)}>{creating ? 'Close' : 'New lesson'}</Button>}
       />
 
@@ -54,7 +54,7 @@ export function LessonsPage() {
         <ErrorNotice error={lessons.error} onRetry={() => lessons.refetch()} />
         {lessons.data && lessons.data.data.length === 0 && (
           <EmptyState title={pendingOnly ? 'Every register is taken' : 'No lessons yet'}>
-            {pendingOnly ? 'Nothing is waiting for you.' : 'Create a lesson to take its register.'}
+            {pendingOnly ? 'Nothing is waiting for you.' : 'Lessons appear here once the timetable is published. Add one for a make-up lesson.'}
           </EmptyState>
         )}
         {lessons.data && lessons.data.data.length > 0 && (

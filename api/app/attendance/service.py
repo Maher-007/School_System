@@ -12,6 +12,12 @@ ends access on the next request.
 An empty list yields NOTHING rather than everything, which is the failure
 direction that matters: a teacher with no assignments sees no registers, not
 every register in the school.
+
+Lessons come from the published timetable (``timetable/lessons.py``): they
+are dated before the list is read, so today's are there to take. "Still to
+take" means a lesson from the timetable that has STARTED, or one a teacher
+added, whose register is not taken; the fortnight ahead is listed, but is
+not yet waiting for anyone.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from app.models.enums import (
 )
 from app.models.identity import User
 from app.models.people import Student
+from app.timetable import lessons as dated
 
 #: Enrolments whose pupils belong on a register. A dropped pupil does not
 #: appear at all, rather than appearing and being marked absent every week.
@@ -75,6 +82,7 @@ async def list_sessions(
     scope.require(AccessCondition.ASSIGNED, "list lessons")
     if not scope.assigned_offering_ids:
         return []
+    await dated.ensure(session)
 
     stmt = select(ClassSession).where(
         ClassSession.course_offering_id.in_(scope.assigned_offering_ids)
@@ -86,9 +94,16 @@ async def list_sessions(
     if date_to is not None:
         stmt = stmt.where(ClassSession.session_date <= date_to)
     if pending:
+        now = dated._clock()
+        today, at = now.date(), now.time().replace(tzinfo=None)
         stmt = stmt.where(
             ClassSession.attendance_submitted_at.is_(None),
             ClassSession.status != ClassSessionStatus.CANCELLED,
+            # A lesson added by hand is there to be taken; one from the
+            # timetable once it has started.
+            ClassSession.timetable_id.is_(None)
+            | (ClassSession.session_date < today)
+            | ((ClassSession.session_date == today) & (ClassSession.start_time <= at)),
         )
 
     rows = await session.scalars(stmt.order_by(ClassSession.session_date, ClassSession.start_time))
@@ -240,5 +255,28 @@ async def submit_register(
 
     lesson.attendance_submitted_at = dt.datetime.now(dt.UTC)
     lesson.attendance_submitted_by = recorded_by
+    # Its register taken, a lesson from the timetable is one that happened.
+    lesson.status = ClassSessionStatus.HELD
     await session.flush()
     return len(body.marks)
+
+
+async def change_session(
+    session: AsyncSession, scope: AccessScope, session_id: uuid.UUID, body: schemas.ChangeSession
+) -> ClassSession:
+    """Cancels a lesson that did not happen, or puts one cancelled by
+    mistake back. A lesson whose register was taken did happen."""
+    scope.require(AccessCondition.ASSIGNED, "cancel a lesson")
+    lesson = await _session_in_scope(session, scope, session_id)
+    if lesson.attendance_submitted_at is not None:
+        raise ProblemError("STATE_INVALID", "Its register has been taken, so the lesson happened.")
+    if body.status == "CANCELLED":
+        lesson.status = ClassSessionStatus.CANCELLED
+        lesson.cancellation_reason = body.cancellation_reason
+    elif lesson.status is ClassSessionStatus.CANCELLED:
+        # Back as it was: from the timetable, still to happen; added by hand, held.
+        lesson.status = ClassSessionStatus.SCHEDULED if lesson.timetable_id else ClassSessionStatus.HELD
+        lesson.cancellation_reason = None
+    await session.flush()
+    await session.refresh(lesson)
+    return lesson

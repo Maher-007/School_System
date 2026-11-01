@@ -21,7 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,6 +40,7 @@ from app.models.enums import (
     HolidaySource,
 )
 from app.models.identity import User
+from app.models.timetable import Timetable
 
 #: Pupils and parents see what is meant for everyone; staff see all of it.
 _FAMILY = (BaseRole.STUDENT, BaseRole.PARENT)
@@ -61,6 +62,14 @@ def _range(date_from: dt.date, date_to: dt.date) -> None:
 
 def _now() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
+
+
+async def _days_changed(session: AsyncSession) -> None:
+    """Which days have lessons may have changed: every timetable's lessons
+    are dated again when next needed (``timetable/lessons.py``)."""
+    await session.execute(
+        update(Timetable).where(Timetable.lessons_dated_version.is_not(None)).values(lessons_dated_version=None)
+    )
 
 
 # ── Public holidays ─────────────────────────────────────────────────────────
@@ -205,6 +214,7 @@ async def recompute(session: AsyncSession, year: int) -> schemas.HolidayYearOut:
             )
         )
     await session.flush()
+    await _days_changed(session)
     return await holiday_year(session, year)
 
 
@@ -216,7 +226,9 @@ async def _holiday(session: AsyncSession, holiday_id: uuid.UUID) -> PublicHolida
 
 
 async def _one(session: AsyncSession, row: PublicHolidayOccurrence) -> schemas.HolidayOut:
+    """A holiday as it now is, after a change to it."""
     await session.flush()
+    await _days_changed(session)
     await session.refresh(row)
     return (await _holiday_views(session, [row]))[0]
 
@@ -312,6 +324,7 @@ async def remove_holiday(session: AsyncSession, holiday_id: uuid.UUID) -> None:
     else:
         row.status, row.admin_modified = HolidayOccurrenceStatus.CANCELLED, True
     await session.flush()
+    await _days_changed(session)
 
 
 async def holiday_rules(session: AsyncSession) -> list[schemas.HolidayRuleOut]:
@@ -479,6 +492,8 @@ async def change_event(
     await _check_event(session, event)
     event.updated_by = by
     await session.flush()
+    if event.status is CalendarEventStatus.PUBLISHED:
+        await _days_changed(session)
     await session.refresh(event)
     return (await _event_views(session, [event]))[0]
 
@@ -490,6 +505,7 @@ async def publish_event(session: AsyncSession, event_id: uuid.UUID, by: uuid.UUI
     if event.status is CalendarEventStatus.DRAFT:
         event.status, event.published_at, event.updated_by = CalendarEventStatus.PUBLISHED, _now(), by
         await session.flush()
+        await _days_changed(session)
         await session.refresh(event)
     return (await _event_views(session, [event]))[0]
 
@@ -501,6 +517,7 @@ async def cancel_event(session: AsyncSession, event_id: uuid.UUID, by: uuid.UUID
     if event.status is CalendarEventStatus.PUBLISHED:
         event.status, event.updated_by = CalendarEventStatus.CANCELLED, by
         await session.flush()
+        await _days_changed(session)
         await session.refresh(event)
     return (await _event_views(session, [event]))[0]
 

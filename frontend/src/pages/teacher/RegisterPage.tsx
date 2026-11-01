@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { api, call, type Schemas } from '../../api/client';
 import { ApiError } from '../../api/errors';
-import { Button, Card, EmptyState, ErrorNotice, Loading, PageHeader, SuccessNotice } from '../../components/ui';
+import { Button, Card, EmptyState, ErrorNotice, Loading, PageHeader, SuccessNotice, TextInput } from '../../components/ui';
 import { formatDate, formatTime, fullName } from '../../lib/format';
 
 type Mark = 'PRESENT' | 'ABSENT' | 'LATE' | 'EXCUSED';
@@ -123,11 +123,7 @@ export function RegisterPage() {
         }
       />
 
-      {cancelled && (
-        <div className="mb-4">
-          <ErrorNotice error={new ApiError(409, { title: 'Lesson cancelled', detail: 'A cancelled lesson has no register.' })} />
-        </div>
-      )}
+      {!session.attendanceSubmittedAt && <DidItHappen session={session} />}
 
       <Card>
         {roster.length === 0 ? (
@@ -207,5 +203,75 @@ export function RegisterPage() {
         <ErrorNotice error={save.error} />
       </div>
     </>
+  );
+}
+
+/** A lesson that did not happen is cancelled, with the reason, rather than left
+ * waiting; one cancelled by mistake is put back. Once its register is taken,
+ * it happened. */
+function DidItHappen({ session }: { session: Schemas['ClassSessionOut'] }) {
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState('');
+  const change = useMutation({
+    mutationFn: (status: 'CANCELLED' | 'SCHEDULED') =>
+      call(() =>
+        api.PATCH('/api/v1/class-sessions/{session_id}', {
+          params: { path: { session_id: session.id } },
+          body: status === 'CANCELLED' ? { status, cancellationReason: reason.trim() } : { status },
+        }),
+      ),
+    onSuccess: () => {
+      setAsking(false);
+      setReason('');
+      void queryClient.invalidateQueries({ queryKey: ['class-sessions'] });
+      void queryClient.invalidateQueries({ queryKey: ['register', session.id] });
+    },
+  });
+
+  if (session.status === 'CANCELLED') {
+    return (
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 p-4 ring-1 ring-amber-200">
+        <p className="text-sm text-amber-900">
+          <span className="font-semibold">This lesson was cancelled</span>
+          {session.cancellationReason ? `: ${session.cancellationReason}` : ''}. A cancelled lesson has no register.
+        </p>
+        <Button variant="secondary" busy={change.isPending} onClick={() => change.mutate('SCHEDULED')}>
+          It did happen
+        </Button>
+        <ErrorNotice error={change.error} />
+      </div>
+    );
+  }
+  if (!asking) {
+    return (
+      <div className="mb-4">
+        <Button variant="ghost" onClick={() => setAsking(true)}>
+          This lesson did not happen
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <form
+      className="mb-4 flex flex-wrap items-end gap-3 rounded-lg bg-white p-4 shadow-sm ring-1 ring-slate-200"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        change.mutate('CANCELLED');
+      }}
+    >
+      <div className="min-w-64 flex-1">
+        <TextInput label="Why did it not happen?" required maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </div>
+      <Button type="submit" busy={change.isPending}>
+        Cancel the lesson
+      </Button>
+      <Button variant="secondary" onClick={() => setAsking(false)}>
+        Keep it
+      </Button>
+      <div className="w-full">
+        <ErrorNotice error={change.error} shownFields={['cancellationReason']} />
+      </div>
+    </form>
   );
 }

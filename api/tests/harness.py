@@ -611,6 +611,10 @@ class World:
         # trigger is off for this only.
         if self.periods or self.levels or self.rooms:
             timetables = select(Timetable.id).where(Timetable.academic_period_id.in_(self.periods))
+            # Lessons made from them point at the timetables and their rooms.
+            dated = select(ClassSession.id).where(ClassSession.timetable_id.in_(timetables))
+            await db.execute(delete(StudentAttendanceRecord).where(StudentAttendanceRecord.class_session_id.in_(dated)))
+            await db.execute(delete(ClassSession).where(ClassSession.timetable_id.in_(timetables)))
             await self._with_trigger_off(
                 "timetable_versions", "timetable_versions_append_only",
                 delete(TimetableVersion).where(TimetableVersion.timetable_id.in_(timetables)),

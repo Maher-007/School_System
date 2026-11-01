@@ -238,6 +238,10 @@ class EntryOut(BaseModel):
     notes: str | None
     #: Send back when moving it: someone else's change in between is refused.
     version: int
+    #: The dates it runs, when not the whole term: a timetable applied after
+    #: the term began ends the old lessons the day before the new ones start.
+    valid_from: dt.date | None = Field(default=None, serialization_alias="validFrom")
+    valid_to: dt.date | None = Field(default=None, serialization_alias="validTo")
 
 
 class OfferingToPlace(BaseModel):

@@ -1697,9 +1697,15 @@ model ClassSession {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  courseOfferingId String @map("course_offering_id") @db.Uuid
+  courseOfferingId String  @map("course_offering_id") @db.Uuid
   /// Carried for per-period queries without a join.
-  academicPeriodId String @map("academic_period_id") @db.Uuid
+  academicPeriodId String  @map("academic_period_id") @db.Uuid
+  /// Made from this timetable (stage T3); null for a lesson added by hand.
+  timetableId      String? @map("timetable_id") @db.Uuid
+  /// The lesson in the PUBLISHED version it was made from. No relation: the
+  /// working timetable's entries change and are deleted while that stands.
+  timetableEntryId String? @map("timetable_entry_id") @db.Uuid
+  roomId           String? @map("room_id") @db.Uuid
 
   sessionDate DateTime @map("session_date") @db.Date
   startTime   DateTime @map("start_time") @db.Time(0)
@@ -1717,6 +1723,8 @@ model ClassSession {
   attendanceSubmittedById String?   @map("attendance_submitted_by") @db.Uuid
 
   offering              CourseOffering @relation(fields: [courseOfferingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  timetable             Timetable?     @relation(fields: [timetableId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  room                  Room?          @relation(fields: [roomId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   taughtBy              User?          @relation("SessionTaughtBy", fields: [taughtByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   attendanceSubmittedBy User?          @relation("AttendanceSubmittedBy", fields: [attendanceSubmittedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
@@ -3358,6 +3366,7 @@ model Room {
   restrictedLevel Level?           @relation(fields: [restrictedLevelId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   preferredBy     CourseOffering[]
   entries         TimetableEntry[]
+  lessons         ClassSession[]
 
   @@map("rooms")
 }
@@ -3453,6 +3462,10 @@ model Timetable {
   lastValidatedAt       DateTime?       @map("last_validated_at") @db.Timestamptz(6)
   publishedAt           DateTime?       @map("published_at") @db.Timestamptz(6)
   publishedById         String?         @map("published_by") @db.Uuid
+  /// Lessons are dated up to here (stage T3), from this published version.
+  /// A calendar change clears the version, so they are dated again.
+  lessonsDatedThrough   DateTime?       @map("lessons_dated_through") @db.Date
+  lessonsDatedVersion   Int?            @map("lessons_dated_version")
 
   academicPeriod AcademicPeriod           @relation(fields: [academicPeriodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   bellSchedule   BellSchedule             @relation(fields: [bellScheduleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -3460,6 +3473,7 @@ model Timetable {
   entries        TimetableEntry[]
   versions       TimetableVersion[]
   runs           TimetableGenerationRun[]
+  lessons        ClassSession[]
 
   @@map("timetables")
 }
