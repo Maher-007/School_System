@@ -7,7 +7,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
-import { adminRoutes } from '../admin/router';
+import { adminRoutes } from '../../admin/router';
 import { AuthProvider } from '../auth/AuthProvider';
 import { setPortal, type Portal } from '../portal';
 import { routes } from '../router';

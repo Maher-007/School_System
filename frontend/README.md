@@ -17,12 +17,18 @@ the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 and 5191
 
 ## Two apps: the school's website and the admin dashboard
 
-One codebase, two apps at two addresses. `index.html` → `src/main.tsx` → `src/router.tsx`
-is the school's website, for teachers, parents and pupils. `admin.html` →
-`src/admin/main.tsx` → `src/admin/router.tsx` is the admin dashboard, for superadmins and
-administrators (`vite.admin.config.ts`). Each bundles only what its entry imports, so no
-administrator's page is shipped with the website. What both share (home, security,
-calendar, the shell, the guards) is in `src/routing.tsx`.
+Two apps at two addresses, each in its own folder:
+
+```
+src/      the school's website, for teachers, parents and pupils (index.html, src/main.tsx,
+          src/router.tsx), and everything both apps use: components, the API client,
+          signing in, the shell, and the pages everyone has (src/routing.tsx)
+admin/    the admin dashboard, for superadmins and administrators (admin/index.html,
+          admin/main.tsx, admin/router.tsx, admin/pages/), built by vite.admin.config.ts
+```
+
+The dashboard imports what it shares from `src/`; nothing in `src/` imports from `admin/`
+(a test checks), so no administrator's page is shipped with the website.
 
 Each app tells the API which it is (`src/portal.ts`) when signing in, renewing and signing
 out. The API refuses an account at the app it does not belong to, before any code is asked

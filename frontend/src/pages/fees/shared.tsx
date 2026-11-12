@@ -9,7 +9,7 @@ import type { Schemas } from '../../api/client';
 import { Badge, SelectInput } from '../../components/ui';
 import { formatDate, humanise } from '../../lib/format';
 import { formatMoney } from '../../lib/money';
-import { defaultYear, useLevels, usePeriods, useYears } from '../admin/lookups';
+import { defaultYear, useLevels, usePeriods, useYears } from '../../lib/lookups';
 
 type Line = Schemas['InvoiceLineOut'];
 type Instalment = Schemas['InstalmentOut'];

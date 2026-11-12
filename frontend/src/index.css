@@ -1,4 +1,6 @@
-@import 'tailwindcss';
+/* Classes are looked for across the whole frontend: the school's website
+   (src/) and the admin dashboard (admin/) share this stylesheet. */
+@import 'tailwindcss' source('..');
 
 @theme {
   /* The school's colour: a deep green, used for actions and the active page. */

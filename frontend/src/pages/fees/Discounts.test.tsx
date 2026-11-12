@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { me, renderAdmin, renderApp, tokens } from '../../test/app';
 import { fakeApi, json, problem } from '../../test/fakeApi';
-import { parsePercent } from './DiscountsPage';
+import { parsePercent } from '../../../admin/pages/fees/DiscountsPage';
 import { worthText } from './shared';
 
 const BURSAR = ['fees.read', 'invoices.issue', 'fee_items.manage', 'discounts.manage', 'payments.record_offline'];
