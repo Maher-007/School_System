@@ -158,14 +158,23 @@ class TestDatingLessons:
     async def test_days_nobody_asked_about_are_filled_in(self, client, school, monkeypatch):
         monday = first_monday(school)
         at(monkeypatch, monday)
-        await placed(client, school, school.maths, 1, "P1")
+        for day in (1, 2, 3):
+            await placed(client, school, school.maths, day, "P1")
         await publish(client, school)
-        # Nobody looks for over two weeks: the Monday after the fortnight is
-        # dated when someone next does, and is waiting to be taken.
+        # Nobody looks for over two weeks: the days after the fortnight are
+        # dated when someone next does, and are waiting to be taken. Founder's
+        # Day (21 September, or the next weekday) may fall among them.
         later = monday + 16 * DAY
         at(monkeypatch, later, "12:00")
-        assert await lessons_of(client, school, monday + 14 * DAY, later, pending=True) == [(monday + 14 * DAY, "08:00", "Maths")]
-        assert (monday + 21 * DAY, "08:00", "Maths") in await lessons_of(client, school, later, later + 13 * DAY)
+        missed = [monday + 14 * DAY, monday + 15 * DAY, later]
+        days = await client.get(
+            f"{API}/calendar/non-instructional-days?from={missed[0]}&to={later}&levelId={school.level}", headers=school.mensah
+        )
+        closed = {dt.date.fromisoformat(d["day"]) for d in days.json()["data"] if d["blocksClasses"]}
+        expected = [(day, "08:00", "Maths") for day in missed if day not in closed]
+        assert expected
+        assert await lessons_of(client, school, missed[0], later, pending=True) == expected
+        assert max(day for day, *_ in await lessons_of(client, school, later, later + 13 * DAY)) > later + 7 * DAY
 
     async def test_lessons_follow_the_dates_a_lesson_runs(self, client, school, monkeypatch):
         """Applied after the term began, a timetable ends its old lessons the
