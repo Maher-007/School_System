@@ -37,17 +37,20 @@ def test_codes_match_the_rfc_reference_values(unix_time, code):
     assert totp.code_at(RFC_SECRET, totp.current_step(unix_time)) == code
 
 
-def test_a_code_works_once_and_tolerates_a_slightly_wrong_clock():
+def test_a_code_works_once_for_two_minutes_and_tolerates_a_fast_clock():
     now = 1_700_000_000.0
     step = totp.current_step(now)
     code = totp.code_at(RFC_SECRET, step)
     assert totp.matching_step(RFC_SECRET, code, last_used_step=None, now=now) == step
-    # A phone 30 seconds behind still works.
-    assert totp.matching_step(RFC_SECRET, code, last_used_step=None, now=now + 30) == step
+    # Typed slowly: still good two minutes after the app has moved on.
+    assert totp.matching_step(RFC_SECRET, code, last_used_step=None, now=now + 120) == step
+    # A phone clock 30 seconds fast still works.
+    assert totp.matching_step(RFC_SECRET, code, last_used_step=None, now=now - 30) == step
     # Once used, never again.
-    assert totp.matching_step(RFC_SECRET, code, last_used_step=step, now=now) is None
+    assert totp.matching_step(RFC_SECRET, code, last_used_step=step, now=now + 30) is None
     # Not too far either way, and not junk.
-    assert totp.matching_step(RFC_SECRET, code, last_used_step=None, now=now + 90) is None
+    assert totp.matching_step(RFC_SECRET, code, last_used_step=None, now=now + 150) is None
+    assert totp.matching_step(RFC_SECRET, code, last_used_step=None, now=now - 60) is None
     assert totp.matching_step(RFC_SECRET, "12a456", last_used_step=None, now=now) is None
 
 

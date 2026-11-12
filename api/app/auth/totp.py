@@ -4,9 +4,12 @@ Six digits, a new one every 30 seconds, HMAC-SHA1 over the step count. SHA-1
 is what the apps support universally; in an HMAC it is not the weakness it is
 as a plain hash.
 
-One step either side of now is accepted, for a phone clock a little off. A
-step at or before the last one used is refused, so each code works once:
-the factor stores ``totp_last_used_step``.
+The apps show a new code every 30 seconds, and most of them cannot be told
+otherwise, so the period stays 30 seconds. What is longer is how long a code
+is ACCEPTED: for two minutes after the app moves on, for someone slow to
+type it, and one step ahead for a phone clock running fast. A step at or
+before the last one used is refused, so each code still works once: the
+factor stores ``totp_last_used_step``.
 """
 
 from __future__ import annotations
@@ -21,8 +24,11 @@ from urllib.parse import quote, urlencode
 
 STEP_SECONDS = 30
 DIGITS = 6
-#: Steps accepted either side of now.
-DRIFT = 1
+#: How long a code is still accepted after the app has moved on.
+ACCEPTED_FOR_SECONDS = 120
+#: Steps accepted before now, and after it (a phone clock a little fast).
+PAST_STEPS = ACCEPTED_FOR_SECONDS // STEP_SECONDS
+FUTURE_STEPS = 1
 
 
 def new_secret() -> str:
@@ -54,7 +60,7 @@ def matching_step(
     if len(code) != DIGITS or not code.isdigit():
         return None
     centre = current_step(now)
-    for step in range(centre - DRIFT, centre + DRIFT + 1):
+    for step in range(centre - PAST_STEPS, centre + FUTURE_STEPS + 1):
         if last_used_step is not None and step <= last_used_step:
             continue
         # Compared in constant time, though six digits are hardly a secret

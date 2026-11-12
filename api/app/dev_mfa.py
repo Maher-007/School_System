@@ -29,8 +29,9 @@ from app.models.identity import MfaFactor, User
 
 def code() -> None:
     now = time.time()
-    left = totp.STEP_SECONDS - int(now % totp.STEP_SECONDS)
-    print(f"{totp.code_at(DEV_TOTP_SECRET, totp.current_step(now))}  (changes in {left} s)")
+    # Accepted until the app has moved on and two minutes more.
+    left = totp.STEP_SECONDS - int(now % totp.STEP_SECONDS) + totp.ACCEPTED_FOR_SECONDS
+    print(f"{totp.code_at(DEV_TOTP_SECRET, totp.current_step(now))}  (works for {left // 60} min {left % 60} s, once)")
 
 
 async def enrol() -> None:
