@@ -36,7 +36,8 @@ chatbot retrieval (D6) — both sit behind adapters and block nothing.
 scripts\start-backend.cmd          API on http://localhost:3001, docs at /docs (Supabase)
 scripts\start-backend-local.cmd    the same against the local Docker database
 scripts\stop-backend.cmd           stop it
-scripts\start-frontend.cmd         the app on http://localhost:5190 (start the API first)
+scripts\start-frontend.cmd         the school's website on http://localhost:5190 (teachers, parents, pupils)
+scripts\start-admin.cmd            the admin dashboard on http://localhost:5191 (administrators)
 scripts\dev-code.cmd               the sign-in code for the dev superadmin and admin
 ```
 
@@ -44,8 +45,13 @@ The backend scripts are safe to run again: they restart the server. They print t
 development accounts you can sign in with. Superadmins and admins need two-factor sign-in,
 so the dev superadmin and admin also ask for a code: run `scripts\dev-code.cmd`, or add the
 secret in `api/app/common/dev_accounts.py` to an authenticator app. Ticking "Don't ask on
-this browser" skips it for 30 days. The frontend runs in its own window; close the
+this browser" skips it for 30 days. Each frontend runs in its own window; close the
 window to stop it. See [frontend/README.md](frontend/README.md) for its tests.
+
+The admin dashboard is a separate app from the school's website, at its own address.
+Administrators sign in there; teachers, parents and pupils on the website. Each sign-in
+page turns away an account that belongs on the other, and each keeps its own session, so
+both can be open in one browser.
 
 ## Layout
 

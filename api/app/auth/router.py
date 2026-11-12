@@ -1,7 +1,13 @@
 """Auth routes — 02-api-surface.md §4.1.
 
 The sign-in endpoints are the ones a caller reaches BEFORE holding a session,
-so they take no identity dependency. ``/auth/step-up`` is the opposite: it
+so they take no identity dependency.
+
+TWO APPS SIGN IN HERE: the school's website (teachers, parents, pupils) and
+the admin dashboard (administrators). Each says which it is (``portal``), and
+an account is refused at the one it does not belong to, before any code is
+asked for. Each keeps its own refresh cookie. A client that names no portal
+(scripts, the tests) is not checked and uses the website's cookie. ``/auth/step-up`` is the opposite: it
 only means anything for a caller who already has one, and it raises that
 session's privilege — so it declares ``current_identity`` explicitly rather
 than sitting under a blanket exemption for this router.
@@ -11,7 +17,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Cookie, Depends, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, Query, Request, Response, status
 from pydantic import BaseModel, Field, model_validator
 
 from app.auth import mfa, service, tokens
@@ -23,6 +29,10 @@ from app.config import get_settings
 from app.models.enums import SessionRevokeReason
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+#: Which app is signing in: the school's website, or the admin dashboard.
+Portal = Literal["SCHOOL", "ADMIN"]
+PortalQuery = Annotated[Portal | None, Query()]
 
 
 def context_from(request: Request) -> RequestContext:
@@ -41,6 +51,7 @@ class LoginRequest(BaseModel):
     model_config = {"extra": "forbid"}
     identifier: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=200)
+    portal: Portal | None = None
 
 
 class TokenResponse(BaseModel):
@@ -69,6 +80,7 @@ class MfaLoginRequest(BaseModel):
     code: str = Field(min_length=6, max_length=20)
     #: Skip the code on this browser for 30 days. Never skips a step-up.
     trust_device: bool = Field(default=False, alias="trustDevice")
+    portal: Portal | None = None
 
 
 class LogoutAllResponse(BaseModel):
@@ -77,8 +89,8 @@ class LogoutAllResponse(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-def _set_refresh_cookie(response: Response, value: str) -> None:
-    response.set_cookie(tokens.REFRESH_COOKIE, value, **tokens.refresh_cookie_settings())  # type: ignore[arg-type]
+def _set_refresh_cookie(response: Response, value: str, portal: Portal | None) -> None:
+    response.set_cookie(tokens.refresh_cookie_name(portal), value, **tokens.refresh_cookie_settings())  # type: ignore[arg-type]
 
 
 def _set_trusted_device_cookie(response: Response, value: str) -> None:
@@ -88,11 +100,11 @@ def _set_trusted_device_cookie(response: Response, value: str) -> None:
     response.set_cookie(mfa.TRUSTED_DEVICE_COOKIE, value, **settings)  # type: ignore[arg-type]
 
 
-def _clear_refresh_cookie(response: Response) -> None:
+def _clear_refresh_cookie(response: Response, portal: Portal | None) -> None:
     """Cleared with the attributes it was set with, not the framework defaults."""
     settings = tokens.refresh_cookie_settings()
     response.delete_cookie(
-        tokens.REFRESH_COOKIE,
+        tokens.refresh_cookie_name(portal),
         path=settings["path"],  # type: ignore[arg-type]
         secure=settings["secure"],  # type: ignore[arg-type]
         httponly=settings["httponly"],  # type: ignore[arg-type]
@@ -130,6 +142,7 @@ async def login(
         password=body.password,
         context=context_from(request),
         trusted_device_token=sms_trusted,
+        portal=body.portal,
     )
     if isinstance(result, MfaChallenge):
         return MfaChallengeResponse(
@@ -140,7 +153,7 @@ async def login(
     # The refresh token goes in an HTTP-ONLY cookie so script on the page
     # cannot read it; the access token is returned in the body because the
     # client must attach it to every call.
-    _set_refresh_cookie(response, result.refresh_token)
+    _set_refresh_cookie(response, result.refresh_token, body.portal)
     return TokenResponse(access_token=result.access_token, expires_in=result.expires_in)
 
 
@@ -160,8 +173,9 @@ async def login_mfa(
         code=body.code,
         trust_device=body.trust_device,
         context=context_from(request),
+        portal=body.portal,
     )
-    _set_refresh_cookie(response, issued.refresh_token)
+    _set_refresh_cookie(response, issued.refresh_token, body.portal)
     if device_token:
         _set_trusted_device_cookie(response, device_token)
     return TokenResponse(access_token=issued.access_token, expires_in=issued.expires_in)
@@ -174,16 +188,20 @@ async def refresh(
     request: Request,
     response: Response,
     session: SessionDep,
+    portal: PortalQuery = None,
     sms_refresh: Annotated[str | None, Cookie()] = None,
+    sms_refresh_admin: Annotated[str | None, Cookie()] = None,
 ) -> TokenResponse:
+    """Renews the session of the app that asks: each keeps its own cookie."""
     _require_known_origin(request)
-    if not sms_refresh:
+    presented = sms_refresh_admin if portal == "ADMIN" else sms_refresh
+    if not presented:
         raise ProblemError("NOT_AUTHENTICATED", "Please sign in to continue.")
 
     issued = await service.rotate_refresh_token(
-        session, presented=sms_refresh, context=context_from(request)
+        session, presented=presented, context=context_from(request)
     )
-    _set_refresh_cookie(response, issued.refresh_token)
+    _set_refresh_cookie(response, issued.refresh_token, portal)
     return TokenResponse(access_token=issued.access_token, expires_in=issued.expires_in)
 
 
@@ -191,6 +209,7 @@ async def refresh(
 async def logout(
     session: SessionDep,
     identity: IdentityDep,
+    portal: PortalQuery = None,
 ) -> Response:
     await service.revoke_session(
         session, session_id=identity.session_id, reason=SessionRevokeReason.LOGOUT
@@ -199,7 +218,7 @@ async def logout(
     # an injected ``Response`` and then returning a new one, as this used to,
     # drops the header: the session ended but the browser kept the cookie.
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    _clear_refresh_cookie(response)
+    _clear_refresh_cookie(response, portal)
     return response
 
 
@@ -208,6 +227,7 @@ async def logout_all(
     response: Response,
     session: SessionDep,
     identity: IdentityDep,
+    portal: PortalQuery = None,
 ) -> LogoutAllResponse:
     """Signs out everywhere, including sessions this device never saw.
 
@@ -217,7 +237,7 @@ async def logout_all(
     count = await service.revoke_all_for_user(
         session, user_id=identity.user_id, reason=SessionRevokeReason.LOGOUT_ALL
     )
-    _clear_refresh_cookie(response)
+    _clear_refresh_cookie(response, portal)
     return {"sessionsEnded": count}
 
 

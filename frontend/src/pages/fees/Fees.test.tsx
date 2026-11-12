@@ -7,7 +7,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { me, renderApp, tokens } from '../../test/app';
+import { me, renderAdmin, renderApp, tokens } from '../../test/app';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 
 const BURSAR = [
@@ -122,7 +122,7 @@ describe('who is offered what', () => {
       'GET /api/v1/fee-accounts/s1': () => json(200, account()),
       'GET /api/v1/academic-years/current': () => json(200, year),
     });
-    renderApp('/fees/pupils/s1');
+    renderAdmin('/fees/pupils/s1');
 
     expect(await screen.findByRole('heading', { name: 'Ama Mensah' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Fees' })).toBeInTheDocument();
@@ -137,7 +137,7 @@ describe('who is offered what', () => {
       'GET /api/v1/me': () => json(200, me('ADMIN', 'Abena')),
       'GET /api/v1/academic-years/current': () => json(200, year),
     });
-    const router = renderApp('/fees/billing');
+    const router = renderAdmin('/fees/billing');
     await waitFor(() => expect(router.state.location.pathname).toBe('/'));
     expect(screen.queryByRole('link', { name: 'Fees' })).not.toBeInTheDocument();
   });
@@ -185,7 +185,7 @@ describe('the bursar', () => {
       'POST /api/v1/invoices/generate': () => json(200, plan),
       'POST /api/v1/invoices/issue': () => json(200, { issued: 2, totalMinor: 380000 }),
     });
-    renderApp('/fees/billing');
+    renderAdmin('/fees/billing');
     const user = userEvent.setup();
 
     await waitFor(() => expect(screen.getByLabelText('Term')).toHaveValue('p1'));
@@ -223,7 +223,7 @@ describe('the bursar', () => {
       'GET /api/v1/student-discount-awards': () => json(200, { data: [] }),
       'POST /api/v1/payments/offline': () => json(201, after),
     });
-    const router = renderApp('/fees/pupils/s1');
+    const router = renderAdmin('/fees/pupils/s1');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Record a payment' }));
@@ -260,7 +260,7 @@ describe('the bursar', () => {
       ],
       'POST /api/v1/auth/step-up': () => json(200, { stepUpUntil: '2026-10-26T10:10:00Z' }),
     });
-    renderApp('/fees/pupils/s1');
+    renderAdmin('/fees/pupils/s1');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Void INV-2026-000001' }));
@@ -306,7 +306,7 @@ describe('the bursar', () => {
       'PATCH /api/v1/fee-items/f1': () =>
         problem(409, 'STATE_INVALID', 'This price is on issued bills. Add a new fee and switch this one off.'),
     });
-    renderApp('/fees/price-list');
+    renderAdmin('/fees/price-list');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Add a fee' }));

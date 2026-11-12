@@ -4,15 +4,35 @@ React + Vite + TypeScript, talking to the FastAPI backend in `../api`.
 
 ```
 npm install
-npm run dev          http://localhost:5190 (needs the API running: ..\scripts\start-backend.cmd)
+npm run dev          the school's website, http://localhost:5190 (needs the API running)
+npm run dev:admin    the admin dashboard, http://localhost:5191
 npm test             unit and component tests (Vitest), no server needed
 npm run e2e          the real app in a real browser (Playwright), see below
-npm run build        production build into dist/
+npm run build        production builds: the website into dist/, the dashboard into dist-admin/
 npm run gen:api      regenerate src/api/schema.d.ts after any API change
 ```
 
 Port 5190 rather than Vite's usual 5173: another project on this machine serves 5173, and
-the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 to match.
+the browser would reach it instead. The API's `CORS_ORIGINS` names 5190 and 5191 to match.
+
+## Two apps: the school's website and the admin dashboard
+
+One codebase, two apps at two addresses. `index.html` → `src/main.tsx` → `src/router.tsx`
+is the school's website, for teachers, parents and pupils. `admin.html` →
+`src/admin/main.tsx` → `src/admin/router.tsx` is the admin dashboard, for superadmins and
+administrators (`vite.admin.config.ts`). Each bundles only what its entry imports, so no
+administrator's page is shipped with the website. What both share (home, security,
+calendar, the shell, the guards) is in `src/routing.tsx`.
+
+Each app tells the API which it is (`src/portal.ts`) when signing in, renewing and signing
+out. The API refuses an account at the app it does not belong to, before any code is asked
+for, and gives each app its own refresh cookie: on one machine both are `localhost`, and
+would otherwise share one session. In production, give each its own address (say
+`www.` and `admin.`), set `VITE_SCHOOL_URL` and `VITE_ADMIN_URL` for the links between
+them, and list both in the API's `CORS_ORIGINS`. The dashboard's page asks search engines
+not to index it, and its address can be limited to the school's network.
+
+In tests, `renderApp` renders the website and `renderAdmin` the dashboard.
 
 ## How it talks to the API
 

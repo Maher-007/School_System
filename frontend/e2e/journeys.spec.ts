@@ -5,12 +5,13 @@
  */
 
 import { expect, test, type Page } from '@playwright/test';
-import { ACCOUNTS, signIn } from './accounts';
+import { ACCOUNTS, ADMIN_URL, signIn } from './accounts';
 import { totp } from './totp';
 
 // Signing in is rate limited to 10 a minute from one address, and every test
-// here comes through the same dev-server proxy. The journeys are grouped so
-// the whole file signs in 9 times, and phone.spec.ts once more: the limit.
+// here comes through the dev servers' proxies from one address. The journeys
+// are grouped so the whole file signs in 10 times over some minutes, and
+// phone.spec.ts once more.
 test.beforeAll(async ({ request }) => {
   const ready = await request.get('http://127.0.0.1:3001/readyz').catch(() => null);
   expect(ready?.ok(), 'Start the API first: scripts\\start-backend-local.cmd').toBeTruthy();
@@ -19,6 +20,10 @@ test.beforeAll(async ({ request }) => {
   const home = await request.get('/');
   expect(await home.text(), 'Something else is serving the frontend port').toContain(
     '<title>School Management System</title>',
+  );
+  const dashboard = await request.get(`${ADMIN_URL}/`);
+  expect(await dashboard.text(), 'Something else is serving the admin dashboard port').toContain(
+    '<title>Admin dashboard · School Management System</title>',
   );
 });
 
@@ -37,6 +42,14 @@ test('a wrong password is refused with the API’s own words', async ({ page }) 
 
   await expect(page.getByRole('alert')).toContainText('That phone number or password is not correct.');
   await expect(page.getByRole('alert')).toContainText('Reference:');
+
+  // The right password, but on the school's website: an administrator is
+  // sent to the admin dashboard before any code is asked for.
+  await page.getByLabel('Password').fill(ACCOUNTS.admin.password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('alert')).toContainText('Administrators sign in on the admin dashboard');
+  await expect(page.getByLabel('Code', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Go to the admin dashboard' })).toHaveAttribute('href', ADMIN_URL);
 });
 
 test('a teacher takes a register', async ({ page }) => {
@@ -157,9 +170,9 @@ test('a parent reads their child’s published card, and nothing of the school�
   await expect(page.getByRole('heading', { name: /^Fees · / })).toBeVisible();
   await expect(page).toHaveURL(/\/children\/stu_[A-Za-z0-9_-]+\/fees$/);
 
-  // An administrator's page, typed into the address bar, leads home instead.
+  // An administrator's page is not on the school's website at all.
   await page.goto('/students');
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText('There is nothing at this address')).toBeVisible();
 });
 
 test('a superadmin signs in with a code, which also unlocks grading scales', async ({ page }) => {

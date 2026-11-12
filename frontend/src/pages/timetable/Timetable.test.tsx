@@ -8,7 +8,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { me, renderApp, tokens } from '../../test/app';
+import { me, renderAdmin, renderApp, tokens } from '../../test/app';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 
 const ADMIN = ['timetable.read', 'timetable.edit', 'timetable.publish', 'rooms.manage', 'offerings.manage'];
@@ -76,7 +76,7 @@ describe('building the timetable', () => {
       'POST /api/v1/timetables/tt1/entries': () =>
         json(201, { entry: { ...entry, id: 'e2', offeringId: 'o2', courseName: 'English', startTime: '08:40:00', endTime: '09:20:00', bellSlotId: 's2' }, warnings: [] }),
     });
-    renderApp('/timetable');
+    renderAdmin('/timetable');
     const user = userEvent.setup();
 
     const week = await screen.findByRole('table', { name: 'Week' });
@@ -110,7 +110,7 @@ describe('building the timetable', () => {
       'POST /api/v1/timetables/tt1/entries/validate': () => fits(true),
       'PATCH /api/v1/timetables/tt1/entries/e1': () => json(200, { entry: { ...entry, dayOfWeek: 2, bellSlotId: 's4', version: 4 }, warnings: [] }),
     });
-    renderApp('/timetable');
+    renderAdmin('/timetable');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: /Mathematics/ }));
@@ -135,7 +135,7 @@ describe('building the timetable', () => {
       'GET /api/v1/bell-schedules': () => json(200, { data: [{ id: 'b1', levelId: 'l1', name: 'School day', isDefault: true, inUse: false, slots }] }),
       'POST /api/v1/timetables': () => json(201, timetable({ entries: [] })),
     });
-    renderApp('/timetable');
+    renderAdmin('/timetable');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Start the timetable' }));
     await waitFor(() => expect(sent.find((s) => s.path === '/api/v1/timetables')?.body).toEqual({ academicPeriodId: 'p1', bellScheduleId: 'b1' }));
@@ -150,7 +150,7 @@ describe('building the timetable', () => {
       'GET /api/v1/bell-schedules': () => json(200, { data: [] }),
       'POST /api/v1/bell-schedules': () => json(201, {}),
     });
-    renderApp('/bell-schedules');
+    renderAdmin('/bell-schedules');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'New schedule' }));
     const dialog = await screen.findByRole('dialog');
@@ -189,7 +189,7 @@ describe('generating the timetable', () => {
       'POST /api/v1/timetable-runs': () => json(202, run({ status: 'QUEUED', proposal: [], metrics: null, scope: 'CLASS_GROUPS', scopeIds: ['c1'] })),
       'GET /api/v1/timetable-runs/r1': () => json(200, run({ scope: 'CLASS_GROUPS', scopeIds: ['c1'] })),
     });
-    renderApp('/timetable');
+    renderAdmin('/timetable');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Generate' }));
@@ -225,7 +225,7 @@ describe('generating the timetable', () => {
       ],
       'POST /api/v1/timetable-runs/r1/apply': () => json(200, { placed: 2, replaced: 1, appliesFrom: '2026-11-02' }),
     });
-    renderApp('/timetable/runs/r1');
+    renderAdmin('/timetable/runs/r1');
     const user = userEvent.setup();
 
     expect(await screen.findByText(/Working on it/)).toBeInTheDocument();

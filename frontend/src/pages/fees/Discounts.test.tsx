@@ -7,7 +7,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { me, renderApp, tokens } from '../../test/app';
+import { me, renderAdmin, renderApp, tokens } from '../../test/app';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { parsePercent } from './DiscountsPage';
 import { worthText } from './shared';
@@ -81,7 +81,7 @@ describe('two people for every award', () => {
       ],
       'POST /api/v1/auth/step-up': () => json(200, { stepUpUntil: '2026-10-26T10:10:00Z' }),
     });
-    renderApp('/fees/discounts');
+    renderAdmin('/fees/discounts');
     const user = userEvent.setup();
 
     const theirs = await screen.findByRole('region', { name: 'Ama Mensah · Old Students Scholarship' });
@@ -147,7 +147,7 @@ describe('two people for every award', () => {
       'GET /api/v1/academic-years': () => json(200, { data: [{ id: 'y1', name: '2026/2027', isCurrent: true }] }),
       'POST /api/v1/student-discount-awards': () => json(201, award()),
     });
-    renderApp('/fees/pupils/s1');
+    renderAdmin('/fees/pupils/s1');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Give a discount' }));
@@ -187,7 +187,7 @@ describe('two people for every award', () => {
         json(200, { data: [{ id: 'cat1', code: 'TUITION', name: 'Tuition', description: null, isSystem: true, isActive: true }] }),
       'POST /api/v1/discount-schemes': () => json(201, {}),
     });
-    renderApp('/fees/discounts');
+    renderAdmin('/fees/discounts');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('tab', { name: 'Schemes' }));
@@ -224,7 +224,7 @@ describe('payment plans', () => {
       'GET /api/v1/levels': () => json(200, { data: [] }),
       'POST /api/v1/instalment-plans': () => json(201, {}),
     });
-    renderApp('/fees/plans');
+    renderAdmin('/fees/plans');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'New plan' }));

@@ -98,7 +98,8 @@ class Settings(BaseSettings):
     opaque_ref_secret: str = Field(min_length=32)
 
     institution_timezone: str = "Africa/Accra"
-    cors_origins: str = "http://localhost:5190"
+    #: The school's website and the admin dashboard, as run locally.
+    cors_origins: str = "http://localhost:5190,http://localhost:5191"
 
     # ── Online payments (D3: Paystack) ───────────────────────────────────────
     #: sk_test_… or sk_live_…. Empty: paying online is switched off, and the

@@ -1,7 +1,8 @@
 /**
  * The development accounts, and signing in as one of them the way a person
  * would — including the code from an authenticator app for the superadmin
- * and admin, whose roles need two-factor sign-in.
+ * and admin, whose roles need two-factor sign-in. Administrators sign in on
+ * the admin dashboard, everyone else on the school's website.
  */
 
 import { expect, type Page } from '@playwright/test';
@@ -15,8 +16,11 @@ export const ACCOUNTS = {
   parent: { phone: '+233200000004', password: 'DevParent!2026' },
 };
 
+/** The admin dashboard, a separate app; the school's website is the config's baseURL. */
+export const ADMIN_URL = 'http://localhost:5191';
+
 export async function signIn(page: Page, who: keyof typeof ACCOUNTS) {
-  await page.goto('/');
+  await page.goto(who === 'superadmin' || who === 'admin' ? `${ADMIN_URL}/` : '/');
   await page.getByLabel('Phone number, email or username').fill(ACCOUNTS[who].phone);
   await page.getByLabel('Password').fill(ACCOUNTS[who].password);
   await page.getByRole('button', { name: 'Sign in' }).click();

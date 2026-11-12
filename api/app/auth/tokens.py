@@ -116,6 +116,13 @@ def refresh_token_expires_at() -> dt.datetime:
 
 
 REFRESH_COOKIE = "sms_refresh"
+#: The admin dashboard's own: two apps on one host (localhost, on two ports)
+#: would otherwise share one cookie, and so one session.
+ADMIN_REFRESH_COOKIE = "sms_refresh_admin"
+
+
+def refresh_cookie_name(portal: str | None) -> str:
+    return ADMIN_REFRESH_COOKIE if portal == "ADMIN" else REFRESH_COOKIE
 
 
 def refresh_cookie_settings() -> dict[str, object]:

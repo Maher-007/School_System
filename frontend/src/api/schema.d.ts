@@ -50,7 +50,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Refresh */
+        /**
+         * Refresh
+         * @description Renews the session of the app that asks: each keeps its own cookie.
+         */
         post: operations["refresh_api_v1_auth_refresh_post"];
         delete?: never;
         options?: never;
@@ -5057,6 +5060,8 @@ export interface components {
             identifier: string;
             /** Password */
             password: string;
+            /** Portal */
+            portal?: ("SCHOOL" | "ADMIN") | null;
         };
         /** LogoutAllResponse */
         LogoutAllResponse: {
@@ -5191,6 +5196,8 @@ export interface components {
              * @default false
              */
             trustDevice: boolean;
+            /** Portal */
+            portal?: ("SCHOOL" | "ADMIN") | null;
         };
         /** MoveEntry */
         MoveEntry: {
@@ -7389,11 +7396,14 @@ export interface operations {
     };
     refresh_api_v1_auth_refresh_post: {
         parameters: {
-            query?: never;
+            query?: {
+                portal?: ("SCHOOL" | "ADMIN") | null;
+            };
             header?: never;
             path?: never;
             cookie?: {
                 sms_refresh?: string | null;
+                sms_refresh_admin?: string | null;
             };
         };
         requestBody?: never;
@@ -7420,7 +7430,9 @@ export interface operations {
     };
     logout_api_v1_auth_logout_post: {
         parameters: {
-            query?: never;
+            query?: {
+                portal?: ("SCHOOL" | "ADMIN") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7434,11 +7446,22 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
         };
     };
     logout_all_api_v1_auth_logout_all_post: {
         parameters: {
-            query?: never;
+            query?: {
+                portal?: ("SCHOOL" | "ADMIN") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -7452,6 +7475,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LogoutAllResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

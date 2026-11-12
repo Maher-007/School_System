@@ -34,6 +34,7 @@ ProblemCode = Literal[
     "IDEMPOTENCY_KEY_REUSED",
     "GATEWAY_UNAVAILABLE",
     "SCHEDULING_CONFLICT",
+    "WRONG_PORTAL",
     "INTERNAL_ERROR",
 ]
 
@@ -56,6 +57,7 @@ PROBLEM_STATUS: dict[str, int] = {
     "IDEMPOTENCY_KEY_REUSED": 422,
     "GATEWAY_UNAVAILABLE": 503,
     "SCHEDULING_CONFLICT": 409,
+    "WRONG_PORTAL": 403,
     "INTERNAL_ERROR": 500,
 }
 
@@ -78,6 +80,7 @@ PROBLEM_TITLE: dict[str, str] = {
     "IDEMPOTENCY_KEY_REUSED": "That request was already made differently",
     "GATEWAY_UNAVAILABLE": "The payment service did not answer",
     "SCHEDULING_CONFLICT": "That clashes with the timetable",
+    "WRONG_PORTAL": "This account signs in somewhere else",
     "INTERNAL_ERROR": "Something went wrong",
 }
 

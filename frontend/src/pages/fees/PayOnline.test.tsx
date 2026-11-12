@@ -8,7 +8,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { me, renderApp, tokens } from '../../test/app';
+import { me, renderAdmin, renderApp, tokens } from '../../test/app';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 import { leave } from './PayOnlinePages';
 
@@ -200,7 +200,7 @@ describe('the office', () => {
       ],
       'PATCH /api/v1/student-guardians/g1': () => json(200, guardian(true)),
     });
-    renderApp('/students/s1');
+    renderAdmin('/students/s1');
     const user = userEvent.setup();
 
     const box = await screen.findByRole('checkbox', { name: 'May pay online' });

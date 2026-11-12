@@ -194,6 +194,7 @@ async def login(
     password: str,
     context: RequestContext,
     trusted_device_token: str | None = None,
+    portal: str | None = None,
 ) -> IssuedSession | MfaChallenge:
     user = await _find_by_identifier(session, identifier)
     identifier = canonical_identifier(identifier)
@@ -261,6 +262,10 @@ async def login(
             ProblemError("PERMISSION_DENIED", "This account is not active. Please contact an administrator."),
         )
 
+    # Refused at the wrong app before a code is asked for: an administrator
+    # need not type a code into the school's website only to be turned away.
+    await _require_portal(session, user, portal)
+
     # The password was right, so this is the one moment the plaintext is
     # available to re-hash with if the parameters have since been raised.
     if hashing.needs_rehash(user.password_hash):
@@ -323,6 +328,48 @@ async def _signed_in(
     )
 
 
+#: Base roles that sign in on the admin dashboard; everyone else signs in on
+#: the school's website.
+ADMIN_PORTAL_ROLES = ("SUPERADMIN", "ADMIN")
+
+
+async def _live_assignment(session: AsyncSession, user_id: uuid.UUID) -> UserRoleAssignment | None:
+    """The role a new session takes: the oldest LIVE assignment of an ACTIVE role."""
+    now = dt.datetime.now(dt.UTC)
+    return await session.scalar(
+        select(UserRoleAssignment)
+        .join(Role, Role.id == UserRoleAssignment.role_id)
+        .where(
+            UserRoleAssignment.user_id == user_id,
+            UserRoleAssignment.revoked_at.is_(None),
+            UserRoleAssignment.expires_at.is_(None) | (UserRoleAssignment.expires_at > now),
+            Role.is_active.is_(True),
+        )
+        .order_by(UserRoleAssignment.created_at.asc())
+    )
+
+
+async def _require_portal(session: AsyncSession, user: User, portal: str | None) -> None:
+    """Administrators sign in on the admin dashboard; teachers, parents and
+    pupils on the school's website. Checked only once the password is known
+    to be right, so it tells a stranger nothing about who is an administrator.
+    """
+    if portal is None:
+        return
+    assignment = await _live_assignment(session, user.id)
+    base_role = str(assignment.role.base_role) if assignment else ""
+    belongs = "ADMIN" if base_role in ADMIN_PORTAL_ROLES else "SCHOOL"
+    if belongs == portal:
+        return
+    raise ProblemError(
+        "WRONG_PORTAL",
+        "Administrators sign in on the admin dashboard, not the school's website."
+        if belongs == "ADMIN"
+        else "This is the admin dashboard. Teachers, parents and pupils sign in on the school's website.",
+        extensions={"portal": belongs},
+    )
+
+
 def _identifier_of(user: User) -> str:
     return canonical_identifier(user.mobile_e164 or user.username or user.email or str(user.id))
 
@@ -335,6 +382,7 @@ async def complete_mfa_login(
     code: str,
     trust_device: bool,
     context: RequestContext,
+    portal: str | None = None,
 ) -> tuple[IssuedSession, str | None]:
     """The second step of signing in. Returns the session and, if asked for, a
     trusted-device token for the browser to keep."""
@@ -361,6 +409,8 @@ async def complete_mfa_login(
             session,
             ProblemError("PERMISSION_DENIED", "This account is not active. Please contact an administrator."),
         )
+
+    await _require_portal(session, user, portal)
 
     if not await mfa.verify(session, user.id, method, code):
         await _record_attempt(
@@ -407,17 +457,7 @@ async def create_session(
     # A LIVE assignment of an ACTIVE role: the same test the request
     # dependency applies, so a fresh token never names an assignment that the
     # very next request would refuse.
-    assignment = await session.scalar(
-        select(UserRoleAssignment)
-        .join(Role, Role.id == UserRoleAssignment.role_id)
-        .where(
-            UserRoleAssignment.user_id == user.id,
-            UserRoleAssignment.revoked_at.is_(None),
-            UserRoleAssignment.expires_at.is_(None) | (UserRoleAssignment.expires_at > now),
-            Role.is_active.is_(True),
-        )
-        .order_by(UserRoleAssignment.created_at.asc())
-    )
+    assignment = await _live_assignment(session, user.id)
 
     mfa.start_grace(user, assignment.role if assignment else None)
 

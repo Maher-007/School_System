@@ -6,7 +6,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { empty, me, renderApp, tokens } from '../../test/app';
+import { empty, me, renderAdmin, tokens } from '../../test/app';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 
 const period = {
@@ -98,7 +98,7 @@ describe('one subject', () => {
         'POST /api/v1/course-offerings/o1/teachers': () => json(201, { assignmentId: 'a1' }),
       }),
     );
-    renderApp('/subjects/o1');
+    renderAdmin('/subjects/o1');
     const user = userEvent.setup();
 
     expect(await screen.findByRole('heading', { name: 'Integrated Science' })).toBeInTheDocument();
@@ -127,7 +127,7 @@ describe('one subject', () => {
         'DELETE /api/v1/course-offerings/o1/enrollments/s1': () => json(200, { dropped: true }),
       }),
     );
-    renderApp('/subjects/o1');
+    renderAdmin('/subjects/o1');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Drop' }));
@@ -147,7 +147,7 @@ describe('one subject', () => {
         'GET /api/v1/course-offerings/o1': () => problem(404, 'NOT_FOUND', 'That subject was not found.'),
       }),
     );
-    renderApp('/subjects/o1');
+    renderAdmin('/subjects/o1');
     expect(await screen.findByText('That subject could not be found')).toBeInTheDocument();
   });
 });
@@ -162,7 +162,7 @@ describe('a marking scheme', () => {
       'GET /api/v1/courses': empty,
       'POST /api/v1/assessment-schemes': () => json(201, { id: 'new' }),
     });
-    renderApp('/marking-schemes');
+    renderAdmin('/marking-schemes');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'New marking scheme' }));
@@ -204,7 +204,7 @@ describe('a grading scale', () => {
       ],
       'POST /api/v1/auth/step-up': () => json(200, { verifiedUntil: '2026-10-24T10:10:00Z' }),
     });
-    renderApp('/grading-scales');
+    renderAdmin('/grading-scales');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'New grading scale' }));

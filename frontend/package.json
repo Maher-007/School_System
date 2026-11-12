@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev:admin": "vite -c vite.admin.config.ts",
+    "build": "tsc --noEmit && vite build && vite build -c vite.admin.config.ts",
     "preview": "vite preview",
+    "preview:admin": "vite preview -c vite.admin.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "gen:api": "node scripts/gen-api.mjs",

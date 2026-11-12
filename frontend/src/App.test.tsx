@@ -6,7 +6,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { empty, me, renderApp, signedOut, tokens } from './test/app';
+import { empty, me, renderAdmin, renderApp, signedOut, tokens } from './test/app';
 import { fakeApi, json, problem } from './test/fakeApi';
 
 describe('signing in', () => {
@@ -62,6 +62,7 @@ describe('signing in', () => {
     expect(sent.find((s) => s.path === '/api/v1/auth/login')?.body).toEqual({
       identifier: '0200000003',
       password: 'secret',
+      portal: 'SCHOOL',
     });
     expect(await screen.findByText('You are up to date')).toBeInTheDocument();
   });
@@ -110,14 +111,14 @@ describe('staying signed in', () => {
 });
 
 describe('what each role is offered', () => {
-  it('keeps a parent off an administrator’s page', async () => {
+  it('keeps a parent off a teacher’s page', async () => {
     fakeApi({
       'POST /api/v1/auth/refresh': tokens,
       'GET /api/v1/me': () => json(200, me('PARENT', 'Efua')),
       'GET /api/v1/me/children': empty,
     });
 
-    const router = renderApp('/students');
+    const router = renderApp('/lessons');
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/'));
     expect(await screen.findByRole('heading', { name: 'Good morning, Efua' })).toBeInTheDocument();
@@ -131,7 +132,7 @@ describe('what each role is offered', () => {
         problem(404, 'NOT_FOUND', 'No academic year has been set as current yet.'),
     });
 
-    renderApp('/');
+    renderAdmin('/');
 
     const nav = await screen.findByRole('navigation', { name: 'Main' });
     for (const item of ['Pupils', 'Classes', 'Subjects', 'Years and terms', 'Report cards', 'Marking schemes', 'Accounts']) {

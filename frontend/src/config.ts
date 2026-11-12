@@ -11,3 +11,10 @@ export const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN ?? '').replace(/\/$/,
 export const API_BASE = `${API_ORIGIN}/api/v1`;
 
 export const APP_NAME = 'School Management System';
+
+/**
+ * Where each app lives, for sending someone who came to the wrong one on to
+ * the right one. In production, two addresses (say www. and admin.).
+ */
+export const SCHOOL_URL = (import.meta.env.VITE_SCHOOL_URL ?? 'http://localhost:5190').replace(/\/$/, '');
+export const ADMIN_URL = (import.meta.env.VITE_ADMIN_URL ?? 'http://localhost:5191').replace(/\/$/, '');

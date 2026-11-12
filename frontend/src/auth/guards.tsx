@@ -7,9 +7,10 @@
  * "permission denied".
  */
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
 import { Button, Loading } from '../components/ui';
+import { PORTAL_NAME, portal, portalOf, portalUrl } from '../portal';
 import { type BaseRole, useAuth, useCan, useRole } from './AuthProvider';
 
 export function RequireAuth({ children }: { children: ReactNode }) {
@@ -37,7 +38,45 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     return <Navigate to={`/sign-in${next !== '/' ? `?next=${encodeURIComponent(next)}` : ''}`} replace />;
   }
 
+  const belongs = portalOf(state.me.activeRole.baseRole);
+  if (belongs !== portal()) return <WrongApp belongs={belongs} />;
+
   return <>{children}</>;
+}
+
+/**
+ * Signed in, but at the other app: a session from before the two were
+ * separated. The sign-in page refuses this; a session it never made can
+ * still arrive, so it is caught here too.
+ */
+function WrongApp({ belongs }: { belongs: ReturnType<typeof portalOf> }) {
+  const { signOut } = useAuth();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="mx-auto mt-24 max-w-md rounded-lg bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
+      <h1 className="text-lg font-semibold">This account signs in on {PORTAL_NAME[belongs]}</h1>
+      <p className="mt-2 text-sm text-slate-600">
+        {belongs === 'ADMIN'
+          ? 'Administrators use the admin dashboard, not the school’s website.'
+          : 'This is the admin dashboard. Teachers, parents and pupils use the school’s website.'}
+      </p>
+      <div className="mt-4 flex justify-center gap-3">
+        <a href={portalUrl(belongs)} className="inline-flex items-center rounded-md bg-brand-700 px-4 py-2 text-sm font-semibold text-white">
+          Go to {PORTAL_NAME[belongs]}
+        </a>
+        <Button
+          variant="secondary"
+          busy={busy}
+          onClick={() => {
+            setBusy(true);
+            void signOut();
+          }}
+        >
+          Sign out here
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export function RoleGate({ roles, children }: { roles: BaseRole[]; children: ReactNode }) {

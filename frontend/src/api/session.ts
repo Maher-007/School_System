@@ -16,6 +16,7 @@
  */
 
 import { API_BASE } from '../config';
+import { portal } from '../portal';
 import { ApiError } from './errors';
 
 type Listener = (signedIn: boolean) => void;
@@ -81,7 +82,8 @@ export function refreshSession(): Promise<boolean> {
 async function attempt(mayRetry: boolean): Promise<boolean> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
+    // Each app renews its own session, from its own cookie.
+    response = await fetch(`${API_BASE}/auth/refresh?portal=${portal()}`, { method: 'POST', credentials: 'include' });
   } catch {
     throw ApiError.network();
   }

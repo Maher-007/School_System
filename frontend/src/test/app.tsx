@@ -1,12 +1,15 @@
 /**
- * The whole app, rendered at an address, over the fake network. Shared by the
+ * A whole app, rendered at an address, over the fake network: the school's
+ * website (`renderApp`) or the admin dashboard (`renderAdmin`). Shared by the
  * tests that drive real pages: everything above `fetch` is the real app.
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router';
+import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
+import { adminRoutes } from '../admin/router';
 import { AuthProvider } from '../auth/AuthProvider';
+import { setPortal, type Portal } from '../portal';
 import { routes } from '../router';
 import { json, problem } from './fakeApi';
 
@@ -34,9 +37,20 @@ export const empty = () => json(200, { data: [] });
 export const signedOut = () => problem(401, 'NOT_AUTHENTICATED', 'Please sign in to continue.');
 export const tokens = () => json(200, { accessToken: 'access-1', expiresIn: 600 });
 
+/** The school's website: teachers, parents and pupils. */
 export function renderApp(path = '/') {
+  return renderAt('SCHOOL', routes, path);
+}
+
+/** The admin dashboard: superadmins and administrators. */
+export function renderAdmin(path = '/') {
+  return renderAt('ADMIN', adminRoutes, path);
+}
+
+function renderAt(portal: Portal, appRoutes: RouteObject[], path: string) {
+  setPortal(portal);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createMemoryRouter(routes, { initialEntries: [path] });
+  const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>

@@ -7,7 +7,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { me, renderApp, tokens } from '../../test/app';
+import { me, renderAdmin, renderApp, tokens } from '../../test/app';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 
 const types = [
@@ -95,7 +95,7 @@ describe('the calendar', () => {
       'POST /api/v1/calendar/events': () => json(201, draft),
       'POST /api/v1/calendar/events/ev9/publish': () => json(200, { ...draft, status: 'PUBLISHED' }),
     });
-    renderApp('/calendar');
+    renderAdmin('/calendar');
     const user = userEvent.setup();
 
     expect(await screen.findByText('Nothing this month')).toBeInTheDocument();
@@ -134,7 +134,7 @@ describe('public holidays', () => {
       ],
       'POST /api/v1/auth/step-up': () => json(200, { stepUpUntil: '2026-10-31T10:10:00Z' }),
     });
-    renderApp('/calendar/holidays');
+    renderAdmin('/calendar/holidays');
     const user = userEvent.setup();
 
     const row = (await screen.findByText('Republic Day')).closest('tr')!;

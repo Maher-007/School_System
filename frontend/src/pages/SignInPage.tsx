@@ -4,6 +4,7 @@ import { ApiError } from '../api/errors';
 import { type MfaChallenge, type MfaMethod, useAuth } from '../auth/AuthProvider';
 import { Button, Checkbox, ErrorNotice, Loading, TextInput } from '../components/ui';
 import { APP_NAME } from '../config';
+import { PORTAL_NAME, portal, portalUrl, type Portal } from '../portal';
 
 /** Only ever send someone on to a page of this app, never to another site. */
 function safeNext(value: string | null): string {
@@ -56,6 +57,11 @@ export function SignInPage() {
             </svg>
           </div>
           <h1 className="text-xl font-semibold text-slate-900">{APP_NAME}</h1>
+          {portal() === 'ADMIN' && (
+            <p className="mt-2 inline-block rounded-full bg-brand-50 px-3 py-0.5 text-xs font-semibold text-brand-800">
+              Admin dashboard
+            </p>
+          )}
           <p className="mt-1 text-sm text-slate-600">{challenge ? 'One more step' : 'Sign in to continue'}</p>
         </div>
 
@@ -96,6 +102,7 @@ export function SignInPage() {
             />
 
             {error !== null && <ErrorNotice error={error} shownFields={['identifier', 'password']} />}
+            {error instanceof ApiError && error.code === 'WRONG_PORTAL' && <ElsewhereLink />}
 
             <Button type="submit" className="w-full" busy={busy} disabled={!identifier || !password}>
               Sign in
@@ -108,8 +115,28 @@ export function SignInPage() {
             ? 'Lost your phone and your recovery codes? Ask the school office.'
             : 'Forgotten your password? Ask the school office to reset it.'}
         </p>
+        {/* The dashboard points families to the website; the website does not advertise the dashboard. */}
+        {portal() === 'ADMIN' && !challenge && (
+          <p className="mt-2 text-center text-xs text-slate-500">
+            Teachers, parents and pupils sign in on{' '}
+            <a href={portalUrl('SCHOOL')} className="font-semibold text-brand-700 underline">
+              the school’s website
+            </a>
+            .
+          </p>
+        )}
       </div>
     </div>
+  );
+}
+
+/** Refused because the account belongs on the other app: where to go instead. */
+function ElsewhereLink() {
+  const other: Portal = portal() === 'ADMIN' ? 'SCHOOL' : 'ADMIN';
+  return (
+    <a href={portalUrl(other)} className="block text-center text-sm font-semibold text-brand-700 underline">
+      Go to {PORTAL_NAME[other]}
+    </a>
   );
 }
 

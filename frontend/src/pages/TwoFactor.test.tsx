@@ -6,7 +6,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { empty, me, renderApp, signedOut, tokens } from '../test/app';
+import { empty, me, renderAdmin, renderApp, signedOut, tokens } from '../test/app';
 import { fakeApi, json, problem } from '../test/fakeApi';
 
 const challenge = () =>
@@ -44,6 +44,7 @@ describe('signing in with two-factor', () => {
       method: 'TOTP',
       code: '123456',
       trustDevice: true,
+      portal: 'SCHOOL',
     });
   });
 
@@ -149,7 +150,7 @@ describe('setting it up', () => {
       ],
       'POST /api/v1/auth/step-up': () => json(200, { verifiedAt: '2026-10-25T09:00:00Z', expiresInSeconds: 600 }),
     });
-    renderApp('/grading-scales');
+    renderAdmin('/grading-scales');
     const user = userEvent.setup();
 
     await user.type(await screen.findByLabelText('Code from your authenticator app'), '112233');
@@ -168,7 +169,7 @@ describe('a role that needs it', () => {
         json(200, me('ADMIN', 'Abena', { mfaRequired: true, mfaGraceUntil: '2099-11-08T09:00:00Z' })),
       'GET /api/v1/academic-years/current': () => problem(404, 'NOT_FOUND', 'No academic year has been set as current yet.'),
     });
-    renderApp('/');
+    renderAdmin('/');
     expect(await screen.findByText(/Your role needs two-factor sign-in: set it up by 8 Nov 2099/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Good morning, Abena' })).toBeInTheDocument();
   });
@@ -182,7 +183,7 @@ describe('a role that needs it', () => {
         json(200, { mfaEnabled: false, mfaRequired: true, mfaGraceUntil: '2020-01-01T00:00:00Z', factors: [], recoveryCodesLeft: 0 }),
       'GET /api/v1/me/trusted-devices': empty,
     });
-    const router = renderApp('/students');
+    const router = renderAdmin('/students');
     const user = userEvent.setup();
 
     expect(await screen.findByText('Set up two-factor sign-in to carry on')).toBeInTheDocument();

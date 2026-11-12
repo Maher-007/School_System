@@ -11,6 +11,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api, call, type Schemas } from '../api/client';
 import { ApiError } from '../api/errors';
 import { endSession, onSessionChange, refreshSession, startSession } from '../api/session';
+import { portal } from '../portal';
 
 export type Me = Schemas['MeResponse'];
 export type BaseRole = 'SUPERADMIN' | 'ADMIN' | 'TEACHER' | 'STUDENT' | 'PARENT';
@@ -85,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     async (identifier: string, password: string) => {
-      const result = await call(() => api.POST('/api/v1/auth/login', { body: { identifier, password } }));
+      const result = await call(() => api.POST('/api/v1/auth/login', { body: { identifier, password, portal: portal() } }));
       if ('mfaRequired' in result) return result;
       await begin(result);
       return null;
@@ -97,7 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (challenge: MfaChallenge, method: MfaMethod, code: string, trustDevice: boolean) => {
       const tokens = await call(() =>
         api.POST('/api/v1/auth/login/mfa', {
-          body: { challengeToken: challenge.challengeToken, method, code, trustDevice },
+          body: { challengeToken: challenge.challengeToken, method, code, trustDevice, portal: portal() },
         }),
       );
       await begin(tokens);
@@ -107,7 +108,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async ({ everywhere = false }: { everywhere?: boolean } = {}) => {
     try {
-      await call(() => api.POST(everywhere ? '/api/v1/auth/logout-all' : '/api/v1/auth/logout'));
+      const params = { params: { query: { portal: portal() } } };
+      await call(() =>
+        everywhere ? api.POST('/api/v1/auth/logout-all', params) : api.POST('/api/v1/auth/logout', params),
+      );
     } catch {
       // Signing out must always work on this device, even if the server
       // cannot be told: the token is dropped regardless.

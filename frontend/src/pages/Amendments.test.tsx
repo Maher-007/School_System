@@ -6,7 +6,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { empty, me, renderApp, tokens } from '../test/app';
+import { empty, me, renderAdmin, renderApp, tokens } from '../test/app';
 import { fakeApi, json, problem } from '../test/fakeApi';
 
 const grid = {
@@ -116,7 +116,7 @@ describe('an administrator', () => {
       ],
       'POST /api/v1/auth/step-up': () => json(200, { verifiedAt: '2026-10-25T09:00:00Z', expiresInSeconds: 600 }),
     });
-    renderApp('/grade-changes');
+    renderAdmin('/grade-changes');
     const user = userEvent.setup();
 
     expect(await screen.findByText('65 → 95')).toBeInTheDocument();
@@ -142,7 +142,7 @@ describe('an administrator', () => {
       'POST /api/v1/grade-amendments/a1/reject': () =>
         json(200, amendment({ status: 'REJECTED', rejectionReason: 'Marked correctly' })),
     });
-    renderApp('/grade-changes');
+    renderAdmin('/grade-changes');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Turn down' }));

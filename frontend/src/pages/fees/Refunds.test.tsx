@@ -7,7 +7,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { me, renderApp, tokens } from '../../test/app';
+import { me, renderAdmin, tokens } from '../../test/app';
 import { fakeApi, json, problem } from '../../test/fakeApi';
 
 const BURSAR = [
@@ -95,7 +95,7 @@ describe('on a pupil’s account', () => {
       'POST /api/v1/refunds': () =>
         json(201, { id: 'rf1', refundNumber: 'RFD-2026-000001', status: 'REQUESTED' }),
     });
-    renderApp('/fees/pupils/s1');
+    renderAdmin('/fees/pupils/s1');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Refund from RCT-2026-000007' }));
@@ -126,7 +126,7 @@ describe('on a pupil’s account', () => {
       ],
       'POST /api/v1/auth/step-up': () => json(200, { stepUpUntil: '2026-10-27T10:10:00Z' }),
     });
-    renderApp('/fees/pupils/s1');
+    renderAdmin('/fees/pupils/s1');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Reverse RCT-2026-000007' }));
@@ -149,7 +149,7 @@ describe('on a pupil’s account', () => {
       'GET /api/v1/fee-accounts/s1': () =>
         json(200, account({ payments: [payment({ status: 'REVERSED', reversalReason: 'The cheque bounced', unallocatedMinor: 0, allocations: [] })] })),
     });
-    renderApp('/fees/pupils/s1');
+    renderAdmin('/fees/pupils/s1');
     expect(await screen.findByText('Reversed: The cheque bounced')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Refund from/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Reverse / })).not.toBeInTheDocument();
@@ -162,7 +162,7 @@ describe('on a pupil’s account', () => {
       'POST /api/v1/account-adjustments': () =>
         json(201, { id: 'ad1', adjustmentNumber: 'ADJ-2026-000001', adjustmentType: 'WRITE_OFF', status: 'PENDING' }),
     });
-    renderApp('/fees/pupils/s1');
+    renderAdmin('/fees/pupils/s1');
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole('button', { name: 'Credit or write off' }));
@@ -249,7 +249,7 @@ describe('the second person', () => {
       ],
       'POST /api/v1/auth/step-up': () => json(200, { stepUpUntil: '2026-10-27T10:10:00Z' }),
     });
-    renderApp('/fees/approvals');
+    renderAdmin('/fees/approvals');
     const user = userEvent.setup();
 
     const theirs = await screen.findByRole('region', { name: 'Refund GH₵ 500.00 · Ama Mensah' });
@@ -278,7 +278,7 @@ describe('the second person', () => {
       'GET /api/v1/account-adjustments': () => json(200, { data: [] }),
       'POST /api/v1/refunds/rf1/reject': () => json(200, refund({ status: 'REJECTED' })),
     });
-    renderApp('/fees/approvals');
+    renderAdmin('/fees/approvals');
     const user = userEvent.setup();
 
     const card = await screen.findByRole('region', { name: 'Refund GH₵ 500.00 · Ama Mensah' });

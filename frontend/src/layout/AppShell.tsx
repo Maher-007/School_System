@@ -4,6 +4,7 @@ import { type BaseRole, type Me, useAuth, useCan, useMe, useRole } from '../auth
 import { Button, EmptyState } from '../components/ui';
 import { APP_NAME } from '../config';
 import { formatDate, humanise } from '../lib/format';
+import { portal } from '../portal';
 
 interface NavItem {
   to: string;
@@ -84,7 +85,10 @@ export function AppShell() {
 
       <aside className="no-print bg-brand-800 text-white md:sticky md:top-0 md:flex md:h-screen md:w-60 md:flex-col">
         <div className="flex items-center justify-between px-4 py-3 md:py-5">
-          <span className="text-sm font-semibold tracking-wide">{APP_NAME}</span>
+          <span className="text-sm font-semibold tracking-wide">
+            {APP_NAME}
+            {portal() === 'ADMIN' && <span className="block text-xs font-normal text-brand-100">Admin dashboard</span>}
+          </span>
           <button
             type="button"
             className="rounded p-2 text-sm md:hidden"

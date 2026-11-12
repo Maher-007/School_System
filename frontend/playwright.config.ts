@@ -9,7 +9,8 @@ import { defineConfig, devices } from '@playwright/test';
  *     scripts\start-backend-local.cmd
  *     npm run e2e
  *
- * The dev server is started here if it is not already running.
+ * The two dev servers (the school's website on 5190, the admin dashboard on
+ * 5191) are started here if they are not already running.
  */
 export default defineConfig({
   testDir: './e2e',
@@ -28,10 +29,8 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'] }, testIgnore: /phone\.spec\.ts/ },
     { name: 'phone', use: { ...devices['Pixel 7'] }, testMatch: /phone\.spec\.ts/ },
   ],
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:5190',
-    reuseExistingServer: true,
-    timeout: 60_000,
-  },
+  webServer: [
+    { command: 'npm run dev', url: 'http://localhost:5190', reuseExistingServer: true, timeout: 60_000 },
+    { command: 'npm run dev:admin', url: 'http://localhost:5191', reuseExistingServer: true, timeout: 60_000 },
+  ],
 });

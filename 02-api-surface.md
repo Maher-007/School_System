@@ -199,6 +199,8 @@ Response: `X-Request-Id`, `RateLimit-*`, `Deprecation`/`Sunset` where relevant. 
 
 ### 4.1 Authentication
 
+*As built: two apps sign in here, the school's website (teachers, parents, pupils) and the admin dashboard (superadmins and administrators), each at its own address. `POST /auth/login` and `/auth/login/mfa` take `portal: SCHOOL | ADMIN`; once the password is known to be right, an account that belongs on the other app is refused with `403 WRONG_PORTAL` (`portal` names where it belongs), before any code is asked for. Each app keeps its own refresh cookie (`sms_refresh`, `sms_refresh_admin`): `POST /auth/refresh`, `/auth/logout` and `/auth/logout-all` take `?portal=`. A client naming no portal is not checked and uses `sms_refresh`.*
+
 #### 4.1.1 Tokens
 
 | Token | Lifetime | Carried in | Contents |
