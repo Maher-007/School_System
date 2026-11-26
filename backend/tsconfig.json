@@ -1,33 +1,20 @@
 {
+  // Type-checks the database scripts: the seed, the development accounts and
+  // the demo data. They are run (ts-node), never bundled; the API is the
+  // FastAPI one in api/.
   "compilerOptions": {
     "module": "commonjs",
     "target": "ES2023",
     "lib": ["ES2023"],
-    "declaration": true,
-    "removeComments": false,
-    "emitDecoratorMetadata": true,
-    "experimentalDecorators": true,
-    "allowSyntheticDefaultImports": true,
     "esModuleInterop": true,
-    "sourceMap": true,
-    "outDir": "./dist",
-    "baseUrl": "./",
-    "incremental": true,
     "skipLibCheck": true,
+    "noEmit": true,
 
     "strict": true,
-    "strictNullChecks": true,
-    "noImplicitAny": true,
-    "strictBindCallApply": true,
-    "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true,
-    "forceConsistentCasingInFileNames": true,
-
-    "paths": {
-      "@/*": ["src/*"]
-    }
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "test"]
+  "include": ["prisma/**/*.ts"],
+  "exclude": ["node_modules"]
 }

@@ -63,14 +63,13 @@ api/                  The backend: FastAPI
     common/           Error envelope (RFC 9457), rate limits, shared response types
     models/           SQLAlchemy models over the tables the migrations create
   tests/              pytest, against the local sms_test database only
-backend/              The original NestJS API — no longer run
+backend/              The database, not an API: FastAPI (api/) is the only API
   prisma/
     schema.prisma     The schema; hand-written SQL lives in the same migrations
     migrations/       Applied with `npm run prisma:deploy`
-    seed.ts           Permission catalogue and system roles
-  test/               Its e2e suite, still useful: it exercises the database constraints
+    seed.ts           Permission catalogue and system roles (permission-catalogue.ts,
+                      checked against api/app/auth/permissions.py by the API's tests)
 frontend/             React + Vite
-packages/shared/      Error codes and contracts
 scripts/              Start/stop, and setup-supabase.sh
 ```
 
@@ -82,7 +81,6 @@ scripts/              Start/stop, and setup-supabase.sh
 | `npm run prisma:deploy` | Apply migrations to `DATABASE_URL` |
 | `npm run db:seed` | Seed the permission catalogue and system roles |
 | `scripts/setup-supabase.sh` | Migrate, seed and lock down a Supabase project |
-| `npx jest --runInBand` (in `backend/`) | The NestJS suite — needs `docker compose up -d postgres redis` |
 
 ## Conventions that are not negotiable
 

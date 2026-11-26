@@ -3,9 +3,8 @@
 
       FastAPI   http://localhost:3001   (interactive docs at /docs)
 
-  FastAPI now serves every route, so the NestJS server is no longer started.
-  The backend\ folder stays: the database migrations and seed scripts live
-  there. A NestJS server left running from before is still stopped by -Stop.
+  FastAPI is the only API. The backend\ folder holds the database's
+  migrations and seed scripts, and serves nothing.
 
   Double-click scripts\start-backend.cmd, or run:
 
@@ -70,22 +69,9 @@ function Stop-Servers {
         Where-Object { $_.CommandLine -like '*uvicorn*app.main:app*--port 3001*' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $stopped++ }
 
-    # NestJS: only a process LISTENING on 3000, and only if it is this
-    # project's server. Another program on 3000 is reported, never killed.
-    $owners = Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue |
-        Select-Object -ExpandProperty OwningProcess -Unique
-    foreach ($procId in $owners) {
-        $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$procId"
-        # Anything else on 3000 is left alone: nothing here needs that port now.
-        if ($proc -and $proc.CommandLine -like '*dist*main*') {
-            Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
-            $stopped++
-        }
-    }
-
     # The cmd.exe wrappers that held the log redirection.
     Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" |
-        Where-Object { $_.CommandLine -like '*logs\fastapi.log*' -or $_.CommandLine -like '*logs\nestjs.log*' } |
+        Where-Object { $_.CommandLine -like '*logs\fastapi.log*' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
     return $stopped

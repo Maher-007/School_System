@@ -11,7 +11,7 @@
  */
 
 import { PrismaClient, type AccessCondition, type Prisma } from '@prisma/client';
-import { DEFAULT_ROLE_GRANTS, PERMISSION_CATALOGUE } from '../src/auth/permission.catalogue';
+import { DEFAULT_ROLE_GRANTS, PERMISSION_CATALOGUE } from './permission-catalogue';
 
 const prisma = new PrismaClient();
 

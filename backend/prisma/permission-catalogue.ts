@@ -1,11 +1,12 @@
 /**
- * The permission catalogue — schema Appendix B.
+ * The permission catalogue — schema Appendix B — as the seed writes it.
  *
- * Permission CODES live in code because the code has to check them: a guard
- * decorator references `PermissionCode`, so a typo is a compile error rather
- * than a silently ungusarded route. The MATRIX — which role holds which
- * permission under which access condition — is data in `role_permissions`,
- * editable by a superadmin without a deployment (schema §5).
+ * The API that checks these is the FastAPI one, whose own copy is
+ * api/app/auth/permissions.py. The two must agree, entry for entry, and
+ * api/tests/test_seed_catalogue.py fails the moment they do not. The MATRIX —
+ * which role holds which permission under which access condition — is data
+ * in `role_permissions`, editable by a superadmin without a deployment
+ * (schema §5).
  *
  * The seed upserts every entry here. Removing a code from this file does not
  * delete it from the database; retiring a permission is a deliberate migration.
